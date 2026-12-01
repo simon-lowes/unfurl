@@ -63,7 +63,7 @@ TEST_CASE ("Every parameter is automatable and has a sensible default", "[plugin
 {
     unfurl::UnfurlProcessor processor;
     const auto& params = processor.getParameters();
-    REQUIRE (params.size() >= 10);
+    REQUIRE (params.size() >= 12);
 
     for (auto* p : params)
     {
@@ -76,6 +76,8 @@ TEST_CASE ("Every parameter is automatable and has a sensible default", "[plugin
 
     REQUIRE_THAT (processor.state().getRawParameterValue (unfurl::ids::amount)->load(), WithinAbs (0.5, 1.0e-6));
     REQUIRE_THAT (processor.state().getRawParameterValue (unfurl::ids::mix)->load(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (processor.state().getRawParameterValue (unfurl::ids::squash)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (processor.state().getParameter (unfurl::ids::squash)->getCurrentValueAsText() == "Off");
 }
 
 TEST_CASE ("The plugin's state survives a save and load", "[plugin][state]")

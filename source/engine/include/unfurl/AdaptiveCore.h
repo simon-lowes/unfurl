@@ -4,6 +4,7 @@
 #include <unfurl/GainComputer.h>
 #include <unfurl/LevelFollower.h>
 #include <unfurl/SpectralAnalyser.h>
+#include <unfurl/Squash.h>
 #include <unfurl/TargetCurve.h>
 
 #include <vector>
@@ -20,7 +21,8 @@ namespace unfurl
         void prepare (double sampleRate, std::size_t fftSize, const BandLayout::Config& bands, const float* hannWindow);
         void reset() noexcept;
 
-        void setTimes (AnalysisTimes times) noexcept { follower.setTimes (times.attackSeconds, times.releaseSeconds); }
+        void setTimes (AnalysisTimes times) noexcept;
+        void setSquash (float rangeDb, float character) noexcept { squash.setRange (rangeDb); squash.setCharacter (character); }
         void setAmount (float amount) noexcept { gainComputer.setAmount (amount); }
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
 
@@ -34,7 +36,10 @@ namespace unfurl
         const TargetCurve& targetCurve() const noexcept { return target; }
         const std::vector<float>& frameLevels() const noexcept { return frameDb; }
         const std::vector<float>& levels() const noexcept { return follower.levels(); }
-        const std::vector<float>& bandGainsDb() const noexcept { return gainComputer.gainsDb(); }
+        /** The gains applied: the balance gains plus Squash's reduction. */
+        const std::vector<float>& bandGainsDb() const noexcept { return combinedDb; }
+        const std::vector<float>& balanceGainsDb() const noexcept { return gainComputer.gainsDb(); }
+        const std::vector<float>& squashDb() const noexcept { return squash.reductionDb(); }
         const std::vector<float>& deviationDb() const noexcept { return gainComputer.deviationDb(); }
 
         /** Per-bin linear gains from the latest band gains. */
@@ -46,7 +51,8 @@ namespace unfurl
         LevelFollower follower;
         TargetCurve target;
         GainComputer gainComputer;
+        Squash squash;
 
-        std::vector<float> frameDb, binGainsDb, binGainsLinear;
+        std::vector<float> frameDb, combinedDb, binGainsDb, binGainsLinear;
     };
 } // namespace unfurl

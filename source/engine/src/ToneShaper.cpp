@@ -72,6 +72,7 @@ namespace unfurl
             sp->setTimes (times);
             sp->setAmount (std::clamp (p.amount, 0.0f, 1.0f));
             sp->setHandles (p.handles);
+            sp->setSquash (p.squashDb, p.squashCharacter);
         }
 
         for (auto& d : dryDelay)

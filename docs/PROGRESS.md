@@ -2,7 +2,7 @@
 
 - [x] M0 Scaffold
 - [x] M1 Analysis
-- [ ] M2 Target, gain computer, STFT apply
+- [x] M2 Target, gain computer, STFT apply
 - [ ] M3 Squash
 - [ ] M4 Colour
 - [ ] M5 Low-latency path
