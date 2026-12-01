@@ -1,0 +1,270 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# No job writes to the repository: uploads go through the artifact actions.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # Only the Linux build runs in a container (empty elsewhere): see its matrix entry.
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Universal)
+            os: macos-15
+            artifact: Unfurl-macOS
+            pluginval: pluginval_macOS.zip
+            pluginval_sha256: 3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f
+            pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+            cmake_args: -G Ninja -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          - name: Windows (x64)
+            os: windows-2022
+            artifact: Unfurl-Windows-x64
+            pluginval: pluginval_Windows.zip
+            pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+            pluginval_bin: pluginval.exe
+            cmake_args: -G "Visual Studio 17 2022" -A x64
+          # Built on Debian 12, not the runner's Ubuntu 24.04, so the binary runs on older
+          # distributions too. pluginval is built from source there, with
+          # patch-pluginval.py's run loop fix (GPL, a test tool only; never shipped).
+          - name: Linux (x64)
+            os: ubuntu-24.04
+            container: debian:bookworm
+            artifact: Unfurl-Linux-x64
+            pluginval: source
+            pluginval_bin: pluginval-build/pluginval_artefacts/Release/pluginval
+            pluginval_cmake_args: -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake_args: -G Ninja
+
+    steps:
+      # Before the checkout: the Debian container has no git, without which the checkout
+      # leaves out .git. Shared with the checks job below (YAML alias).
+      - &linux-dependencies
+        name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          SUDO=sudo
+          BASE=""
+          # In a container: root, no sudo, and none of the runner's tools.
+          if [ "$(id -u)" = 0 ]; then
+            SUDO=""
+            BASE="build-essential cmake git python3 ca-certificates curl pkg-config file xauth"
+          fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends $BASE ninja-build libasound2-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxi-dev \
+            libxext-dev libxrender-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev ladspa-sdk xvfb
+          # The checkout belongs to the runner's user, not to the container's root.
+          [ -n "$SUDO" ] || git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@v7
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      # Keyed on the runner image too: the cache holds built tools (juceaide), and a copy
+      # built on an older image or compiler must not be restored onto a newer one.
+      - name: Cache dependencies
+        uses: actions/cache@v6
+        with:
+          path: build/_deps
+          key: deps-${{ matrix.artifact }}-${{ matrix.container || matrix.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      - name: Unit tests
+        shell: bash
+        run: ctest --test-dir build -C Release --no-tests=error --output-on-failure
+
+      - name: Cache pluginval
+        if: matrix.pluginval == 'source'
+        uses: actions/cache@v6
+        with:
+          path: pluginval-build/pluginval_artefacts
+          key: pluginval-v1.0.4-${{ matrix.artifact }}-${{ matrix.container || matrix.os }}-${{ hashFiles('.github/scripts/patch-pluginval.py') }}
+
+      - name: Build pluginval
+        if: matrix.pluginval == 'source'
+        shell: bash
+        run: |
+          [ -f "${{ matrix.pluginval_bin }}" ] && exit 0
+          git clone --depth 1 --branch v1.0.4 --recurse-submodules --shallow-submodules \
+            https://github.com/Tracktion/pluginval.git pluginval-src
+          python3 .github/scripts/patch-pluginval.py pluginval-src
+          cmake -S pluginval-src -B pluginval-build ${{ matrix.pluginval_cmake_args }}
+          cmake --build pluginval-build --config Release --parallel
+
+      - name: Validate plugin (pluginval)
+        shell: bash
+        run: |
+          # A fixed release, checked against its SHA-256 before it runs.
+          if [ "${{ matrix.pluginval }}" != "source" ]; then
+            curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/${{ matrix.pluginval }}"
+            echo "${{ matrix.pluginval_sha256 }}  pluginval.zip" | { if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi; }
+            unzip -q pluginval.zip
+          fi
+          VST3=$(find build -type d -name "Unfurl.vst3" -path "*Release*" | head -n 1)
+          [ -n "$VST3" ] || VST3=$(find build -type d -name "Unfurl.vst3" | head -n 1)
+          echo "Validating $VST3"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ./${{ matrix.pluginval_bin }} --strictness-level 10 --validate-in-process --validate "$VST3"
+          else
+            ./${{ matrix.pluginval_bin }} --strictness-level 10 --validate-in-process --validate "$VST3"
+          fi
+
+      # Logic and GarageBand only load Audio Units that pass Apple's auval.
+      - name: Validate Audio Unit (auval)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          AU=$(find build -type d -name "Unfurl.component" -path "*Release*" | head -n 1)
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$AU" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a | grep -i unfurl || true
+          auval -strict -v aufx Unf1 Unfu
+
+      - name: Validate CLAP (clap-validator)
+        shell: bash
+        run: |
+          V=0.3.2
+          case "$RUNNER_OS" in
+            Linux)   F=clap-validator-$V-ubuntu-18.04.tar.gz;   SUM=1476ed68f5657e76050e0c4f19790c02d819ecc62c35fd465059d21f05169cb1 ;;
+            macOS)   F=clap-validator-$V-macos-universal.tar.gz; SUM=3750f3729adfd8489f2b29019f7f2ed65ba71bf9d5049735f6a2ca0fccb18ffd ;;
+            Windows) F=clap-validator-$V-windows.zip;           SUM=68cdbe51c05489542b5420a870b7159b4cb352b5ce5c486f9bd8a9b49b75bdda ;;
+          esac
+          curl -fsSL -o "$F" "https://github.com/free-audio/clap-validator/releases/download/$V/$F"
+          echo "$SUM  $F" | { if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi; }
+          case "$F" in *.zip) unzip -q "$F" ;; *) tar xzf "$F" ;; esac
+          CV=$(find . -maxdepth 3 -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1)
+          CLAP=$(find build -name "Unfurl.clap" -path "*Release*" -prune | head -n 1)
+          echo "Validating $CLAP with $CV"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a "$CV" validate "$CLAP"
+          else
+            "$CV" validate "$CLAP"
+          fi
+
+      # The runner is Apple Silicon, so everything above ran the arm64 half of the
+      # universal build only. Intel Macs run the other half (SSE, not NEON, in PFFFT).
+      - name: Test and validate the Intel half (macOS, Rosetta)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
+          for t in build/tests/unfurl_tests build/tests/plugin/unfurl_plugin_tests; do
+            echo "$t: $(lipo -archs "$t")"
+            arch -x86_64 "$t"
+          done
+          VST3=$(find build -type d -name "Unfurl.vst3" -path "*Release*" | head -n 1)
+          arch -x86_64 ./${{ matrix.pluginval_bin }} --strictness-level 10 --validate-in-process --validate "$VST3"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          arch -x86_64 auval -strict -v aufx Unf1 Unfu
+          CV=$(find . -maxdepth 3 -type f -name clap-validator | head -n 1)
+          CLAP=$(find build -name "Unfurl.clap" -path "*Release*" -prune | head -n 1)
+          arch -x86_64 "$CV" validate "$CLAP"
+
+      - name: Collect plugins
+        shell: bash
+        run: |
+          mkdir -p dist
+          find build -path "*_artefacts*" \( -name "*.vst3" -o -name "*.component" -o -name "*.clap" -o -name "*.app" -o -name "Unfurl.exe" -o -name "Unfurl" -type f \) -prune -exec cp -R {} dist/ \; || true
+          ls -la dist
+          case "$RUNNER_OS" in
+            macOS)   WANT="Unfurl.vst3 Unfurl.component Unfurl.clap Unfurl.app" ;;
+            Windows) WANT="Unfurl.vst3 Unfurl.clap Unfurl.exe" ;;
+            Linux)   WANT="Unfurl.vst3 Unfurl.clap Unfurl" ;;
+          esac
+          for f in $WANT; do [ -e "dist/$f" ] || { echo "not built: $f"; exit 1; }; done
+
+      # macOS and Linux: one .tar.gz, since a zipped artifact loses the executable bit.
+      - name: Pack plugins
+        shell: bash
+        run: tar czf "${{ matrix.artifact }}.tar.gz" -C dist .
+
+      - name: Upload plugins
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          path: ${{ matrix.artifact }}.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  checks:
+    # The tests again, built to catch what a Release build can't: the realtime sanitizer
+    # stops a test the moment anything marked UNFURL_NONBLOCKING allocates, frees, locks or
+    # waits; the address and undefined behaviour sanitizers find memory errors and leaks;
+    # and the Debug build fails on any jassert JUCE reports (tests/plugin/Main.cpp).
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Realtime sanitizer (Linux)
+            build_type: RelWithDebInfo
+            sanitize: realtime
+            clang: true
+          - name: Address and undefined behaviour sanitizers (Linux)
+            build_type: RelWithDebInfo
+            sanitize: address,undefined
+          - name: Debug (Linux)
+            build_type: Debug
+            sanitize: ""
+
+    env:
+      RTSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      ASAN_OPTIONS: detect_leaks=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - *linux-dependencies
+
+      # The realtime sanitizer is Clang's, from Clang 20; Ubuntu 24.04 has it in its own
+      # updates, with the sanitizer runtimes in libclang-rt-20-dev.
+      - name: Install Clang 20
+        if: matrix.clang
+        run: |
+          sudo apt-get install -y --no-install-recommends clang-20 libclang-rt-20-dev
+          echo "CC=clang-20" >> "$GITHUB_ENV"
+          echo "CXX=clang++-20" >> "$GITHUB_ENV"
+
+      - name: Cache dependencies
+        uses: actions/cache@v6
+        with:
+          path: build/_deps
+          key: deps-checks-${{ matrix.clang && 'clang' || 'gcc' }}-ubuntu-24.04-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DUNFURL_SANITIZE=${{ matrix.sanitize }}
+
+      - name: Build
+        run: cmake --build build --target unfurl_tests unfurl_plugin_tests --parallel
+
+      - name: Tests
+        run: xvfb-run -a ctest --test-dir build --parallel 2 --no-tests=error --output-on-failure
