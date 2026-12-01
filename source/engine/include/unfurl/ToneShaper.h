@@ -2,6 +2,7 @@
 
 #include <unfurl/Colour.h>
 #include <unfurl/DelayLine.h>
+#include <unfurl/LowLatencyProcessor.h>
 #include <unfurl/Ramp.h>
 #include <unfurl/Realtime.h>
 #include <unfurl/SpectralProcessor.h>
@@ -57,14 +58,16 @@ namespace unfurl
         /** The latency of the current quality, in samples. */
         int latencySamples() const noexcept;
 
-        const SpectralProcessor& activeSpectral() const noexcept { return *active; }
+        /** The apply path running now (its cores hold the latest analysis and gains). */
+        const ApplyPath& activePath() const noexcept { return *active; }
 
     private:
-        SpectralProcessor& processorFor (Quality q) noexcept;
+        ApplyPath& pathFor (Quality q) noexcept;
 
         ToneShaperParameters params;
+        LowLatencyProcessor lowLatency;
         SpectralProcessor normal, high;
-        SpectralProcessor* active = &normal;
+        ApplyPath* active = &normal;
         Colour colour;
 
         std::array<DelayLine, maxChannels> dryDelay;

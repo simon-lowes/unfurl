@@ -21,6 +21,7 @@ namespace unfurl
         rate = sampleRate;
         maxBlock = std::max (1, maximumBlockSize);
 
+        lowLatency.prepare (sampleRate, fftSizeFor (Quality::normal, sampleRate));
         normal.prepare (sampleRate, fftSizeFor (Quality::normal, sampleRate));
         high.prepare (sampleRate, fftSizeFor (Quality::high, sampleRate));
 
@@ -39,6 +40,7 @@ namespace unfurl
 
     void ToneShaper::reset() noexcept
     {
+        lowLatency.reset();
         normal.reset();
         high.reset();
 
@@ -50,17 +52,23 @@ namespace unfurl
         output.snap (dbToGain (params.outputDb));
     }
 
-    SpectralProcessor& ToneShaper::processorFor (Quality q) noexcept
+    ApplyPath& ToneShaper::pathFor (Quality q) noexcept
     {
-        // Low latency gets its own path in M5; until then it runs the Normal one.
-        return q == Quality::high ? high : normal;
+        switch (q)
+        {
+            case Quality::lowLatency: return lowLatency;
+            case Quality::high:       return high;
+            case Quality::normal:     break;
+        }
+
+        return normal;
     }
 
     void ToneShaper::setParameters (const ToneShaperParameters& p) noexcept
     {
         params = p;
 
-        auto* wanted = &processorFor (p.quality);
+        auto* wanted = &pathFor (p.quality);
         if (wanted != active)
         {
             wanted->reset();
@@ -69,7 +77,7 @@ namespace unfurl
 
         const auto times = analysisTimes (p.speed, p.speedFine);
 
-        for (auto* sp : { &normal, &high })
+        for (auto* sp : { static_cast<ApplyPath*> (&lowLatency), static_cast<ApplyPath*> (&normal), static_cast<ApplyPath*> (&high) })
         {
             sp->setTimes (times);
             sp->setAmount (std::clamp (p.amount, 0.0f, 1.0f));

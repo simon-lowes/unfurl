@@ -4,6 +4,7 @@ add_executable(unfurl_tests
     ColourTests.cpp
     FftTests.cpp
     GainComputerTests.cpp
+    LowLatencyTests.cpp
     OversamplerTests.cpp
     ProgrammeTests.cpp
     SpectralProcessorTests.cpp

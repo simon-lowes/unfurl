@@ -59,30 +59,6 @@ namespace unfurl
         sinceHop = 0;
     }
 
-    void SpectralProcessor::setTimes (AnalysisTimes times) noexcept
-    {
-        for (auto& c : cores)
-            c.setTimes (times);
-    }
-
-    void SpectralProcessor::setAmount (float amount) noexcept
-    {
-        for (auto& c : cores)
-            c.setAmount (amount);
-    }
-
-    void SpectralProcessor::setHandles (const TargetHandles& handles) noexcept
-    {
-        for (auto& c : cores)
-            c.setHandles (handles);
-    }
-
-    void SpectralProcessor::setSquash (float rangeDb, float character) noexcept
-    {
-        for (auto& c : cores)
-            c.setSquash (rangeDb, character);
-    }
-
     void SpectralProcessor::process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept
     {
         numChannels = std::min (numChannels, maxChannels);
@@ -111,7 +87,7 @@ namespace unfurl
 
     void SpectralProcessor::processFrame (std::size_t numChannels) noexcept
     {
-        const auto groups = linked ? std::size_t { 1 } : numChannels;
+        const auto groups = numGroups (numChannels);
 
         for (std::size_t g = 0; g < groups; ++g)
             cores[g].beginFrame();
@@ -130,7 +106,7 @@ namespace unfurl
                 windowed[i] = raw[i] * hann[i];
 
             fft->forward (windowed.data(), analysisSpectrum.data());
-            cores[linked ? 0 : ch].addSpectrum (analysisSpectrum.data(), analysisWeight);
+            coreFor (ch).addSpectrum (analysisSpectrum.data(), analysisWeight);
 
             for (std::size_t i = 0; i < size; ++i)
                 windowed[i] = raw[i] * sqrtHann[i];
@@ -146,7 +122,7 @@ namespace unfurl
 
         for (std::size_t ch = 0; ch < numChannels; ++ch)
         {
-            const auto& gains = cores[linked ? 0 : ch].binGains();
+            const auto& gains = coreFor (ch).binGains();
             auto& s = spectrum[ch];
 
             for (std::size_t k = 0; k < gains.size(); ++k)

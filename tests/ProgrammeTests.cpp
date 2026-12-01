@@ -71,10 +71,10 @@ TEST_CASE ("Programme material moves towards the target, smoothly and safely", "
         shaper.process (ch, 1, static_cast<int> (std::min<std::size_t> (512, out.size() - i)));
 
         // Gains move gently from one frame to the next, after the first second.
-        const auto& core = shaper.activeSpectral().core();
-        if (shaper.activeSpectral().framesProcessed() != lastFrame)
+        const auto& core = shaper.activePath().core();
+        if (shaper.activePath().framesProcessed() != lastFrame)
         {
-            lastFrame = shaper.activeSpectral().framesProcessed();
+            lastFrame = shaper.activePath().framesProcessed();
             if (! lastGains.empty() && static_cast<double> (i) > rate)
                 for (std::size_t b = 0; b < lastGains.size(); ++b)
                     largestStepDb = std::max (largestStepDb, static_cast<double> (std::abs (core.bandGainsDb()[b] - lastGains[b])));
@@ -89,7 +89,7 @@ TEST_CASE ("Programme material moves towards the target, smoothly and safely", "
     const std::vector<float> aligned (out.begin() + static_cast<std::ptrdiff_t> (latency), out.end());
 
     const auto centres = testing::bandCentres (rate);
-    const auto& target = shaper.activeSpectral().core().targetCurve().bandsDb();
+    const auto& target = shaper.activePath().core().targetCurve().bandsDb();
     const auto before = distanceFromTarget (testing::bandLevels (source.signal, rate, 2.0), target, centres);
     const auto after = distanceFromTarget (testing::bandLevels (aligned, rate, 2.0), target, centres);
 

@@ -144,6 +144,10 @@ TEST_CASE ("Changing quality changes the reported latency", "[plugin][latency]")
     juce::MidiBuffer midi;
     processor.processBlock (buffer, midi);
     REQUIRE (processor.getLatencySamples() == 4096);
+
+    setParameter (processor, unfurl::ids::quality, 0.0f);
+    processor.processBlock (buffer, midi);
+    REQUIRE (processor.getLatencySamples() == 0);
 }
 
 TEST_CASE ("The plugin shapes audio when Amount is up", "[plugin][audio]")

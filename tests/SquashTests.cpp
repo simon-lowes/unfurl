@@ -108,7 +108,7 @@ namespace
                 continue;
 
             // Inside: the bursts' band. Outside: well clear of it and its filters' skirts.
-            const auto& squash = shaper.activeSpectral().core().squashDb();
+            const auto& squash = shaper.activePath().core().squashDb();
             for (std::size_t b = 0; b < squash.size(); ++b)
             {
                 if (centres[b] > 1800.0f && centres[b] < 5000.0f)
