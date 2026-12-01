@@ -15,6 +15,20 @@ permissions:
   contents: read
 
 jobs:
+  docs:
+    # The user guide page the installers ship must match docs/user-guide.md. On the runner
+    # itself, because Ubuntu 24.04's pandoc (3.1.3) is the one the committed page is built
+    # with.
+    name: User guide
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the user guide page is up to date
+        run: |
+          sudo apt-get install -y --no-install-recommends pandoc > /dev/null
+          bash tools/user_guide_html.sh
+          git diff --exit-code packaging/user-guide.html || { echo "Run tools/user_guide_html.sh and commit the result"; exit 1; }
+
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -90,6 +104,14 @@ jobs:
       - name: Configure
         shell: bash
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      # The licence texts the installers ship must match NOTICE.md and the fetched sources.
+      - name: Check third-party licences are up to date
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 tools/third_party_licences.py build
+          git diff --exit-code packaging/third-party-licences.txt || { echo "Run tools/third_party_licences.py and commit the result"; exit 1; }
 
       - name: Build
         shell: bash
@@ -210,6 +232,161 @@ jobs:
         with:
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
           path: ${{ matrix.artifact }}.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      # The beta installer: one .pkg with each format as a component (not signed yet).
+      # The run number tells beta drops of one version apart, in the file names and the
+      # package version (so installing over an older drop is an upgrade).
+      - name: Build installer (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^project(Unfurl VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          bash packaging/macos/build-pkg.sh dist "$VERSION.$GITHUB_RUN_NUMBER" "Unfurl-$VERSION-build-$GITHUB_RUN_NUMBER-macOS.pkg"
+
+      # What a tester gets: the package installed as they would install it, every format
+      # where hosts look, universal, for macOS 11, signed (ad hoc), and the installed Audio
+      # Unit passing auval.
+      - name: Install and check the installer (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          rm -rf ~/Library/Audio/Plug-Ins/Components/Unfurl.component # the copy auval checked above
+          sudo installer -pkg Unfurl-*-macOS.pkg -target /
+          for b in "/Library/Audio/Plug-Ins/VST3/Unfurl.vst3" "/Library/Audio/Plug-Ins/Components/Unfurl.component" \
+                   "/Library/Audio/Plug-Ins/CLAP/Unfurl.clap" "/Applications/Unfurl.app"; do
+            [ -d "$b" ] || { echo "not installed: $b"; exit 1; }
+            BIN="$b/Contents/MacOS/Unfurl"
+            ARCHS=$(lipo -archs "$BIN")
+            echo "$b: $ARCHS"
+            [[ "$ARCHS" == *x86_64* && "$ARCHS" == *arm64* ]] || { echo "$b is not universal"; exit 1; }
+            MINOS=$(vtool -show-build "$BIN" | awk '$1 == "minos" { print $2 }' | sort -u)
+            echo "$b: minos $MINOS"
+            [ "$MINOS" = "11.0" ] || { echo "$b needs macOS $MINOS, not 11.0"; exit 1; }
+            codesign --verify --verbose "$b"
+          done
+          for f in "User guide.html" "Third-party licences.txt"; do
+            [ -f "/Library/Application Support/Unfurl/$f" ] || { echo "not installed: $f"; exit 1; }
+          done
+          # Installing over an older build replaces each bundle instead of merging into it:
+          # a file left behind would break the bundle's signature.
+          sudo touch /Library/Audio/Plug-Ins/VST3/Unfurl.vst3/Contents/stray.txt
+          sudo installer -pkg Unfurl-*-macOS.pkg -target /
+          [ ! -e /Library/Audio/Plug-Ins/VST3/Unfurl.vst3/Contents/stray.txt ] || { echo "reinstall kept a file the build doesn't have"; exit 1; }
+          codesign --verify --verbose /Library/Audio/Plug-Ins/VST3/Unfurl.vst3
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -strict -v aufx Unf1 Unfu
+
+      # What testers download: a disk image with the package and the user guide.
+      - name: Build disk image (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^project(Unfurl VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          NAME="Unfurl-$VERSION-build-$GITHUB_RUN_NUMBER-macOS"
+          mkdir dmg
+          cp "$NAME.pkg" dmg/
+          cp packaging/user-guide.html "dmg/User guide.html"
+          hdiutil create -volname "Unfurl $VERSION build $GITHUB_RUN_NUMBER" -srcfolder dmg -fs HFS+ -format UDZO -ov "$NAME.dmg"
+          hdiutil verify "$NAME.dmg"
+          hdiutil attach -nobrowse -mountpoint dmg-check "$NAME.dmg"
+          ls -la dmg-check
+          [ -f "dmg-check/$NAME.pkg" ] && [ -f "dmg-check/User guide.html" ] || { echo "disk image is missing a file"; exit 1; }
+          hdiutil detach dmg-check
+
+      # Uploaded as the file itself rather than zipped, so it downloads as a .dmg.
+      - name: Upload disk image (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          path: Unfurl-*-macOS.dmg
+          archive: false
+          if-no-files-found: error
+
+      - name: Build installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern '^project\(Unfurl VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$version" "/DBuild=$env:GITHUB_RUN_NUMBER" "/DSource=$PWD\dist" "/O$PWD\installer" packaging\windows\Unfurl.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem installer
+
+      # What a tester gets: the installer run (silently) as they would run it, each format
+      # where its hosts look, a reinstall that replaces rather than merges, then the
+      # uninstaller taking it all away again.
+      - name: Install, check and uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem installer\*.exe)[0].FullName
+          $run = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=install.log' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content install.log; exit 1 }
+
+          # The machine type in a Windows binary's header: 0x8664 for x64.
+          function Machine ($path) {
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+            return [BitConverter]::ToUInt16($bytes, $pe + 4)
+          }
+
+          $cf = "${env:CommonProgramFiles}"
+          $expected = @(
+            "$cf\VST3\Unfurl.vst3\Contents\x86_64-win\Unfurl.vst3",
+            "$cf\CLAP\Unfurl.clap",
+            "${env:ProgramFiles}\Unfurl\Unfurl.exe")
+          foreach ($e in $expected) {
+            if (-not (Test-Path $e)) { Write-Error "not installed: $e"; exit 1 }
+            $m = Machine $e
+            if ($m -ne 0x8664) { Write-Error ("{0} is machine 0x{1:x}, not x64" -f $e, $m); exit 1 }
+            Write-Host "${e}: x64"
+          }
+
+          # No Visual C++ runtime DLLs needed: testers may not have the redistributable.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1).FullName
+          foreach ($e in $expected) {
+            $runtime = @(& $dumpbin /nologo /dependents $e | Where-Object { $_ -match '(vcruntime|msvcp|ucrtbase|api-ms-win-crt)' })
+            if ($runtime.Count -ne 0) { Write-Error ("{0} needs {1}" -f $e, ($runtime.Trim() -join ', ')); exit 1 }
+          }
+
+          foreach ($f in @('User guide.html', 'Third-party licences.txt')) {
+            if (-not (Test-Path "${env:ProgramFiles}\Unfurl\$f")) { Write-Error "not installed: $f"; exit 1 }
+          }
+
+          # A reinstall replaces the bundle instead of merging into it, and takes away the formats left unticked.
+          $stray = "$cf\VST3\Unfurl.vst3\Contents\x86_64-win\stray.txt"
+          Set-Content $stray 'left by an older build'
+          $run = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/COMPONENTS=vst3', '/LOG=reinstall.log' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content reinstall.log; exit 1 }
+          if (Test-Path $stray) { Write-Error "reinstall kept a file the build doesn't have"; exit 1 }
+          if (-not (Test-Path $expected[0])) { Write-Error "reinstall lost the VST3"; exit 1 }
+          foreach ($gone in @($expected[1], $expected[2])) {
+            if (Test-Path $gone) { Write-Error "unticked but still installed: $gone"; exit 1 }
+          }
+
+          # The uninstaller hands over to a copy of itself, so wait for the files to go.
+          Start-Process "${env:ProgramFiles}\Unfurl\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $left = @()
+          for ($i = 0; $i -lt 60; $i++) {
+            $left = @($expected | Where-Object { Test-Path $_ })
+            if ($left.Count -eq 0) { break }
+            Start-Sleep -Seconds 1
+          }
+          if ($left.Count -ne 0) { Write-Error "left behind: $($left -join ', ')"; exit 1 }
+          Write-Host "Uninstalled cleanly"
+
+      # Uploaded as the file itself rather than zipped, so it downloads as an .exe.
+      - name: Upload installer (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          path: installer/*.exe
           archive: false
           if-no-files-found: error
 

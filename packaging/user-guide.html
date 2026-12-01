@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang xml:lang>
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Unfurl user guide (friends beta)</title>
+  <style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+
+ul.task-list[class]{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+font-size: inherit;
+width: 0.8em;
+margin: 0 0.8em 0.2em -1.6em;
+vertical-align: middle;
+}
+.display.math{display: block; text-align: center; margin: 0.5rem auto;}
+</style>
+  <style type="text/css">body { max-width: 46em; margin: 2em auto; padding: 0 1.25em; font: 16px/1.55 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1f21; background: #fff; }
+h1.title { font-size: 1.9em; line-height: 1.2; }
+h1 { font-size: 1.45em; margin-top: 2em; border-bottom: 1px solid #d8dadc; padding-bottom: .2em; }
+h2 { font-size: 1.15em; margin-top: 1.5em; }
+h3 { font-size: 1em; }
+nav#TOC { columns: 2; font-size: .95em; } nav#TOC ul { margin: 0; padding-left: 1.2em; }
+table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: .94em; }
+th, td { border: 1px solid #d8dadc; padding: .35em .6em; text-align: left; vertical-align: top; }
+th { background: #f3f4f5; }
+
+tr:has(> :nth-child(4)) > :nth-child(n+3) { white-space: nowrap; }
+code, pre { font-family: Menlo, Consolas, monospace; font-size: .9em; background: #f3f4f5; }
+pre { padding: .7em 1em; overflow-x: auto; }
+a { color: #1f5fa8; }
+@media (prefers-color-scheme: dark) {
+body { color: #e4e6e8; background: #17191b; }
+th { background: #23262a; } code, pre { background: #23262a; }
+th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
+}
+</style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Unfurl user guide (friends beta)</h1>
+</header>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#installing" id="toc-installing">Installing</a></li>
+<li><a href="#quick-start" id="toc-quick-start">Quick start</a></li>
+<li><a href="#the-display" id="toc-the-display">The display</a></li>
+<li><a href="#controls" id="toc-controls">Controls</a></li>
+<li><a href="#presets-ab-and-undo" id="toc-presets-ab-and-undo">Presets, A/B and undo</a></li>
+<li><a href="#tips" id="toc-tips">Tips</a></li>
+<li><a href="#reporting-problems" id="toc-reporting-problems">Reporting problems</a></li>
+</ul>
+</nav>
+<p>Thank you for testing Unfurl. It listens to your audio, compares its tonal balance with a target you shape, and gently pushes it there with dynamic EQ, frequency-dependent compression (Squash) and warm saturation (Colour). One knob, Amount, does most of the work; the rest shape how.</p>
+<p>This beta is the full product with no licence check. Please try to break it, and tell us when you do (see <a href="#reporting-problems">Reporting problems</a>).</p>
+<h1 id="installing">Installing</h1>
+<p>Unfurl comes as VST3, Audio Unit (macOS only), CLAP and a standalone app. There is no AAX (Pro Tools) version in this beta.</p>
+<p>You need macOS 11 or later (Apple Silicon or Intel), or 64-bit Windows 10 or 11.</p>
+<h2 id="macos">macOS</h2>
+<ol type="1">
+<li>Open the disk image (.dmg), then the .pkg installer inside it. The installer is unsigned, so macOS won’t open it with a double-click at first:
+<ul>
+<li>On macOS 15 (Sequoia) or later, double-click it once and click <strong>Done</strong> when macOS refuses. Then go to System Settings &gt; Privacy &amp; Security, scroll down to the message about Unfurl, click <strong>Open Anyway</strong> and confirm with your password.</li>
+<li>On macOS 11 to 14, right-click it and choose <strong>Open</strong>, then <strong>Open</strong> again.</li>
+</ul></li>
+<li>Choose <strong>Customise</strong> if you want to leave out any of the Audio Unit, VST3, CLAP or the app.</li>
+</ol>
+<p>The plug-ins go in <code>/Library/Audio/Plug-Ins</code> (Components, VST3 and CLAP), the app in <code>/Applications</code>, and this guide in <code>/Library/Application Support/Unfurl</code>.</p>
+<h2 id="windows">Windows</h2>
+<ol type="1">
+<li>Run the installer (<code>Unfurl-…-Windows-Setup.exe</code>). It is unsigned, so Windows SmartScreen may warn you: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+<li>Choose which formats to install, or leave everything ticked.</li>
+</ol>
+<p>The VST3 goes in <code>C:\Program Files\Common Files\VST3</code>, the CLAP in <code>C:\Program Files\Common Files\CLAP</code>, and the app, this guide and the licences in <code>C:\Program Files\Unfurl</code>. Uninstall from Settings &gt; Apps.</p>
+<p>After installing, rescan plug-ins in your host if Unfurl doesn’t appear.</p>
+<h1 id="quick-start">Quick start</h1>
+<ol type="1">
+<li>Put Unfurl on a track or bus.</li>
+<li>Play something. The display fills in: grey is your audio’s balance, copper is the target.</li>
+<li>Turn up <strong>Amount</strong> until it sounds right. The green line shows the gain Unfurl is applying.</li>
+<li>Drag the four dots on the copper line to bend the target (more weight, less body, more presence, more air…).</li>
+<li>Add <strong>Squash</strong> if some notes or hits jump out, and <strong>Colour</strong> for warmth.</li>
+</ol>
+<p>Use <strong>Auto gain</strong> while you compare with the plug-in bypassed, so you hear the change in tone rather than in level, and <strong>Delta</strong> to hear only what Unfurl is changing.</p>
+<h1 id="the-display">The display</h1>
+<table>
+<thead>
+<tr class="header">
+<th>Line</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Grey (filled)</td>
+<td>The balance of your audio, measured over the last moments (as fast as <strong>Speed</strong> says).</td>
+</tr>
+<tr class="even">
+<td>Copper</td>
+<td>The target balance Unfurl pushes towards.</td>
+</tr>
+<tr class="odd">
+<td>Green</td>
+<td>The gain Unfurl applies at each frequency, read on the scale at the right (±12 dB).</td>
+</tr>
+<tr class="even">
+<td>Rose</td>
+<td>The part of that gain that comes from Squash.</td>
+</tr>
+</tbody>
+</table>
+<p>Balances are drawn as shapes, tilted so that pink noise would look flat: only the shape matters, never the level. Shaded areas at the edges are outside <strong>Focus</strong>, where Unfurl does nothing.</p>
+<p>The four dots on the target are its handles: <strong>Weight</strong> (low end), <strong>Body</strong> (low mids), <strong>Presence</strong> (upper mids) and <strong>Air</strong> (top). Drag one up or down (±6 dB on the target); its value shows while you drag. Double-click a dot to put it back to 0.</p>
+<h1 id="controls">Controls</h1>
+<table>
+<thead>
+<tr class="header">
+<th>Control</th>
+<th>What it does</th>
+<th>Range</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Amount</td>
+<td>How far towards the target your audio is pushed. At 0 Unfurl changes nothing.</td>
+<td>0–100 %</td>
+<td>50 %</td>
+</tr>
+<tr class="even">
+<td>Weight, Body, Presence, Air</td>
+<td>Bend the target in the lows, low mids, upper mids and top. These move the target, not a fixed EQ: Unfurl still only does what your audio needs.</td>
+<td>±6 dB</td>
+<td>0 dB</td>
+</tr>
+<tr class="odd">
+<td>Squash</td>
+<td>How much a band may be turned down when it jumps above its own recent level: frequency-dependent compression that catches harsh notes, boomy hits or sharp transients in their own range. Off at 0.</td>
+<td>0–12 dB</td>
+<td>Off</td>
+</tr>
+<tr class="even">
+<td>Character</td>
+<td>Squash’s response, from gentle (a soft ratio, only big jumps) to firm (a strong ratio, smaller jumps too).</td>
+<td>Gentle–Firm</td>
+<td>50 %</td>
+</tr>
+<tr class="odd">
+<td>Colour</td>
+<td>Warm saturation, strongest in the lows, light in the mids and barely there in the top, so it thickens without fizz. Level-matched, so turning it up doesn’t just make it louder. Off at 0.</td>
+<td>Off–100 %</td>
+<td>Off</td>
+</tr>
+<tr class="even">
+<td>Speed</td>
+<td>How quickly Unfurl follows changes in your audio’s balance. Fast follows each phrase; Slow treats a whole section as one balance.</td>
+<td>Fast, Medium, Slow</td>
+<td>Medium</td>
+</tr>
+<tr class="odd">
+<td>Fine</td>
+<td>Fine control of Speed: towards + is faster, towards − slower.</td>
+<td>±100 %</td>
+<td>0 %</td>
+</tr>
+<tr class="even">
+<td>Focus low, Focus high</td>
+<td>The range Unfurl works in. Below Focus low and above Focus high it leaves your audio alone.</td>
+<td>20 Hz–2 kHz, 500 Hz–20 kHz</td>
+<td>20 Hz, 20 kHz</td>
+</tr>
+<tr class="odd">
+<td>Mix</td>
+<td>Blend of the processed and the original signal.</td>
+<td>0–100 %</td>
+<td>100 %</td>
+</tr>
+<tr class="even">
+<td>Output</td>
+<td>Output level.</td>
+<td>±24 dB</td>
+<td>0 dB</td>
+</tr>
+<tr class="odd">
+<td>Quality</td>
+<td>Low latency: no delay at all, filters do the work (for tracking and live use). Normal: spectral processing, a little latency (about 43 ms at 48 kHz). High: finer resolution, twice the latency. Your host compensates the latency automatically.</td>
+<td>Low latency, Normal, High</td>
+<td>Normal</td>
+</tr>
+<tr class="even">
+<td>Stereo</td>
+<td>Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched.</td>
+<td></td>
+<td>Linked</td>
+</tr>
+<tr class="odd">
+<td>Auto gain</td>
+<td>Matches the processed loudness to the input’s, so A/B comparisons are about tone.</td>
+<td>On, off</td>
+<td>Off</td>
+</tr>
+<tr class="even">
+<td>Delta</td>
+<td>Plays only what Unfurl changes (the output minus the original). Add the original back and you get the output exactly.</td>
+<td>On, off</td>
+<td>Off</td>
+</tr>
+</tbody>
+</table>
+<p>Every control can be automated, and everything (including the A/B slots and the window size) is saved with your session.</p>
+<h1 id="presets-ab-and-undo">Presets, A/B and undo</h1>
+<p>The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. <strong>&lt;</strong> and <strong>&gt;</strong> step through the factory presets; <strong>Save</strong> saves the current settings as a preset of your own (they live in <code>Documents/Unfurl/Presets</code>).</p>
+<p><strong>A</strong> and <strong>B</strong> are two complete sets of settings: set one up, click <strong>B</strong>, change things, and flip between them to compare. <strong>A &gt; B</strong> (or <strong>B &gt; A</strong>) copies the one you’re on to the other.</p>
+<p><strong>Undo</strong> and <strong>Redo</strong> step through your changes, as do Cmd-Z and Cmd-Shift-Z (Ctrl-Z and Ctrl-Y on Windows).</p>
+<p>Drag the bottom-right corner to resize the window.</p>
+<h1 id="tips">Tips</h1>
+<ul>
+<li>On a mix bus, start with Amount around 30–40 %, Speed Slow and Stereo Linked.</li>
+<li>On a vocal, try a little Presence and Squash with Character around the middle to calm harsh syllables.</li>
+<li>On drums, Squash at a firmer Character tames ringing hits in their own range without pumping the rest.</li>
+<li>If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.</li>
+<li>Use Low latency while recording, and switch to Normal or High for mixing.</li>
+</ul>
+<h1 id="reporting-problems">Reporting problems</h1>
+<p>Please tell whoever sent you this beta about anything that sounds, looks or behaves wrong. It helps a great deal to include:</p>
+<ul>
+<li>your host and its version, and your macOS or Windows version;</li>
+<li>which format (AU, VST3, CLAP or the app) and which Quality setting;</li>
+<li>what you did, what you expected and what happened instead;</li>
+<li>if you can, the preset or a saved session that shows it, or a short audio example.</li>
+</ul>
+</body>
+</html>

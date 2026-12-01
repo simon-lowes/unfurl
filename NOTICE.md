@@ -23,15 +23,26 @@ JUCE compiles these into the plug-in from its own source tree:
 | --- | --- | --- |
 | [VST3 SDK](https://github.com/steinbergmedia/vst3sdk) | VST3 format | MIT (Steinberg Media Technologies) |
 | [Audio Unit SDK](https://github.com/apple/AudioUnitSDK) | Audio Unit format (macOS) | Apache-2.0 (Apple) |
+| [FLAC](https://xiph.org/flac/), [Ogg, Vorbis](https://xiph.org), [Opus, opusfile, libopusenc](https://opus-codec.org) | Audio file codecs (compiled in by JUCE's audio formats module; Unfurl reads no files) | BSD-3-Clause (Xiph.Org Foundation and contributors) |
 | [zlib](https://zlib.net) | Compression | zlib (Jean-loup Gailly, Mark Adler) |
 | [libpng](http://www.libpng.org/pub/png/libpng.html) | Images | libpng licence |
-| [libjpeg](https://ijg.org) | Images | IJG licence |
+| [libjpeg](https://ijg.org) | Images | IJG licence (this software is based in part on the work of the Independent JPEG Group) |
+| [libwebp](https://chromium.googlesource.com/webm/libwebp) | Images | BSD-3-Clause (Google) |
 | [HarfBuzz](https://harfbuzz.github.io) | Text shaping | MIT ("Old MIT") |
 | [SheenBidi](https://github.com/Tehreer/SheenBidi) | Bidirectional text | Apache-2.0 (Muhammad Tayyab Akram) |
 | [LunaSVG](https://github.com/sammycage/lunasvg), [PlutoVG](https://github.com/sammycage/plutovg) | SVG drawing | MIT (Samuel Ugochukwu) |
 
-The pffft licence requires its copyright notices and disclaimer to be reproduced in
-documentation shipped with binaries; the installer's licence page (M8) must include them.
+The pffft licence, and several of the others, require their copyright notices and
+disclaimers to be reproduced in documentation shipped with binaries. The installers show
+all of them in full on their licence page and install them beside the plug-ins:
+`packaging/third-party-licences.txt`, built by `tools/third_party_licences.py` from this
+file and each component's licence. Rebuild it whenever this file or a dependency changes
+(CI checks it is up to date).
+
+Tools used only to build the installers, never shipped inside Unfurl:
+[Inno Setup](https://jrsoftware.org/isinfo.php) (Windows installer; its own licence allows
+commercial use), Apple's `pkgbuild`/`productbuild`, and [pandoc](https://pandoc.org) (GPL,
+run as a separate program to turn the user guide into HTML; its output is our own text).
 
 ## Published methods used (no code copied)
 
