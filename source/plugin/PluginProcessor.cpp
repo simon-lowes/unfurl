@@ -240,16 +240,23 @@ namespace unfurl
             presets.restoreCurrent (static_cast<int> (root.getProperty ("presetIndex", -1)), root.getProperty ("preset", {}).toString());
         }
 
-        parameters.replaceState (params.createCopy());
+        // Values outside a range, or not numbers, brought back into it (normalisedFromSaved)
+        // before the tree goes anywhere near the parameters.
+        auto cleaned = params.createCopy();
+        for (auto* p : getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+                if (auto child = cleaned.getChildWithProperty ("id", ranged->getParameterID()); child.isValid())
+                    child.setProperty ("value", ranged->convertFrom0to1 (normalisedFromTree (*ranged, params)), nullptr);
+
+        parameters.replaceState (cleaned);
 
         // Every parameter set explicitly from the session, so each one's value is exactly what
         // was saved (replaceState skips one whose stored value already reads the same, which
         // leaves a switch at, say, 0.28 rather than 0). Parameters a session doesn't mention
-        // take their defaults, which are how the plugin played before they existed. Values
-        // outside a range, or not numbers, are brought back into it (normalisedFromSaved).
+        // take their defaults, which are how the plugin played before they existed.
         for (auto* p : getParameters())
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
-                ranged->setValueNotifyingHost (normalisedFromTree (*ranged, params));
+                ranged->setValueNotifyingHost (normalisedFromTree (*ranged, cleaned));
 
         history.clear();
         presets.noteExternalChange();
