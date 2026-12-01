@@ -30,6 +30,7 @@ namespace unfurl
             dry[ch].assign (static_cast<std::size_t> (maxBlock), 0.0f);
         }
 
+        colour.prepare (sampleRate);
         mix.prepare (sampleRate, 0.05);
         output.prepare (sampleRate, 0.05);
         setParameters (params);
@@ -44,6 +45,7 @@ namespace unfurl
         for (auto& d : dryDelay)
             d.reset();
 
+        colour.reset();
         mix.snap (params.mix);
         output.snap (dbToGain (params.outputDb));
     }
@@ -78,6 +80,7 @@ namespace unfurl
         for (auto& d : dryDelay)
             d.setDelay (active->latency());
 
+        colour.setAmount (p.colour);
         mix.setTarget (std::clamp (p.mix, 0.0f, 1.0f));
         output.setTarget (dbToGain (p.outputDb));
     }
@@ -106,6 +109,12 @@ namespace unfurl
             }
 
             active->process (block, chans, static_cast<std::size_t> (n));
+
+            float* dryBlock[maxChannels] {};
+            for (std::size_t ch = 0; ch < chans; ++ch)
+                dryBlock[ch] = dry[ch].data();
+
+            colour.process (block, dryBlock, chans, static_cast<std::size_t> (n));
 
             for (int i = 0; i < n; ++i)
             {

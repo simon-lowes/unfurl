@@ -14,9 +14,11 @@ namespace unfurl::targets { extern const char* const defaultTarget; const char* 
 add_library(unfurl_engine STATIC
     src/AdaptiveCore.cpp
     src/BandLayout.cpp
+    src/Colour.cpp
     src/Fft.cpp
     src/GainComputer.cpp
     src/LevelFollower.cpp
+    src/Oversampler.cpp
     src/SpectralAnalyser.cpp
     src/SpectralProcessor.cpp
     src/Squash.cpp

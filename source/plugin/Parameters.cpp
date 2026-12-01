@@ -63,6 +63,13 @@ namespace unfurl
                                                  if (t.containsIgnoreCase ("firm")) return 1.0f;
                                                  return fromPercent (t);
                                              })));
+        layout.add (std::make_unique<Float> (juce::ParameterID { ids::colour, version }, "Colour",
+                                             juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                             Attributes().withStringFromValueFunction ([] (float v, int) {
+                                                 return v <= 0.0f ? juce::String ("Off") : percent (v, 0);
+                                             }).withValueFromStringFunction ([] (const juce::String& t) {
+                                                 return t.containsIgnoreCase ("off") ? 0.0f : fromPercent (t);
+                                             })));
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::speed, version }, "Speed",
                                               juce::StringArray { "Fast", "Medium", "Slow" }, 1));
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::speedFine, version }, "Speed fine",
@@ -85,6 +92,7 @@ namespace unfurl
           air (state.getRawParameterValue (ids::air)),
           squash (state.getRawParameterValue (ids::squash)),
           squashCharacter (state.getRawParameterValue (ids::squashCharacter)),
+          colour (state.getRawParameterValue (ids::colour)),
           speed (state.getRawParameterValue (ids::speed)),
           speedFine (state.getRawParameterValue (ids::speedFine)),
           quality (state.getRawParameterValue (ids::quality)),
@@ -101,6 +109,7 @@ namespace unfurl
                       presence->load (std::memory_order_relaxed), air->load (std::memory_order_relaxed) };
         p.squashDb = squash->load (std::memory_order_relaxed);
         p.squashCharacter = squashCharacter->load (std::memory_order_relaxed);
+        p.colour = colour->load (std::memory_order_relaxed);
         p.speed = static_cast<Speed> (juce::jlimit (0, 2, juce::roundToInt (speed->load (std::memory_order_relaxed))));
         p.speedFine = speedFine->load (std::memory_order_relaxed);
         p.quality = static_cast<Quality> (juce::jlimit (0, 2, juce::roundToInt (quality->load (std::memory_order_relaxed))));

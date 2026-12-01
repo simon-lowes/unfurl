@@ -18,6 +18,7 @@ namespace unfurl
         inline constexpr auto air = "air";
         inline constexpr auto squash = "squash";
         inline constexpr auto squashCharacter = "squashCharacter";
+        inline constexpr auto colour = "colour";
         inline constexpr auto speed = "speed";
         inline constexpr auto speedFine = "speedFine";
         inline constexpr auto quality = "quality";
@@ -43,6 +44,7 @@ namespace unfurl
         std::atomic<float>* air;
         std::atomic<float>* squash;
         std::atomic<float>* squashCharacter;
+        std::atomic<float>* colour;
         std::atomic<float>* speed;
         std::atomic<float>* speedFine;
         std::atomic<float>* quality;
