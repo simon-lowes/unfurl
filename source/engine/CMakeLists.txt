@@ -3,7 +3,10 @@
 # prepare() or a constructor, never while processing.
 
 add_library(unfurl_engine STATIC
-    src/Fft.cpp)
+    src/BandLayout.cpp
+    src/Fft.cpp
+    src/LevelFollower.cpp
+    src/SpectralAnalyser.cpp)
 
 target_include_directories(unfurl_engine PUBLIC include)
 
