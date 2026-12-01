@@ -63,7 +63,7 @@ TEST_CASE ("Every parameter is automatable and has a sensible default", "[plugin
 {
     unfurl::UnfurlProcessor processor;
     const auto& params = processor.getParameters();
-    REQUIRE (params.size() >= 13);
+    REQUIRE (params.size() >= 18);
 
     for (auto* p : params)
     {

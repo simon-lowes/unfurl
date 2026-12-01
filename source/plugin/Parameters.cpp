@@ -21,6 +21,27 @@ namespace unfurl
 
         float fromDecibels (const juce::String& text) { return text.retainCharacters ("-+0123456789.").getFloatValue(); }
 
+        juce::String hertz (float value, int)
+        {
+            return value >= 1000.0f ? juce::String (value / 1000.0f, value >= 10000.0f ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (value)) + " Hz";
+        }
+
+        float fromHertz (const juce::String& text)
+        {
+            const auto v = text.retainCharacters ("0123456789.").getFloatValue();
+            return text.containsIgnoreCase ("k") ? v * 1000.0f : v;
+        }
+
+        std::unique_ptr<Float> frequencyParameter (const char* id, const juce::String& name, float minimum, float maximum, float defaultValue)
+        {
+            // Logarithmic: equal travel per octave.
+            juce::NormalisableRange<float> range (minimum, maximum,
+                [] (float lo, float hi, float t) { return lo * std::pow (hi / lo, t); },
+                [] (float lo, float hi, float v) { return std::log (v / lo) / std::log (hi / lo); });
+            return std::make_unique<Float> (juce::ParameterID { id, version }, name, range, defaultValue,
+                                            Attributes().withStringFromValueFunction (hertz).withValueFromStringFunction (fromHertz).withLabel ("Hz"));
+        }
+
         std::unique_ptr<Float> percentParameter (const char* id, const juce::String& name, float defaultValue)
         {
             return std::make_unique<Float> (juce::ParameterID { id, version }, name, juce::NormalisableRange<float> (0.0f, 1.0f),
@@ -79,8 +100,14 @@ namespace unfurl
                                              }).withValueFromStringFunction (fromPercent)));
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::quality, version }, "Quality",
                                               juce::StringArray { "Low latency", "Normal", "High" }, 1));
+        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::stereo, version }, "Stereo",
+                                              juce::StringArray { "Linked", "Left/Right", "Mid/Side", "Mid only", "Side only" }, 0));
+        layout.add (frequencyParameter (ids::focusLow, "Focus low", 20.0f, 2000.0f, 20.0f));
+        layout.add (frequencyParameter (ids::focusHigh, "Focus high", 500.0f, 20000.0f, 20000.0f));
         layout.add (percentParameter (ids::mix, "Mix", 1.0f));
         layout.add (decibelParameter (ids::output, "Output", -24.0f, 24.0f, 0.0f));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::autoGain, version }, "Auto gain", false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::delta, version }, "Delta", false));
         return layout;
     }
 
@@ -96,8 +123,13 @@ namespace unfurl
           speed (state.getRawParameterValue (ids::speed)),
           speedFine (state.getRawParameterValue (ids::speedFine)),
           quality (state.getRawParameterValue (ids::quality)),
+          stereo (state.getRawParameterValue (ids::stereo)),
+          focusLow (state.getRawParameterValue (ids::focusLow)),
+          focusHigh (state.getRawParameterValue (ids::focusHigh)),
           mix (state.getRawParameterValue (ids::mix)),
-          output (state.getRawParameterValue (ids::output))
+          output (state.getRawParameterValue (ids::output)),
+          autoGain (state.getRawParameterValue (ids::autoGain)),
+          delta (state.getRawParameterValue (ids::delta))
     {
     }
 
@@ -113,8 +145,13 @@ namespace unfurl
         p.speed = static_cast<Speed> (juce::jlimit (0, 2, juce::roundToInt (speed->load (std::memory_order_relaxed))));
         p.speedFine = speedFine->load (std::memory_order_relaxed);
         p.quality = static_cast<Quality> (juce::jlimit (0, 2, juce::roundToInt (quality->load (std::memory_order_relaxed))));
+        p.stereo = static_cast<StereoMode> (juce::jlimit (0, 4, juce::roundToInt (stereo->load (std::memory_order_relaxed))));
+        p.focusLowHz = focusLow->load (std::memory_order_relaxed);
+        p.focusHighHz = std::max (focusHigh->load (std::memory_order_relaxed), p.focusLowHz * 1.5f);
         p.mix = mix->load (std::memory_order_relaxed);
         p.outputDb = output->load (std::memory_order_relaxed);
+        p.autoGain = autoGain->load (std::memory_order_relaxed) > 0.5f;
+        p.delta = delta->load (std::memory_order_relaxed) > 0.5f;
         return p;
     }
 } // namespace unfurl

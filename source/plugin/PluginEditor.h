@@ -38,6 +38,9 @@ namespace unfurl
         Knob* knob (const juce::String& parameterId);
         juce::ComboBox& presetBox() noexcept { return presets; }
         juce::TextButton& slotButton (bool b) noexcept { return b ? slotB : slotA; }
+        juce::TextButton& autoGainButton() noexcept { return autoGain; }
+        juce::TextButton& deltaButton() noexcept { return delta; }
+        juce::ComboBox& stereoBox() noexcept { return stereo; }
         void refreshPresetBox();
 
     private:
@@ -60,9 +63,11 @@ namespace unfurl
         std::map<juce::String, std::unique_ptr<Knob>> knobs;
         std::vector<juce::String> knobOrder;
 
-        juce::ComboBox presets, speed, quality;
-        juce::Label speedLabel, qualityLabel;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment;
+        juce::ComboBox presets, speed, quality, stereo;
+        juce::Label speedLabel, qualityLabel, stereoLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment;
+        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
         juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };
         juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };

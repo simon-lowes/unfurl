@@ -6,6 +6,6 @@
 - [x] M3 Squash
 - [x] M4 Colour
 - [x] M5 Low-latency path
-- [ ] M6 UI
+- [x] M6 UI
 - [ ] M7 Stereo, Focus, auto-gain, Delta, state
 - [ ] M8 Tuning, packaging, beta

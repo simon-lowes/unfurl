@@ -16,6 +16,8 @@ namespace unfurl
         addKnob (ids::squashCharacter, "Character");
         addKnob (ids::colour, "Colour");
         addKnob (ids::speedFine, "Fine");
+        addKnob (ids::focusLow, "Focus low");
+        addKnob (ids::focusHigh, "Focus high");
         addKnob (ids::mix, "Mix");
         addKnob (ids::output, "Output");
 
@@ -27,6 +29,22 @@ namespace unfurl
 
         addChoice (speed, speedLabel, ids::speed, "Speed", speedAttachment);
         addChoice (quality, qualityLabel, ids::quality, "Quality", qualityAttachment);
+        addChoice (stereo, stereoLabel, ids::stereo, "Stereo", stereoAttachment);
+        stereo.setTooltip ("Linked: one set of gains for both channels. Left/Right, Mid/Side: each shaped on its own. Mid or Side only: the other passes through.");
+        knob (ids::focusLow)->slider.setTooltip ("Unfurl leaves everything below this alone.");
+        knob (ids::focusHigh)->slider.setTooltip ("Unfurl leaves everything above this alone.");
+
+        for (auto [button, id, tip] : { std::tuple { &autoGain, ids::autoGain, "Match the processed loudness to the input's, so you compare tone, not level." },
+                                        std::tuple { &delta, ids::delta, "Hear only what Unfurl changes." } })
+        {
+            button->setClickingTogglesState (true);
+            button->setTooltip (tip);
+            button->onClick = [this] { processor.undoManager().beginNewTransaction(); };
+            addAndMakeVisible (*button);
+        }
+
+        autoGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::autoGain, autoGain);
+        deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
         quality.setTooltip ("Low latency: no delay, filters. Normal and High: spectral, with latency and finer resolution.");
 
         addAndMakeVisible (presets);
@@ -52,9 +70,16 @@ namespace unfurl
         undoButton.onClick = [this] { processor.undoManager().undo(); };
         redoButton.onClick = [this] { processor.undoManager().redo(); };
 
+        // The size it had in this session, or the default (read first: setting the limits
+        // resizes, which records a size).
+        const auto saved = processor.editorSize;
         setResizable (true, true);
         setResizeLimits (minWidth, minHeight, maxWidth, maxHeight);
-        setSize (defaultWidth, defaultHeight);
+
+        if (saved.x >= minWidth && saved.y >= minHeight && saved.x <= maxWidth && saved.y <= maxHeight)
+            setSize (saved.x, saved.y);
+        else
+            setSize (defaultWidth, defaultHeight);
         setWantsKeyboardFocus (true);
 
         startTimerHz (30);
@@ -146,11 +171,11 @@ namespace unfurl
         }
     }
 
-    void UnfurlEditor::stepPreset (int delta)
+    void UnfurlEditor::stepPreset (int step)
     {
         const auto count = processor.presetManager().numFactoryPresets();
         const auto current = juce::jmax (0, processor.presetManager().currentFactoryPreset());
-        presets.setSelectedId ((current + delta + count) % count + 1, juce::sendNotificationSync);
+        presets.setSelectedId ((current + step + count) % count + 1, juce::sendNotificationSync);
     }
 
     void UnfurlEditor::savePreset()
@@ -215,6 +240,7 @@ namespace unfurl
 
     void UnfurlEditor::resized()
     {
+        processor.editorSize = { getWidth(), getHeight() };
         auto area = getLocalBounds().reduced (12, 0);
 
         // Top bar.
@@ -240,19 +266,32 @@ namespace unfurl
 
         // Controls along the bottom, clear of the resize corner.
         area.removeFromBottom (14);
-        auto controls = area.removeFromBottom (juce::jlimit (130, 190, getHeight() / 4)).reduced (0, 4);
+        auto controls = area.removeFromBottom (juce::jlimit (140, 210, getHeight() / 4)).reduced (0, 4);
         area.removeFromBottom (4);
         spectrum.setBounds (area.reduced (0, 2));
 
-        const auto choiceWidth = 112;
-        auto choices = controls.removeFromRight (choiceWidth);
-        const auto choiceHeight = choices.getHeight() / 2;
-        for (auto [box, label] : { std::pair { &quality, &qualityLabel }, std::pair { &speed, &speedLabel } })
+        // Choices and switches on the right, two columns.
+        auto choices = controls.removeFromRight (232);
+        const auto rowHeight = choices.getHeight() / 2;
+        auto topRow = choices.removeFromTop (rowHeight);
+        auto bottomRow = choices;
+
+        const auto placeChoice = [] (juce::Rectangle<int> cell, juce::ComboBox& box, juce::Label& label)
         {
-            auto cell = choices.removeFromTop (choiceHeight).reduced (4, 6);
-            label->setBounds (cell.removeFromTop (16));
-            box->setBounds (cell.removeFromTop (26));
-        }
+            cell = cell.reduced (4, 4);
+            label.setBounds (cell.removeFromTop (16));
+            box.setBounds (cell.removeFromTop (26));
+        };
+
+        placeChoice (topRow.removeFromLeft (116), quality, qualityLabel);
+        placeChoice (topRow, stereo, stereoLabel);
+        placeChoice (bottomRow.removeFromLeft (116), speed, speedLabel);
+
+        auto switches = bottomRow.reduced (4, 4);
+        const auto buttonHeight = juce::jmin (26, (switches.getHeight() - 4) / 2);
+        autoGain.setBounds (switches.removeFromTop (buttonHeight));
+        switches.removeFromTop (4);
+        delta.setBounds (switches.removeFromTop (buttonHeight));
 
         const auto amountWidth = juce::roundToInt (controls.getHeight() * 1.1f);
         const auto others = static_cast<int> (knobOrder.size()) - 1;

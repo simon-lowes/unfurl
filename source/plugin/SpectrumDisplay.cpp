@@ -137,6 +137,17 @@ namespace unfurl
                         juce::Rectangle<float> (x + 3.0f, h - 16.0f, 40.0f, 14.0f), juce::Justification::left);
         }
 
+        // Outside Focus: shaded.
+        {
+            const auto low = state.getRawParameterValue (ids::focusLow)->load();
+            const auto high = state.getRawParameterValue (ids::focusHigh)->load();
+            g.setColour (colours::background.withAlpha (0.55f));
+            if (low > minHz * 1.01f)
+                g.fillRect (juce::Rectangle<float> (0.0f, 0.0f, xForHz (low), h));
+            if (high < maxHz * 0.99f)
+                g.fillRect (juce::Rectangle<float> (xForHz (high), 0.0f, w - xForHz (high), h));
+        }
+
         // The gain's 0 dB line and its scale.
         g.setColour (colours::outline.brighter (0.15f));
         g.drawHorizontalLine (juce::roundToInt (gainYForDb (0.0f)), 0.0f, w);

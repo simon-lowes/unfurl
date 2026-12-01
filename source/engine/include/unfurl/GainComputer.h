@@ -28,6 +28,10 @@ namespace unfurl
         void setAmount (float amount) noexcept { amountValue = amount; }
         float amount() const noexcept { return amountValue; }
 
+        /** How much each band may be worked on (Focus): 1 inside, fading to 0 outside. All 1
+            unless set. */
+        void setFocusWeights (const float* weights) noexcept;
+
         /** Updates the gains from one frame of measured levels and the target, both in dB. */
         void process (const float* measuredDb, const float* targetDb) noexcept;
 
@@ -37,7 +41,7 @@ namespace unfurl
     private:
         void smoothAcrossBands() noexcept;
 
-        std::vector<float> gains, deviation, scratch, bandwidths;
+        std::vector<float> gains, deviation, scratch, bandwidths, focus;
         float amountValue = 0.5f;
     };
 } // namespace unfurl

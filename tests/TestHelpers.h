@@ -9,13 +9,41 @@ namespace testing
 {
     inline constexpr double pi = 3.14159265358979323846;
 
+    /** Gaussian noise the same on every platform: std::mt19937's output is defined by the
+        standard, but std::normal_distribution's is not, so Box-Muller is done here. */
+    class Gaussian
+    {
+    public:
+        explicit Gaussian (unsigned seed) : rng (seed) {}
+
+        float operator() ()
+        {
+            if (hasSpare)
+            {
+                hasSpare = false;
+                return spare;
+            }
+
+            const auto u1 = (static_cast<double> (rng()) + 1.0) / 4294967297.0;
+            const auto u2 = static_cast<double> (rng()) / 4294967296.0;
+            const auto r = std::sqrt (-2.0 * std::log (u1));
+            spare = static_cast<float> (r * std::sin (2.0 * pi * u2));
+            hasSpare = true;
+            return static_cast<float> (r * std::cos (2.0 * pi * u2));
+        }
+
+    private:
+        std::mt19937 rng;
+        float spare = 0.0f;
+        bool hasSpare = false;
+    };
+
     inline std::vector<float> whiteNoise (std::size_t length, unsigned seed, float amplitude = 1.0f)
     {
-        std::mt19937 rng (seed);
-        std::normal_distribution<float> dist (0.0f, amplitude);
+        Gaussian gaussian (seed);
         std::vector<float> v (length);
         for (auto& s : v)
-            s = dist (rng);
+            s = gaussian() * amplitude;
         return v;
     }
 

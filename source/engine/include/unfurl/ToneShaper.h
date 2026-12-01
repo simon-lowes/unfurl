@@ -19,6 +19,15 @@ namespace unfurl
         high = 2
     };
 
+    enum class StereoMode
+    {
+        linked = 0,     // one analysis of both channels, the same gains on each
+        leftRight = 1,  // each channel analysed and shaped on its own
+        midSide = 2,    // mid and side each analysed and shaped on their own
+        midOnly = 3,    // only the mid is shaped; the side passes through
+        sideOnly = 4    // only the side is shaped; the mid passes through
+    };
+
     /** Every control the engine takes, in its natural units. */
     struct ToneShaperParameters
     {
@@ -30,13 +39,18 @@ namespace unfurl
         float squashCharacter = 0.5f; // 0 gentle to 1 firm
         float colour = 0.0f;          // 0 (off) to 1
         Quality quality = Quality::normal;
+        StereoMode stereo = StereoMode::linked;
+        float focusLowHz = 20.0f;     // the range Unfurl works in
+        float focusHighHz = 20000.0f;
         float mix = 1.0f;             // 0 (dry) to 1 (wet)
         float outputDb = 0.0f;
+        bool autoGain = false;        // match the processed signal's loudness to the input's
+        bool delta = false;           // hear only what Unfurl changes: output minus dry
     };
 
-    /** The whole of Unfurl's processing for up to two channels: the adaptive apply path for
-        the chosen quality, Colour, then mix with the latency-compensated dry signal and
-        output gain.
+    /** The whole of Unfurl's processing for up to two channels: stereo encoding, the adaptive
+        apply path for the chosen quality, Colour, auto-gain, then mix with the latency-
+        compensated dry signal, output gain and Delta.
         prepare() allocates everything; process() is real-time safe. */
     class ToneShaper
     {
@@ -70,9 +84,26 @@ namespace unfurl
         ApplyPath* active = &normal;
         Colour colour;
 
-        std::array<DelayLine, maxChannels> dryDelay;
+        void encode (float* const* block, std::size_t chans, int n) noexcept;
+        void decode (float* const* block, std::size_t chans, int n) noexcept;
+        void applyPath (float* const* block, std::size_t chans, int n) noexcept;
+        void configurePaths() noexcept;
+
+        std::array<DelayLine, maxChannels> dryDelay, passDelay;
         std::array<std::vector<float>, maxChannels> dry;
-        Ramp mix, output;
+        Ramp mix, output, deltaBlend;
+        StereoMode stereo = StereoMode::linked;
+
+        // Auto-gain: K-weighted (ITU-R BS.1770's shape) mean squares of dry and wet.
+        struct KWeighting
+        {
+            Biquad shelf, highPass;
+            float process (float x) noexcept { return highPass.process (shelf.process (x)); }
+            void reset() noexcept { shelf.reset(); highPass.reset(); }
+        };
+        std::array<KWeighting, maxChannels> dryWeighting, wetWeighting;
+        double dryLoudness = 0.0, wetLoudness = 0.0, loudnessCoeff = 0.9999;
+        float autoGainValue = 1.0f, autoGainCoeff = 0.999f;
         double rate = 48000.0;
         int maxBlock = 0;
     };

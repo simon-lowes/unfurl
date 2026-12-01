@@ -28,6 +28,7 @@ namespace unfurl
         void setAmount (float amount) noexcept { for (auto& c : cores) c.setAmount (amount); }
         void setHandles (const TargetHandles& handles) noexcept { for (auto& c : cores) c.setHandles (handles); }
         void setSquash (float rangeDb, float character) noexcept { for (auto& c : cores) c.setSquash (rangeDb, character); }
+        void setFocus (float lowHz, float highHz) noexcept { for (auto& c : cores) c.setFocus (lowHz, highHz); }
 
         /** The core channel ch is analysed by (all channels share core 0 when linked). */
         const AdaptiveCore& core (std::size_t ch = 0) const noexcept { return cores[linked ? 0 : ch]; }

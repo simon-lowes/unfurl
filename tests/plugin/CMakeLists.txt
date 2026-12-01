@@ -2,7 +2,8 @@
 add_executable(unfurl_plugin_tests
     Main.cpp
     EditorTests.cpp
-    PluginTests.cpp)
+    PluginTests.cpp
+    StateTests.cpp)
 
 target_link_libraries(unfurl_plugin_tests PRIVATE Unfurl Catch2::Catch2)
 target_include_directories(unfurl_plugin_tests PRIVATE

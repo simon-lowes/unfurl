@@ -20,8 +20,7 @@ namespace testing
         {
             const auto n = static_cast<std::size_t> (rate * seconds);
             std::vector<float> out (n, 0.0f);
-            std::mt19937 rng (seed);
-            std::normal_distribution<float> noise (0.0f, 1.0f);
+            Gaussian noise (seed);
             const auto beat = static_cast<std::size_t> (rate * 0.5);
 
             unfurl::Biquad snareFilter, hatFilter;
@@ -44,13 +43,13 @@ namespace testing
                 else                      // snare: tone and noise
                 {
                     s += 0.3 * std::sin (2.0 * pi * 190.0 * t) * std::exp (-t / 0.08);
-                    s += 0.35 * snareFilter.process (noise (rng)) * std::exp (-t / 0.12);
+                    s += 0.35 * snareFilter.process (noise()) * std::exp (-t / 0.12);
                 }
 
                 // Hats on every eighth.
                 const auto eighth = beat / 2;
                 const auto th = static_cast<double> (i % eighth) / rate;
-                s += 0.15 * hatFilter.process (noise (rng)) * std::exp (-th / 0.04);
+                s += 0.15 * hatFilter.process (noise()) * std::exp (-th / 0.04);
 
                 out[i] = static_cast<float> (s);
             }

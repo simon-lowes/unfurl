@@ -22,8 +22,13 @@ namespace unfurl
         inline constexpr auto speed = "speed";
         inline constexpr auto speedFine = "speedFine";
         inline constexpr auto quality = "quality";
+        inline constexpr auto stereo = "stereo";
+        inline constexpr auto focusLow = "focusLow";
+        inline constexpr auto focusHigh = "focusHigh";
         inline constexpr auto mix = "mix";
         inline constexpr auto output = "output";
+        inline constexpr auto autoGain = "autoGain";
+        inline constexpr auto delta = "delta";
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -48,7 +53,12 @@ namespace unfurl
         std::atomic<float>* speed;
         std::atomic<float>* speedFine;
         std::atomic<float>* quality;
+        std::atomic<float>* stereo;
+        std::atomic<float>* focusLow;
+        std::atomic<float>* focusHigh;
         std::atomic<float>* mix;
         std::atomic<float>* output;
+        std::atomic<float>* autoGain;
+        std::atomic<float>* delta;
     };
 } // namespace unfurl

@@ -28,12 +28,22 @@ namespace unfurl
         for (std::size_t ch = 0; ch < maxChannels; ++ch)
         {
             dryDelay[ch].prepare (high.latency());
+            passDelay[ch].prepare (high.latency());
             dry[ch].assign (static_cast<std::size_t> (maxBlock), 0.0f);
+
+            for (auto* k : { &dryWeighting[ch], &wetWeighting[ch] })
+            {
+                k->shelf.setCoefficients (Biquad::highShelf (sampleRate, 1500.0, 4.0));
+                k->highPass.setCoefficients (Biquad::highPass (sampleRate, 38.0, 0.5));
+            }
         }
 
         colour.prepare (sampleRate);
         mix.prepare (sampleRate, 0.05);
         output.prepare (sampleRate, 0.05);
+        deltaBlend.prepare (sampleRate, 0.02);
+        loudnessCoeff = std::exp (-1.0 / (3.0 * sampleRate));
+        autoGainCoeff = static_cast<float> (std::exp (-1.0 / (0.5 * sampleRate)));
         setParameters (params);
         reset();
     }
@@ -46,10 +56,18 @@ namespace unfurl
 
         for (auto& d : dryDelay)
             d.reset();
+        for (auto& d : passDelay)
+            d.reset();
+        for (auto* k : { &dryWeighting, &wetWeighting })
+            for (auto& w : *k)
+                w.reset();
 
         colour.reset();
         mix.snap (params.mix);
         output.snap (dbToGain (params.outputDb));
+        deltaBlend.snap (params.delta ? 1.0f : 0.0f);
+        dryLoudness = wetLoudness = 0.0;
+        autoGainValue = 1.0f;
     }
 
     ApplyPath& ToneShaper::pathFor (Quality q) noexcept
@@ -64,14 +82,34 @@ namespace unfurl
         return normal;
     }
 
+    void ToneShaper::configurePaths() noexcept
+    {
+        // Linked analyses both channels together; every other mode keeps them apart (in the
+        // single-channel modes only one channel goes through at all).
+        const auto link = stereo == StereoMode::linked;
+        lowLatency.setLinked (link);
+        normal.setLinked (link);
+        high.setLinked (link);
+    }
+
     void ToneShaper::setParameters (const ToneShaperParameters& p) noexcept
     {
         params = p;
 
         auto* wanted = &pathFor (p.quality);
-        if (wanted != active)
+        const auto stereoChanged = p.stereo != stereo;
+
+        if (stereoChanged)
+        {
+            stereo = p.stereo;
+            configurePaths();
+        }
+
+        if (wanted != active || stereoChanged)
         {
             wanted->reset();
+            for (auto& d : passDelay)
+                d.reset();
             active = wanted;
         }
 
@@ -83,14 +121,64 @@ namespace unfurl
             sp->setAmount (std::clamp (p.amount, 0.0f, 1.0f));
             sp->setHandles (p.handles);
             sp->setSquash (p.squashDb, p.squashCharacter);
+            sp->setFocus (p.focusLowHz, p.focusHighHz);
         }
 
         for (auto& d : dryDelay)
+            d.setDelay (active->latency());
+        for (auto& d : passDelay)
             d.setDelay (active->latency());
 
         colour.setAmount (p.colour);
         mix.setTarget (std::clamp (p.mix, 0.0f, 1.0f));
         output.setTarget (dbToGain (p.outputDb));
+        deltaBlend.setTarget (p.delta ? 1.0f : 0.0f);
+    }
+
+    void ToneShaper::encode (float* const* block, std::size_t chans, int n) noexcept
+    {
+        if (chans < 2 || stereo == StereoMode::linked || stereo == StereoMode::leftRight)
+            return;
+
+        for (int i = 0; i < n; ++i)
+        {
+            const auto l = block[0][i], r = block[1][i];
+            block[0][i] = 0.5f * (l + r);
+            block[1][i] = 0.5f * (l - r);
+        }
+    }
+
+    void ToneShaper::decode (float* const* block, std::size_t chans, int n) noexcept
+    {
+        if (chans < 2 || stereo == StereoMode::linked || stereo == StereoMode::leftRight)
+            return;
+
+        for (int i = 0; i < n; ++i)
+        {
+            const auto m = block[0][i], s = block[1][i];
+            block[0][i] = m + s;
+            block[1][i] = m - s;
+        }
+    }
+
+    void ToneShaper::applyPath (float* const* block, std::size_t chans, int n) noexcept
+    {
+        const auto samples = static_cast<std::size_t> (n);
+
+        if (chans < 2 || (stereo != StereoMode::midOnly && stereo != StereoMode::sideOnly))
+        {
+            active->process (block, chans, samples);
+            return;
+        }
+
+        // One channel shaped, the other only delayed to stay in line with it.
+        const auto shaped = stereo == StereoMode::midOnly ? 0u : 1u;
+        const auto passed = 1u - shaped;
+        float* one[] = { block[shaped] };
+        active->process (one, 1, samples);
+
+        for (std::size_t i = 0; i < samples; ++i)
+            block[passed][i] = passDelay[passed].process (block[passed][i]);
     }
 
     int ToneShaper::latencySamples() const noexcept
@@ -116,7 +204,9 @@ namespace unfurl
                     d[static_cast<std::size_t> (i)] = dryDelay[ch].process (block[ch][i]);
             }
 
-            active->process (block, chans, static_cast<std::size_t> (n));
+            encode (block, chans, n);
+            applyPath (block, chans, n);
+            decode (block, chans, n);
 
             float* dryBlock[maxChannels] {};
             for (std::size_t ch = 0; ch < chans; ++ch)
@@ -128,12 +218,39 @@ namespace unfurl
             {
                 const auto m = mix.next();
                 const auto g = output.next();
+                const auto deltaAmount = deltaBlend.next();
+
+                // Auto-gain: the wet's loudness matched to the dry's over about three seconds,
+                // within 12 dB, gliding over half a second. Held through silence.
+                if (params.autoGain)
+                {
+                    double dryPower = 0.0, wetPower = 0.0;
+                    for (std::size_t ch = 0; ch < chans; ++ch)
+                    {
+                        const auto kd = dryWeighting[ch].process (dry[ch][static_cast<std::size_t> (i)]);
+                        const auto kw = wetWeighting[ch].process (block[ch][i]);
+                        dryPower += static_cast<double> (kd) * kd;
+                        wetPower += static_cast<double> (kw) * kw;
+                    }
+
+                    dryLoudness = dryPower + loudnessCoeff * (dryLoudness - dryPower);
+                    wetLoudness = wetPower + loudnessCoeff * (wetLoudness - wetPower);
+                }
+
+                auto wanted = 1.0f;
+                if (params.autoGain && dryLoudness > 1.0e-10 && wetLoudness > 1.0e-10)
+                    wanted = static_cast<float> (std::clamp (std::sqrt (dryLoudness / wetLoudness), 0.25, 4.0));
+
+                autoGainValue = wanted + autoGainCoeff * (autoGainValue - wanted);
 
                 for (std::size_t ch = 0; ch < chans; ++ch)
                 {
-                    const auto wet = block[ch][i];
+                    const auto wet = block[ch][i] * autoGainValue;
                     const auto d = dry[ch][static_cast<std::size_t> (i)];
-                    block[ch][i] = (d + m * (wet - d)) * g;
+                    const auto out = (d + m * (wet - d)) * g;
+
+                    // Delta: the output less the dry, so the two add back up to the output.
+                    block[ch][i] = out - deltaAmount * d;
                 }
             }
 
