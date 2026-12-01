@@ -35,10 +35,14 @@ add_compile_definitions($<$<CONFIG:Debug>:JUCE_LOG_ASSERTIONS=1>)
 
 include(cmake/Dependencies.cmake)
 
-add_subdirectory(source/engine)
-add_subdirectory(source/plugin)
-
 if(UNFURL_BUILD_TESTS)
     enable_testing()
+endif()
+
+add_subdirectory(source/engine)
+add_subdirectory(source/plugin)
+add_subdirectory(tools/compare)
+
+if(UNFURL_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

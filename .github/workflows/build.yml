@@ -405,6 +405,12 @@ jobs:
             build_type: RelWithDebInfo
             sanitize: realtime
             clang: true
+          # The tests that run threads against each other (audio, automation, editor and
+          # state at once; the triple buffer), looking for data races.
+          - name: Thread sanitizer (Linux)
+            build_type: RelWithDebInfo
+            sanitize: thread
+            tests: --label-regex "^threads$" --parallel 1
           - name: Address and undefined behaviour sanitizers (Linux)
             build_type: RelWithDebInfo
             sanitize: address,undefined
@@ -414,6 +420,7 @@ jobs:
 
     env:
       RTSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
       ASAN_OPTIONS: detect_leaks=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
 
@@ -441,7 +448,7 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DUNFURL_SANITIZE=${{ matrix.sanitize }}
 
       - name: Build
-        run: cmake --build build --target unfurl_tests unfurl_plugin_tests --parallel
+        run: cmake --build build --target unfurl_tests unfurl_plugin_tests unfurl_compare --parallel
 
       - name: Tests
-        run: xvfb-run -a ctest --test-dir build --parallel 2 --no-tests=error --output-on-failure
+        run: xvfb-run -a ctest --test-dir build --parallel 2 ${{ matrix.tests }} --no-tests=error --output-on-failure
