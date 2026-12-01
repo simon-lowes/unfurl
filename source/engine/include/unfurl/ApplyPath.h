@@ -1,0 +1,46 @@
+#pragma once
+
+#include <unfurl/AdaptiveCore.h>
+#include <unfurl/Realtime.h>
+
+#include <array>
+#include <cstddef>
+
+namespace unfurl
+{
+    /** What the apply paths share: up to two adaptive cores (one when channels are linked,
+        one per channel otherwise) and the controls that reach them. */
+    class ApplyPath
+    {
+    public:
+        static constexpr std::size_t maxChannels = 2;
+
+        virtual ~ApplyPath() = default;
+
+        virtual void reset() noexcept = 0;
+        virtual void process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING = 0;
+        virtual std::size_t latency() const noexcept = 0;
+
+        void setLinked (bool shouldLink) noexcept { linked = shouldLink; }
+        bool isLinked() const noexcept { return linked; }
+
+        void setTimes (AnalysisTimes times) noexcept { for (auto& c : cores) c.setTimes (times); }
+        void setAmount (float amount) noexcept { for (auto& c : cores) c.setAmount (amount); }
+        void setHandles (const TargetHandles& handles) noexcept { for (auto& c : cores) c.setHandles (handles); }
+        void setSquash (float rangeDb, float character) noexcept { for (auto& c : cores) c.setSquash (rangeDb, character); }
+
+        /** The core channel ch is analysed by (all channels share core 0 when linked). */
+        const AdaptiveCore& core (std::size_t ch = 0) const noexcept { return cores[linked ? 0 : ch]; }
+
+        /** Counts frames analysed, so a reader can see something new. */
+        std::size_t framesProcessed() const noexcept { return frameCount; }
+
+    protected:
+        AdaptiveCore& coreFor (std::size_t ch) noexcept { return cores[linked ? 0 : ch]; }
+        std::size_t numGroups (std::size_t numChannels) const noexcept { return linked ? 1 : numChannels; }
+
+        std::array<AdaptiveCore, maxChannels> cores;
+        std::size_t frameCount = 0;
+        bool linked = true;
+    };
+} // namespace unfurl

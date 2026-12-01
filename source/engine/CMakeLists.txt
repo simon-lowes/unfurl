@@ -16,8 +16,10 @@ add_library(unfurl_engine STATIC
     src/BandLayout.cpp
     src/Colour.cpp
     src/Fft.cpp
+    src/FilterBank.cpp
     src/GainComputer.cpp
     src/LevelFollower.cpp
+    src/LowLatencyProcessor.cpp
     src/Oversampler.cpp
     src/SpectralAnalyser.cpp
     src/SpectralProcessor.cpp

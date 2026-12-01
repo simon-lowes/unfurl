@@ -172,7 +172,7 @@ TEST_CASE ("Pink noise with a 6 dB bump gets a cut there", "[apply][behaviour]")
     const auto out = render (shaper, input);
 
     // The gain the engine settled on has its deepest cut in the mid-range at the bump.
-    const auto& gains = shaper.activeSpectral().core().bandGainsDb();
+    const auto& gains = shaper.activePath().core().bandGainsDb();
     const auto bandAt = [&] (float hz) { return testing::nearestBand (centres, hz); };
     REQUIRE (gains[bumpBand] < -2.5f);
     REQUIRE (gains[bumpBand] < gains[bandAt (250.0f)] - 2.0f);
@@ -246,7 +246,7 @@ TEST_CASE ("Gains don't depend on the input's level", "[apply][behaviour]")
         shaper.setParameters (params (0.8f));
         shaper.reset();
         render (shaper, signal);
-        return shaper.activeSpectral().core().bandGainsDb();
+        return shaper.activePath().core().bandGainsDb();
     };
 
     const auto a = gainsFor (loud);
@@ -268,7 +268,7 @@ TEST_CASE ("Silence leaves the gains alone and makes no noise", "[apply][behavio
     for (auto s : out)
         REQUIRE_THAT (s, WithinAbs (0.0, 0.0));
 
-    for (auto g : shaper.activeSpectral().core().bandGainsDb())
+    for (auto g : shaper.activePath().core().bandGainsDb())
         REQUIRE_THAT (g, WithinAbs (0.0, 0.0));
 }
 
