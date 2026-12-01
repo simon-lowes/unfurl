@@ -37,6 +37,10 @@ namespace unfurl
 
         const juce::String& currentName() const noexcept { return name; }
 
+        /** The inactive slot's settings, for saving with the session, and putting them back. */
+        juce::ValueTree otherSlotState() const { return other; }
+        void restoreSlots (Slot active, const juce::ValueTree& otherState);
+
     private:
         void applyValues (const std::vector<std::pair<const char*, float>>& values);
         void replaceState (const juce::ValueTree& tree);

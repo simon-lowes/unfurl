@@ -25,7 +25,7 @@ namespace unfurl
     {
     public:
         static constexpr float maxRangeDb = 12.0f;
-        static constexpr float spreadWeight = 2.5f;
+        static constexpr float spreadWeight = 2.75f;
 
         /** bandwidthsHz: each band's width (BandLayout), which sets how much its level swings
             from frame to frame in steady noise; binWidthHz: the FFT's bin spacing. */

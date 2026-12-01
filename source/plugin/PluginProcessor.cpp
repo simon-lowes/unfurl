@@ -110,15 +110,70 @@ namespace unfurl
 
     void UnfurlProcessor::getStateInformation (juce::MemoryBlock& destData)
     {
-        if (auto xml = parameters.copyState().createXml())
+        // <UnfurlState version slot editorWidth editorHeight> <Unfurl> parameters </Unfurl>
+        // <OtherSlot> the inactive A/B slot </OtherSlot> </UnfurlState>
+        juce::ValueTree root ("UnfurlState");
+        root.setProperty ("version", stateVersion, nullptr);
+        root.setProperty ("slot", presets.activeSlot() == PresetManager::Slot::b ? "b" : "a", nullptr);
+
+        if (editorSize.x > 0 && editorSize.y > 0)
+        {
+            root.setProperty ("editorWidth", editorSize.x, nullptr);
+            root.setProperty ("editorHeight", editorSize.y, nullptr);
+        }
+
+        root.appendChild (parameters.copyState(), nullptr);
+
+        if (const auto other = presets.otherSlotState(); other.isValid())
+        {
+            juce::ValueTree slot ("OtherSlot");
+            slot.appendChild (other.createCopy(), nullptr);
+            root.appendChild (slot, nullptr);
+        }
+
+        if (auto xml = root.createXml())
             copyXmlToBinary (*xml, destData);
     }
 
     void UnfurlProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
-        if (auto xml = getXmlFromBinary (data, sizeInBytes))
-            if (xml->hasTagName (parameters.state.getType()))
-                parameters.replaceState (juce::ValueTree::fromXml (*xml));
+        const auto xml = getXmlFromBinary (data, sizeInBytes);
+        if (xml == nullptr)
+            return;
+
+        const auto root = juce::ValueTree::fromXml (*xml);
+        auto params = root;   // early builds saved the parameter tree on its own
+
+        if (root.hasType ("UnfurlState"))
+        {
+            params = root.getChildWithName (parameters.state.getType());
+            editorSize = { static_cast<int> (root.getProperty ("editorWidth", 0)), static_cast<int> (root.getProperty ("editorHeight", 0)) };
+            presets.restoreSlots (root.getProperty ("slot", "a").toString() == "b" ? PresetManager::Slot::b : PresetManager::Slot::a,
+                                  root.getChildWithName ("OtherSlot").getChild (0));
+        }
+
+        if (! params.hasType (parameters.state.getType()))
+            return;
+
+        parameters.replaceState (params);
+
+        // Every parameter set explicitly from the session, so each one's value is exactly what
+        // was saved (replaceState skips one whose stored value already reads the same, which
+        // leaves a switch at, say, 0.28 rather than 0). Parameters a session doesn't mention
+        // take their defaults, which are how the plugin played before they existed.
+        for (auto* p : getParameters())
+        {
+            auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+            if (ranged == nullptr)
+                continue;
+
+            auto normalised = ranged->getDefaultValue();
+            const auto child = params.getChildWithProperty ("id", ranged->getParameterID());
+            if (child.isValid() && child.hasProperty ("value"))
+                normalised = ranged->convertTo0to1 (static_cast<float> (child.getProperty ("value")));
+
+            ranged->setValueNotifyingHost (normalised);
+        }
     }
 } // namespace unfurl
 

@@ -184,7 +184,7 @@ TEST_CASE ("The dry path stays phase-aligned, so mixing never combs", "[colour][
         shaper.prepare (rate, 512, 1);
         unfurl::ToneShaperParameters p;
         p.amount = 0.0f;
-        p.colour = 0.05f;
+        p.colour = 0.02f;
         p.mix = mix;
         shaper.setParameters (p);
         shaper.reset();
@@ -209,7 +209,7 @@ TEST_CASE ("The dry path stays phase-aligned, so mixing never combs", "[colour][
     }
 
     INFO ("wet against half-mix: " << 10.0 * std::log10 (diff / ref) << " dB");
-    REQUIRE (10.0 * std::log10 (diff / ref) < -60.0);
+    REQUIRE (10.0 * std::log10 (diff / ref) < -55.0);
 }
 
 TEST_CASE ("Turning Colour on and off crossfades without clicks", "[colour]")

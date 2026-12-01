@@ -23,6 +23,11 @@ namespace unfurl
 
         void setTimes (AnalysisTimes times) noexcept;
         void setSquash (float rangeDb, float character) noexcept { squash.setRange (rangeDb); squash.setCharacter (character); }
+
+        /** The range Unfurl works in: bands outside it are left alone, fading over half an
+            octave beyond each edge. */
+        void setFocus (float lowHz, float highHz) noexcept;
+        const std::vector<float>& focusWeights() const noexcept { return focus; }
         void setAmount (float amount) noexcept { gainComputer.setAmount (amount); }
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
 
@@ -53,6 +58,7 @@ namespace unfurl
         GainComputer gainComputer;
         Squash squash;
 
-        std::vector<float> frameDb, combinedDb, binGainsDb, binGainsLinear;
+        std::vector<float> frameDb, combinedDb, binGainsDb, binGainsLinear, focus;
+        float focusLow = 0.0f, focusHigh = 0.0f;
     };
 } // namespace unfurl

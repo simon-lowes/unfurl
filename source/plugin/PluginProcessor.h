@@ -47,6 +47,13 @@ namespace unfurl
         PresetManager& presetManager() noexcept { return presets; }
         juce::UndoManager& undoManager() noexcept { return undo; }
 
+        /** The session's state format. Raise it when the format changes, and keep loading every
+            older one (tests/plugin/StateTests.cpp). */
+        static constexpr int stateVersion = 1;
+
+        /** The editor's size, kept with the session. */
+        juce::Point<int> editorSize { 0, 0 };
+
         /** The newest display frame, if there is one since the last call (interface thread only). */
         bool readDisplay (DisplayFrame& out);
 

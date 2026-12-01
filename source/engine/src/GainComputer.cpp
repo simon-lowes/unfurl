@@ -9,6 +9,7 @@ namespace unfurl
     {
         const auto numBands = bandwidthsHz.size();
         bandwidths = bandwidthsHz;
+        focus.assign (numBands, 1.0f);
         gains.assign (numBands, 0.0f);
         deviation.assign (numBands, 0.0f);
         scratch.assign (numBands, 0.0f);
@@ -18,6 +19,11 @@ namespace unfurl
     {
         std::fill (gains.begin(), gains.end(), 0.0f);
         std::fill (deviation.begin(), deviation.end(), 0.0f);
+    }
+
+    void GainComputer::setFocusWeights (const float* weights) noexcept
+    {
+        std::copy (weights, weights + focus.size(), focus.begin());
     }
 
     void GainComputer::process (const float* measuredDb, const float* targetDb) noexcept
@@ -48,28 +54,50 @@ namespace unfurl
             // Full boost up to 30 dB short of the target, none from 45 dB short: such a band
             // is essentially empty, and lifting it would only lift noise.
             const auto allowedBoost = maxBoostDb * std::clamp ((45.0f - deviation[b]) / 15.0f, 0.0f, 1.0f);
-            gains[b] = std::clamp (amountValue * deviation[b], -maxCutDb, allowedBoost);
+            gains[b] = std::clamp (amountValue * deviation[b], -maxCutDb, allowedBoost) * focus[b];
         }
 
         smoothAcrossBands();
 
-        // Keep the power: offset the curve so the bands' powers, weighted by the gains, sum
-        // to what they did.
+        // Smoothing spreads a little gain past the Focus edges; take it back out.
+        for (std::size_t b = 0; b < bands; ++b)
+            gains[b] *= focus[b];
+
+        // Keep the power: offset the curve (only where Focus lets it work) so the bands'
+        // powers, weighted by the gains, sum to what they did. With every band in focus the
+        // first estimate is exact; otherwise a few Newton steps finish the job.
         double before = 0.0, after = 0.0;
 
         for (std::size_t b = 0; b < bands; ++b)
         {
-            const auto power = std::pow (10.0, 0.1 * static_cast<double> (measuredDb[b])) * bandwidths[b];
-            before += power;
-            after += power * std::pow (10.0, 0.1 * static_cast<double> (gains[b]));
+            scratch[b] = static_cast<float> (std::pow (10.0, 0.1 * static_cast<double> (measuredDb[b])) * bandwidths[b]);
+            before += scratch[b];
+            after += scratch[b] * std::pow (10.0, 0.1 * static_cast<double> (gains[b]));
         }
 
         if (before > 0.0 && after > 0.0)
         {
-            const auto makeUp = static_cast<float> (-10.0 * std::log10 (after / before));
+            auto makeUp = -10.0 * std::log10 (after / before);
+            constexpr double ln10Over10 = 0.23025850929940458;
 
-            for (auto& g : gains)
-                g = std::clamp (g + makeUp, -maxCutDb, maxBoostDb);
+            for (int step = 0; step < 4; ++step)
+            {
+                double f = -before, slope = 0.0;
+                for (std::size_t b = 0; b < bands; ++b)
+                {
+                    const auto p = scratch[b] * std::pow (10.0, 0.1 * (gains[b] + makeUp * focus[b]));
+                    f += p;
+                    slope += p * ln10Over10 * focus[b];
+                }
+
+                if (slope <= 0.0 || std::abs (f) < before * 1.0e-6)
+                    break;
+
+                makeUp -= f / slope;
+            }
+
+            for (std::size_t b = 0; b < bands; ++b)
+                gains[b] = std::clamp (gains[b] + static_cast<float> (makeUp) * focus[b], -maxCutDb, maxBoostDb);
         }
     }
 

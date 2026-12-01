@@ -3,6 +3,7 @@
 #include <unfurl/Decibels.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace unfurl
 {
@@ -20,6 +21,10 @@ namespace unfurl
         gainComputer.prepare (widths);
 
         squash.prepare (widths, bands.binWidthHz(), sampleRate / static_cast<double> (fftSize / 4));
+
+        focus.assign (bands.numBands(), 1.0f);
+        focusLow = focusHigh = 0.0f;
+        setFocus (0.0f, 1.0e9f);
 
         frameDb.assign (bands.numBands(), -150.0f);
         combinedDb.assign (bands.numBands(), 0.0f);
@@ -45,6 +50,31 @@ namespace unfurl
         squash.setReferenceScale (times.attackSeconds / 0.25f);
     }
 
+    void AdaptiveCore::setFocus (float lowHz, float highHz) noexcept
+    {
+        if (lowHz == focusLow && highHz == focusHigh)
+            return;
+
+        focusLow = lowHz;
+        focusHigh = highHz;
+
+        for (std::size_t b = 0; b < focus.size(); ++b)
+        {
+            // Octaves outside the range (a hair of tolerance, so the default range covers
+            // every band exactly), faded with a raised cosine over half an octave.
+            const auto hz = bands.centreHz (b);
+            auto outside = 0.0f;
+            if (hz < lowHz * 0.999f)
+                outside = std::log2 (lowHz / hz);
+            else if (hz > highHz * 1.001f)
+                outside = std::log2 (hz / highHz);
+
+            focus[b] = outside <= 0.0f ? 1.0f : outside >= 0.5f ? 0.0f : 0.5f + 0.5f * std::cos (static_cast<float> (pi) * outside / 0.5f);
+        }
+
+        gainComputer.setFocusWeights (focus.data());
+    }
+
     void AdaptiveCore::update() noexcept
     {
         analysis.finish (frameDb.data());
@@ -59,7 +89,7 @@ namespace unfurl
         const auto& reduction = squash.reductionDb();
 
         for (std::size_t b = 0; b < combinedDb.size(); ++b)
-            combinedDb[b] = balance[b] + reduction[b];
+            combinedDb[b] = balance[b] + reduction[b] * focus[b];
 
         bands.bandGainsToBinGains (combinedDb.data(), binGainsDb.data());
 

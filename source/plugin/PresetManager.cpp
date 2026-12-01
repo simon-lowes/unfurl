@@ -120,6 +120,12 @@ namespace unfurl
         slot = newSlot;
     }
 
+    void PresetManager::restoreSlots (Slot active, const juce::ValueTree& otherState)
+    {
+        slot = active;
+        other = otherState.isValid() ? otherState.createCopy() : juce::ValueTree();
+    }
+
     void PresetManager::copyActiveToOther()
     {
         other = state.copyState();

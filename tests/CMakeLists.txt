@@ -4,15 +4,18 @@ add_executable(unfurl_tests
     ColourTests.cpp
     FftTests.cpp
     GainComputerTests.cpp
+    GoldenTests.cpp
     LowLatencyTests.cpp
     OversamplerTests.cpp
     ProgrammeTests.cpp
     SpectralProcessorTests.cpp
     SquashTests.cpp
+    StereoFocusTests.cpp
     TargetTests.cpp
     TripleBufferTests.cpp)
 
 target_link_libraries(unfurl_tests PRIVATE unfurl_engine Catch2::Catch2WithMain)
+target_compile_definitions(unfurl_tests PRIVATE UNFURL_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 
 include(CTest)
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
