@@ -1,8 +1,10 @@
 add_executable(unfurl_tests
     AllocationCounter.cpp
     AnalysisTests.cpp
+    ColourTests.cpp
     FftTests.cpp
     GainComputerTests.cpp
+    OversamplerTests.cpp
     ProgrammeTests.cpp
     SpectralProcessorTests.cpp
     SquashTests.cpp

@@ -51,6 +51,15 @@ namespace unfurl
             return { (1.0 + c) * 0.5 / a0, -(1.0 + c) / a0, (1.0 + c) * 0.5 / a0, -2.0 * c / a0, (1.0 - alpha) / a0 };
         }
 
+        static Coefficients allPass (double sampleRate, double hz, double q = 0.7071067811865476) noexcept
+        {
+            const auto w = 2.0 * pi * hz / sampleRate;
+            const auto alpha = std::sin (w) / (2.0 * q);
+            const auto c = std::cos (w);
+            const auto a0 = 1.0 + alpha;
+            return { (1.0 - alpha) / a0, -2.0 * c / a0, 1.0, -2.0 * c / a0, (1.0 - alpha) / a0 };
+        }
+
         static Coefficients peak (double sampleRate, double hz, double q, double gainDb) noexcept
         {
             const auto a = std::pow (10.0, gainDb / 40.0);

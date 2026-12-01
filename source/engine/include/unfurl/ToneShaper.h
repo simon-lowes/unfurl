@@ -1,5 +1,6 @@
 #pragma once
 
+#include <unfurl/Colour.h>
 #include <unfurl/DelayLine.h>
 #include <unfurl/Ramp.h>
 #include <unfurl/Realtime.h>
@@ -26,13 +27,15 @@ namespace unfurl
         float speedFine = 0.0f;       // -1 (slower) to 1 (faster)
         float squashDb = 0.0f;        // Squash range, 0 (off) to 12 dB
         float squashCharacter = 0.5f; // 0 gentle to 1 firm
+        float colour = 0.0f;          // 0 (off) to 1
         Quality quality = Quality::normal;
         float mix = 1.0f;             // 0 (dry) to 1 (wet)
         float outputDb = 0.0f;
     };
 
     /** The whole of Unfurl's processing for up to two channels: the adaptive apply path for
-        the chosen quality, then mix with the latency-compensated dry signal and output gain.
+        the chosen quality, Colour, then mix with the latency-compensated dry signal and
+        output gain.
         prepare() allocates everything; process() is real-time safe. */
     class ToneShaper
     {
@@ -62,6 +65,7 @@ namespace unfurl
         ToneShaperParameters params;
         SpectralProcessor normal, high;
         SpectralProcessor* active = &normal;
+        Colour colour;
 
         std::array<DelayLine, maxChannels> dryDelay;
         std::array<std::vector<float>, maxChannels> dry;
