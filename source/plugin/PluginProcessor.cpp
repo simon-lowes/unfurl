@@ -1,3 +1,4 @@
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 
 namespace unfurl
@@ -6,7 +7,7 @@ namespace unfurl
         : AudioProcessor (BusesProperties()
                               .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-          parameters (*this, nullptr, "Unfurl", createParameterLayout()),
+          parameters (*this, &undo, "Unfurl", createParameterLayout()),
           reader (parameters)
     {
         // Something sensible before the host prepares: the latency of the default quality.
@@ -57,12 +58,54 @@ namespace unfurl
 
         applyParameters();
         shaper.process (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
+        publishDisplay();
+    }
+
+    void UnfurlProcessor::publishDisplay() noexcept
+    {
+        const auto& path = shaper.activePath();
+        if (path.framesProcessed() == lastDisplayedFrame)
+            return;
+
+        lastDisplayedFrame = path.framesProcessed();
+        const auto& core = path.core (0);
+        const auto bands = std::min (core.layout().numBands(), DisplayFrame::maxBands);
+
+        auto& f = display.back();
+        f.numBands = bands;
+        f.frame = lastDisplayedFrame;
+        f.hasSignal = ! core.levels().empty() && core.levels()[0] > -149.0f;
+
+        for (std::size_t b = 0; b < bands; ++b)
+        {
+            f.centresHz[b] = core.layout().centreHz (b);
+            f.inputDb[b] = core.levels()[b];
+            f.targetDb[b] = core.targetCurve().bandsDb()[b];
+            f.gainDb[b] = core.bandGainsDb()[b];
+            f.squashDb[b] = core.squashDb()[b];
+        }
+
+        display.publish();
+    }
+
+    bool UnfurlProcessor::readDisplay (DisplayFrame& out)
+    {
+        if (! display.update())
+            return false;
+
+        out = display.front();
+        return true;
+    }
+
+    const juce::String UnfurlProcessor::getProgramName (int index)
+    {
+        const auto& factory = PresetManager::factoryPresets();
+        return juce::isPositiveAndBelow (index, static_cast<int> (factory.size())) ? juce::String (factory[static_cast<std::size_t> (index)].name) : juce::String();
     }
 
     juce::AudioProcessorEditor* UnfurlProcessor::createEditor()
     {
-        // The generic editor until Unfurl's own interface lands (M6).
-        return new juce::GenericAudioProcessorEditor (*this);
+        return new UnfurlEditor (*this);
     }
 
     void UnfurlProcessor::getStateInformation (juce::MemoryBlock& destData)

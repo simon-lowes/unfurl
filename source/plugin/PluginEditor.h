@@ -1,0 +1,76 @@
+#pragma once
+
+#include "LookAndFeel.h"
+#include "SpectrumDisplay.h"
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace unfurl
+{
+    class UnfurlProcessor;
+
+    /** Unfurl's interface: presets, A/B and undo along the top; the live display with the
+        target handles; the controls beneath. Resizable. */
+    class UnfurlEditor final : public juce::AudioProcessorEditor, private juce::Timer
+    {
+    public:
+        explicit UnfurlEditor (UnfurlProcessor&);
+        ~UnfurlEditor() override;
+
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        bool keyPressed (const juce::KeyPress&) override;
+
+        static constexpr int defaultWidth = 960, defaultHeight = 600;
+        static constexpr int minWidth = 760, minHeight = 480, maxWidth = 1800, maxHeight = 1120;
+
+        SpectrumDisplay& display() noexcept { return spectrum; }
+
+        /** A labelled knob (public so tests can find and turn them). */
+        struct Knob
+        {
+            juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+            juce::Label label;
+            std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+        };
+
+        Knob* knob (const juce::String& parameterId);
+        juce::ComboBox& presetBox() noexcept { return presets; }
+        juce::TextButton& slotButton (bool b) noexcept { return b ? slotB : slotA; }
+        void refreshPresetBox();
+
+    private:
+        void timerCallback() override;
+        void addKnob (const char* id, const juce::String& name);
+        void addChoice (juce::ComboBox& box, juce::Label& label, const char* id, const juce::String& name,
+                        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& attachment);
+        void choosePreset (int itemId);
+        void savePreset();
+        void stepPreset (int delta);
+        void updateSlotButtons();
+
+        UnfurlProcessor& processor;
+        UnfurlLookAndFeel lookAndFeel;
+        juce::TooltipWindow tooltips { this, 600 };
+
+        SpectrumDisplay spectrum;
+        DisplayFrame frame;
+
+        std::map<juce::String, std::unique_ptr<Knob>> knobs;
+        std::vector<juce::String> knobOrder;
+
+        juce::ComboBox presets, speed, quality;
+        juce::Label speedLabel, qualityLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment;
+        juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
+        juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };
+        juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
+        std::unique_ptr<juce::FileChooser> chooser;
+        juce::Array<juce::File> userFiles;
+
+        static constexpr int userPresetIdOffset = 1000;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnfurlEditor)
+    };
+} // namespace unfurl

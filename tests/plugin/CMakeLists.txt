@@ -1,6 +1,7 @@
 # Tests that load the whole plugin: state, parameters and processing as a host drives them.
 add_executable(unfurl_plugin_tests
     Main.cpp
+    EditorTests.cpp
     PluginTests.cpp)
 
 target_link_libraries(unfurl_plugin_tests PRIVATE Unfurl Catch2::Catch2)

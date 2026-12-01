@@ -1,8 +1,11 @@
 #pragma once
 
+#include "DisplayData.h"
 #include "Parameters.h"
+#include "PresetManager.h"
 
 #include <unfurl/ToneShaper.h>
+#include <unfurl/TripleBuffer.h>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -30,10 +33,10 @@ namespace unfurl
         bool isMidiEffect() const override { return false; }
         double getTailLengthSeconds() const override { return 0.0; }
 
-        int getNumPrograms() override { return 1; }
-        int getCurrentProgram() override { return 0; }
-        void setCurrentProgram (int) override {}
-        const juce::String getProgramName (int) override { return "Default"; }
+        int getNumPrograms() override { return presets.numFactoryPresets(); }
+        int getCurrentProgram() override { return juce::jmax (0, presets.currentFactoryPreset()); }
+        void setCurrentProgram (int index) override { presets.loadFactoryPreset (index); }
+        const juce::String getProgramName (int index) override;
         void changeProgramName (int, const juce::String&) override {}
 
         void getStateInformation (juce::MemoryBlock& destData) override;
@@ -41,11 +44,21 @@ namespace unfurl
 
         juce::AudioProcessorValueTreeState& state() noexcept { return parameters; }
         const ToneShaper& engine() const noexcept { return shaper; }
+        PresetManager& presetManager() noexcept { return presets; }
+        juce::UndoManager& undoManager() noexcept { return undo; }
+
+        /** The newest display frame, if there is one since the last call (interface thread only). */
+        bool readDisplay (DisplayFrame& out);
 
     private:
         void applyParameters() noexcept;
+        void publishDisplay() noexcept;
 
+        juce::UndoManager undo;
         juce::AudioProcessorValueTreeState parameters;
+        PresetManager presets { parameters };
+        TripleBuffer<DisplayFrame> display;
+        std::size_t lastDisplayedFrame = 0;
         ParameterReader reader;
         ToneShaper shaper;
 
