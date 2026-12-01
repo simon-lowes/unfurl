@@ -235,6 +235,39 @@ jobs:
           archive: false
           if-no-files-found: error
 
+      # The comparison kit's command-line tool (tools/compare/README.md), with its README, so
+      # it can be used without building Unfurl. macOS and Linux: .tar.gz (keeps the
+      # executable bit); Windows: .zip.
+      - name: Package the comparison tool
+        shell: bash
+        run: |
+          mkdir -p compare-tool
+          case "$RUNNER_OS" in
+            Windows) BIN=build/tools/compare/Release/unfurl_compare.exe ;;
+            *)       BIN=build/tools/compare/unfurl_compare ;;
+          esac
+          [ -f "$BIN" ] || { echo "not built: $BIN"; exit 1; }
+          cp "$BIN" compare-tool/
+          cp tools/compare/README.md compare-tool/README.md
+          # It runs on its own: the self-test renders and compares end to end.
+          ./compare-tool/$(basename "$BIN") selftest > /dev/null
+          NAME="Unfurl-Compare-${{ matrix.artifact }}"
+          NAME="${NAME/Unfurl-Compare-Unfurl-/Unfurl-Compare-}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            (cd compare-tool && 7z a -tzip "../$NAME.zip" . > /dev/null)
+          else
+            tar czf "$NAME.tar.gz" -C compare-tool .
+          fi
+          ls -la Unfurl-Compare-*
+
+      - name: Upload the comparison tool
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          path: Unfurl-Compare-*
+          archive: false
+          if-no-files-found: error
+
       # The beta installer: one .pkg with each format as a component (not signed yet).
       # The run number tells beta drops of one version apart, in the file names and the
       # package version (so installing over an older drop is an upgrade).
