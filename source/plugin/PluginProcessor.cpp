@@ -1,28 +1,36 @@
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
 
 namespace unfurl
 {
-    namespace
-    {
-        juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
-        {
-            return {};
-        }
-    }
-
     UnfurlProcessor::UnfurlProcessor()
         : AudioProcessor (BusesProperties()
                               .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-          parameters (*this, nullptr, "Unfurl", createLayout())
+          parameters (*this, nullptr, "Unfurl", createParameterLayout()),
+          reader (parameters)
     {
+        // Something sensible before the host prepares: the latency of the default quality.
+        shaper.prepare (48000.0, 512, 2);
+        setLatencySamples (shaper.latencySamples());
     }
 
     UnfurlProcessor::~UnfurlProcessor() = default;
 
-    void UnfurlProcessor::prepareToPlay (double, int)
+    void UnfurlProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     {
+        shaper.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
+        shaper.setParameters (reader.read());
+        shaper.reset();
+        setLatencySamples (shaper.latencySamples());
+    }
+
+    void UnfurlProcessor::applyParameters() noexcept
+    {
+        const auto latencyBefore = shaper.latencySamples();
+        shaper.setParameters (reader.read());
+
+        if (shaper.latencySamples() != latencyBefore)
+            setLatencySamples (shaper.latencySamples());
     }
 
     void UnfurlProcessor::releaseResources()
@@ -46,11 +54,15 @@ namespace unfurl
 
         for (auto ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
             buffer.clear (ch, 0, buffer.getNumSamples());
+
+        applyParameters();
+        shaper.process (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
     }
 
     juce::AudioProcessorEditor* UnfurlProcessor::createEditor()
     {
-        return new UnfurlEditor (*this);
+        // The generic editor until Unfurl's own interface lands (M6).
+        return new juce::GenericAudioProcessorEditor (*this);
     }
 
     void UnfurlProcessor::getStateInformation (juce::MemoryBlock& destData)

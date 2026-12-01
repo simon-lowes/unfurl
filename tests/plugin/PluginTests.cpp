@@ -4,6 +4,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+using Catch::Matchers::WithinAbs;
+
 namespace
 {
     juce::AudioBuffer<float> noiseBuffer (int channels, int samples, unsigned seed)
@@ -12,11 +14,31 @@ namespace
 
         for (int ch = 0; ch < channels; ++ch)
         {
-            const auto noise = testing::whiteNoise (static_cast<std::size_t> (samples), seed + static_cast<unsigned> (ch), 0.25f);
+            const auto noise = testing::pinkNoise (static_cast<std::size_t> (samples), seed + static_cast<unsigned> (ch), 0.25f);
             buffer.copyFrom (ch, 0, noise.data(), samples);
         }
 
         return buffer;
+    }
+
+    void setParameter (unfurl::UnfurlProcessor& p, const char* id, float value)
+    {
+        auto* parameter = p.state().getParameter (id);
+        REQUIRE (parameter != nullptr);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    }
+
+    /** Processes the whole buffer in blocks of blockSize, as a host would. */
+    void processInBlocks (unfurl::UnfurlProcessor& p, juce::AudioBuffer<float>& buffer, int blockSize)
+    {
+        juce::MidiBuffer midi;
+
+        for (int start = 0; start < buffer.getNumSamples(); start += blockSize)
+        {
+            const auto n = std::min (blockSize, buffer.getNumSamples() - start);
+            juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), start, n);
+            p.processBlock (block, midi);
+        }
     }
 }
 
@@ -37,14 +59,41 @@ TEST_CASE ("The plugin accepts mono and stereo, matched in and out", "[plugin]")
     REQUIRE_FALSE (processor.checkBusesLayoutSupported (layout));
 }
 
+TEST_CASE ("Every parameter is automatable and has a sensible default", "[plugin][parameters]")
+{
+    unfurl::UnfurlProcessor processor;
+    const auto& params = processor.getParameters();
+    REQUIRE (params.size() >= 10);
+
+    for (auto* p : params)
+    {
+        INFO (p->getName (64));
+        REQUIRE (p->isAutomatable());
+        REQUIRE (p->getDefaultValue() >= 0.0f);
+        REQUIRE (p->getDefaultValue() <= 1.0f);
+        REQUIRE (p->getText (p->getValue(), 64).isNotEmpty());
+    }
+
+    REQUIRE_THAT (processor.state().getRawParameterValue (unfurl::ids::amount)->load(), WithinAbs (0.5, 1.0e-6));
+    REQUIRE_THAT (processor.state().getRawParameterValue (unfurl::ids::mix)->load(), WithinAbs (1.0, 1.0e-6));
+}
+
 TEST_CASE ("The plugin's state survives a save and load", "[plugin][state]")
 {
     unfurl::UnfurlProcessor a;
+    setParameter (a, unfurl::ids::amount, 0.8f);
+    setParameter (a, unfurl::ids::presence, -3.5f);
+    setParameter (a, unfurl::ids::quality, 2.0f);
+
     juce::MemoryBlock saved;
     a.getStateInformation (saved);
 
     unfurl::UnfurlProcessor b;
     b.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+
+    REQUIRE_THAT (b.state().getRawParameterValue (unfurl::ids::amount)->load(), WithinAbs (0.8, 1.0e-4));
+    REQUIRE_THAT (b.state().getRawParameterValue (unfurl::ids::presence)->load(), WithinAbs (-3.5, 1.0e-4));
+    REQUIRE_THAT (b.state().getRawParameterValue (unfurl::ids::quality)->load(), WithinAbs (2.0, 1.0e-4));
 
     juce::MemoryBlock again;
     b.getStateInformation (again);
@@ -59,20 +108,72 @@ TEST_CASE ("The plugin makes an editor", "[plugin][editor]")
     REQUIRE (editor->getWidth() > 0);
 }
 
-TEST_CASE ("The scaffold passes audio through unchanged", "[plugin][audio]")
+TEST_CASE ("At Amount 0 the plugin is the input delayed by its reported latency", "[plugin][audio][latency]")
 {
     unfurl::UnfurlProcessor processor;
-    processor.setPlayConfigDetails (2, 2, 48000.0, 512);
+    setParameter (processor, unfurl::ids::amount, 0.0f);
+    processor.setPlayConfigDetails (2, 2, 48000.0, 256);
+    processor.prepareToPlay (48000.0, 256);
+
+    const auto latency = processor.getLatencySamples();
+    REQUIRE (latency == 2048);
+
+    auto buffer = noiseBuffer (2, 48000, 3);
+    const auto original = buffer;
+    processInBlocks (processor, buffer, 256);
+
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i + latency < buffer.getNumSamples(); ++i)
+            REQUIRE_THAT (buffer.getSample (ch, i + latency), WithinAbs (original.getSample (ch, i), 1.0e-5));
+
+    processor.releaseResources();
+}
+
+TEST_CASE ("Changing quality changes the reported latency", "[plugin][latency]")
+{
+    unfurl::UnfurlProcessor processor;
+    processor.setPlayConfigDetails (2, 2, 44100.0, 512);
+    processor.prepareToPlay (44100.0, 512);
+    REQUIRE (processor.getLatencySamples() == 2048);
+
+    setParameter (processor, unfurl::ids::quality, 2.0f);
+    auto buffer = noiseBuffer (2, 512, 1);
+    juce::MidiBuffer midi;
+    processor.processBlock (buffer, midi);
+    REQUIRE (processor.getLatencySamples() == 4096);
+}
+
+TEST_CASE ("The plugin shapes audio when Amount is up", "[plugin][audio]")
+{
+    unfurl::UnfurlProcessor processor;
+    setParameter (processor, unfurl::ids::amount, 1.0f);
+    setParameter (processor, unfurl::ids::air, 6.0f);
+    processor.setPlayConfigDetails (1, 1, 48000.0, 512);
     processor.prepareToPlay (48000.0, 512);
 
-    auto buffer = noiseBuffer (2, 512, 3);
+    auto buffer = noiseBuffer (1, 48000 * 2, 5);
     const auto original = buffer;
+    processInBlocks (processor, buffer, 512);
+
+    const auto latency = processor.getLatencySamples();
+    double diff = 0.0;
+    for (int i = 24000; i + latency < buffer.getNumSamples(); ++i)
+        diff += std::abs (buffer.getSample (0, i + latency) - original.getSample (0, i));
+
+    REQUIRE (diff > 1.0);
+}
+
+TEST_CASE ("Hosts that send bigger blocks than they promised are handled", "[plugin][audio]")
+{
+    unfurl::UnfurlProcessor processor;
+    processor.setPlayConfigDetails (2, 2, 48000.0, 64);
+    processor.prepareToPlay (48000.0, 64);
+
+    auto buffer = noiseBuffer (2, 4096, 2);
     juce::MidiBuffer midi;
     processor.processBlock (buffer, midi);
 
     for (int ch = 0; ch < 2; ++ch)
-        for (int i = 0; i < 512; ++i)
-            REQUIRE_THAT (buffer.getSample (ch, i), Catch::Matchers::WithinAbs (original.getSample (ch, i), 0.0));
-
-    processor.releaseResources();
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            REQUIRE (std::isfinite (buffer.getSample (ch, i)));
 }

@@ -1,7 +1,11 @@
 add_executable(unfurl_tests
     AllocationCounter.cpp
     AnalysisTests.cpp
-    FftTests.cpp)
+    FftTests.cpp
+    GainComputerTests.cpp
+    ProgrammeTests.cpp
+    SpectralProcessorTests.cpp
+    TargetTests.cpp)
 
 target_link_libraries(unfurl_tests PRIVATE unfurl_engine Catch2::Catch2WithMain)
 

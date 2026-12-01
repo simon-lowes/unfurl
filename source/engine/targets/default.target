@@ -1,0 +1,41 @@
+# Unfurl's base target: the tonal balance Amount pushes towards before the four
+# handles bend it. One "frequency-in-Hz level-in-dB" pair per line, as power density
+# (dB per Hz), so pink noise is a straight line falling 3 dB an octave. Only the shape
+# matters: the curve and the measured spectrum are both level-normalised before they are
+# compared, so adding a constant to every line changes nothing.
+#
+# Analytic starting point (docs/PLAN.md): a pink slope with gentle shelving at the
+# extremes, so sub-bass rumble and the top octave aren't chased. Tune by ear and by
+# reference listening; values between points are interpolated on a log-frequency axis.
+
+20      -5.5
+25      -3.6
+31.5    -2.1
+40      -1.0
+50      -0.4
+63       0.0
+80      -1.0
+100     -2.0
+125     -3.0
+160     -4.1
+200     -5.0
+250     -6.0
+315     -7.0
+400     -8.0
+500     -9.0
+630     -10.0
+800     -11.0
+1000    -12.0
+1250    -13.0
+1600    -14.1
+2000    -15.0
+2500    -16.0
+3150    -17.0
+4000    -18.0
+5000    -19.0
+6300    -20.0
+8000    -21.0
+10000   -22.1
+12500   -23.3
+16000   -25.0
+20000   -27.5
