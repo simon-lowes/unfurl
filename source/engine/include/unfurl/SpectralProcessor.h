@@ -30,6 +30,7 @@ namespace unfurl
         void setTimes (AnalysisTimes times) noexcept;
         void setAmount (float amount) noexcept;
         void setHandles (const TargetHandles& handles) noexcept;
+        void setSquash (float rangeDb, float character) noexcept;
 
         void process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING;
 

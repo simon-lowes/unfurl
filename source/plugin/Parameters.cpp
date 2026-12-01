@@ -47,6 +47,22 @@ namespace unfurl
         layout.add (decibelParameter (ids::body, "Body", -handle, handle, 0.0f));
         layout.add (decibelParameter (ids::presence, "Presence", -handle, handle, 0.0f));
         layout.add (decibelParameter (ids::air, "Air", -handle, handle, 0.0f));
+        layout.add (std::make_unique<Float> (juce::ParameterID { ids::squash, version }, "Squash",
+                                             juce::NormalisableRange<float> (0.0f, Squash::maxRangeDb), 0.0f,
+                                             Attributes().withStringFromValueFunction ([] (float v, int) {
+                                                 return v <= 0.0f ? juce::String ("Off") : juce::String (v, 1) + " dB";
+                                             }).withValueFromStringFunction (fromDecibels).withLabel ("dB")));
+        layout.add (std::make_unique<Float> (juce::ParameterID { ids::squashCharacter, version }, "Squash character",
+                                             juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f,
+                                             Attributes().withStringFromValueFunction ([] (float v, int) {
+                                                 if (v < 0.2f) return juce::String ("Gentle");
+                                                 if (v > 0.8f) return juce::String ("Firm");
+                                                 return juce::String (juce::roundToInt (v * 100.0f)) + " %";
+                                             }).withValueFromStringFunction ([] (const juce::String& t) {
+                                                 if (t.containsIgnoreCase ("gentle")) return 0.0f;
+                                                 if (t.containsIgnoreCase ("firm")) return 1.0f;
+                                                 return fromPercent (t);
+                                             })));
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::speed, version }, "Speed",
                                               juce::StringArray { "Fast", "Medium", "Slow" }, 1));
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::speedFine, version }, "Speed fine",
@@ -67,6 +83,8 @@ namespace unfurl
           body (state.getRawParameterValue (ids::body)),
           presence (state.getRawParameterValue (ids::presence)),
           air (state.getRawParameterValue (ids::air)),
+          squash (state.getRawParameterValue (ids::squash)),
+          squashCharacter (state.getRawParameterValue (ids::squashCharacter)),
           speed (state.getRawParameterValue (ids::speed)),
           speedFine (state.getRawParameterValue (ids::speedFine)),
           quality (state.getRawParameterValue (ids::quality)),
@@ -81,6 +99,8 @@ namespace unfurl
         p.amount = amount->load (std::memory_order_relaxed);
         p.handles = { weight->load (std::memory_order_relaxed), body->load (std::memory_order_relaxed),
                       presence->load (std::memory_order_relaxed), air->load (std::memory_order_relaxed) };
+        p.squashDb = squash->load (std::memory_order_relaxed);
+        p.squashCharacter = squashCharacter->load (std::memory_order_relaxed);
         p.speed = static_cast<Speed> (juce::jlimit (0, 2, juce::roundToInt (speed->load (std::memory_order_relaxed))));
         p.speedFine = speedFine->load (std::memory_order_relaxed);
         p.quality = static_cast<Quality> (juce::jlimit (0, 2, juce::roundToInt (quality->load (std::memory_order_relaxed))));

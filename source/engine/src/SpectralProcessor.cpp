@@ -77,6 +77,12 @@ namespace unfurl
             c.setHandles (handles);
     }
 
+    void SpectralProcessor::setSquash (float rangeDb, float character) noexcept
+    {
+        for (auto& c : cores)
+            c.setSquash (rangeDb, character);
+    }
+
     void SpectralProcessor::process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept
     {
         numChannels = std::min (numChannels, maxChannels);

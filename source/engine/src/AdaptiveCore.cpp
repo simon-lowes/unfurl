@@ -19,7 +19,10 @@ namespace unfurl
             widths[b] = bands.bandwidthHz (b);
         gainComputer.prepare (widths);
 
+        squash.prepare (widths, bands.binWidthHz(), sampleRate / static_cast<double> (fftSize / 4));
+
         frameDb.assign (bands.numBands(), -150.0f);
+        combinedDb.assign (bands.numBands(), 0.0f);
         binGainsDb.assign (bands.numBins(), 0.0f);
         binGainsLinear.assign (bands.numBins(), 1.0f);
     }
@@ -28,22 +31,37 @@ namespace unfurl
     {
         follower.reset();
         gainComputer.reset();
+        squash.reset();
         std::fill (frameDb.begin(), frameDb.end(), -150.0f);
+        std::fill (combinedDb.begin(), combinedDb.end(), 0.0f);
         std::fill (binGainsDb.begin(), binGainsDb.end(), 0.0f);
         std::fill (binGainsLinear.begin(), binGainsLinear.end(), 1.0f);
+    }
+
+    void AdaptiveCore::setTimes (AnalysisTimes times) noexcept
+    {
+        follower.setTimes (times.attackSeconds, times.releaseSeconds);
+        // Squash's reference follows the speed too: Medium's attack is the default.
+        squash.setReferenceScale (times.attackSeconds / 0.25f);
     }
 
     void AdaptiveCore::update() noexcept
     {
         analysis.finish (frameDb.data());
         follower.process (frameDb.data());
+        squash.process (frameDb.data());
 
-        // Until there is something to measure the gains stay at 0 dB.
-        if (! follower.hasLevels())
-            return;
+        // Until there is something to measure the balance gains stay at 0 dB.
+        if (follower.hasLevels())
+            gainComputer.process (follower.levels().data(), target.bandsDb().data());
 
-        gainComputer.process (follower.levels().data(), target.bandsDb().data());
-        bands.bandGainsToBinGains (gainComputer.gainsDb().data(), binGainsDb.data());
+        const auto& balance = gainComputer.gainsDb();
+        const auto& reduction = squash.reductionDb();
+
+        for (std::size_t b = 0; b < combinedDb.size(); ++b)
+            combinedDb[b] = balance[b] + reduction[b];
+
+        bands.bandGainsToBinGains (combinedDb.data(), binGainsDb.data());
 
         for (std::size_t k = 0; k < binGainsDb.size(); ++k)
             binGainsLinear[k] = dbToGain (binGainsDb[k]);
