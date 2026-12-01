@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <functional>
 #include <vector>
 
 namespace unfurl
@@ -9,9 +10,12 @@ namespace unfurl
     /** Undo and redo for the changes made in Unfurl's own interface, and only those.
 
         A change is recorded when it is made as a gesture (a knob drag, a click, a typed value,
-        a handle in the display) or inside a Scope (a preset, an A/B flip), as one step from
-        the values before it to the values after. Host automation makes no gestures, so it
-        never reaches the history. Message thread only. */
+        a handle in the display) or inside a Scope (a preset, an A/B flip), as one step holding
+        the parameters it changed, before and after. Host automation makes no gestures, so it
+        never reaches the history, and undoing a step leaves the parameters it didn't touch
+        alone. Gestures are tracked per parameter, so one left open (a drag cut short when the
+        window closes) can't stop later changes being recorded. Message thread only: anything
+        from another thread is not recorded. */
     class UndoHistory final : private juce::AudioProcessorParameter::Listener
     {
     public:
@@ -22,17 +26,34 @@ namespace unfurl
         bool canRedo() const { return manager.canRedo(); }
         bool undo() { return manager.undo(); }
         bool redo() { return manager.redo(); }
-        void clear() { manager.clearUndoHistory(); }
 
-        /** Everything changed while one of these exists is a single step. */
+        /** Forgets every step, and any gesture still open (a session was loaded). */
+        void clear();
+
+        /** Ends, towards the host too, every gesture still open: for an editor closing in the
+            middle of a drag. What changed so far becomes a step. */
+        void endOpenGestures();
+
+        /** Everything changed while one of these exists is a single step. Undoing it also runs
+            undoExtra, redoing it redoExtra: for state that isn't a parameter (which A/B slot
+            is active, the preset's name). */
         class Scope
         {
         public:
-            explicit Scope (UndoHistory& h) : history (h) { history.begin(); }
-            ~Scope() { history.end(); }
+            explicit Scope (UndoHistory& h, std::function<void()> undoExtra = {}, std::function<void()> redoExtra = {})
+                : history (h), active (history.beginScope (std::move (undoExtra), std::move (redoExtra)))
+            {
+            }
+
+            ~Scope()
+            {
+                if (active)
+                    history.endScope();
+            }
 
         private:
             UndoHistory& history;
+            const bool active;
             JUCE_DECLARE_NON_COPYABLE (Scope)
         };
 
@@ -44,18 +65,23 @@ namespace unfurl
             float from, to;
         };
 
-        void begin();
-        void end();
+        bool beginScope (std::function<void()> undoExtra, std::function<void()> redoExtra);
+        void endScope();
+        bool isOpen() const;
+        void opening();
+        void commitIfClosed();
         std::vector<float> snapshot() const;
         void apply (const std::vector<Change>& changes, bool backwards);
 
         void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override;
+        void parameterGestureChanged (int index, bool starting) override;
 
         juce::AudioProcessor& processor;
         juce::UndoManager manager { 2000, 30 };   // a step counts 10 units: about 200 steps
+        std::vector<char> gesturing;              // per parameter: a gesture is open
+        int scopes = 0;
         std::vector<float> before;
-        int open = 0;
+        std::vector<std::function<void()>> undoExtras, redoExtras;
         bool applying = false;
     };
 } // namespace unfurl

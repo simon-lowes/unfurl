@@ -40,14 +40,6 @@ namespace unfurl
         float colour = 0.0f;          // 0 (off) to 1
         Quality quality = Quality::normal;
         StereoMode stereo = StereoMode::linked;
-        Quality activeQuality = Quality::normal;
-
-        // Switching quality or stereo mode while running (see the class comment).
-        enum class Switch { none, fadingOut, holding, fadingIn };
-        Switch switching = Switch::none;
-        float switchGain = 1.0f, switchStep = 0.01f;
-        std::size_t holdLeft = 0;
-        bool fresh = true;   // nothing processed since prepare() or reset()
         float focusLowHz = 20.0f;     // the range Unfurl works in
         float focusHighHz = 20000.0f;
         float mix = 1.0f;             // 0 (dry) to 1 (wet)

@@ -63,10 +63,11 @@ namespace unfurl
         if (index < 0 || index >= static_cast<int> (presets.size()))
             return;
 
-        const UndoHistory::Scope step (history);
+        const juce::String newName (presets[static_cast<std::size_t> (index)].name);
+        const UndoHistory::Scope step (history, restorer (current, name), restorer (index, newName));
         applyValues (presets[static_cast<std::size_t> (index)].values);
         current = index;
-        name = presets[static_cast<std::size_t> (index)].name;
+        name = newName;
     }
 
     juce::File PresetManager::userPresetFolder()
@@ -104,12 +105,11 @@ namespace unfurl
         if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
             return false;
 
-        {
-            const UndoHistory::Scope step (history);
-            replaceState (juce::ValueTree::fromXml (*xml));
-        }
+        const auto newName = file.getFileNameWithoutExtension();
+        const UndoHistory::Scope step (history, restorer (current, name), restorer (-1, newName));
+        replaceState (juce::ValueTree::fromXml (*xml));
         current = -1;
-        name = file.getFileNameWithoutExtension();
+        name = newName;
         return true;
     }
 
@@ -125,13 +125,16 @@ namespace unfurl
         if (newSlot == slot)
             return;
 
+        // One undo step, which puts the slots back as well as the values.
         const auto leaving = state.copyState();
+        const auto oldSlot = slot;
+        const auto oldOther = other;
+        const UndoHistory::Scope step (history,
+                                       [this, oldSlot, oldOther] { slot = oldSlot; other = oldOther; noteExternalChange(); },
+                                       [this, newSlot, leaving] { slot = newSlot; other = leaving; noteExternalChange(); });
 
         if (other.isValid())
-        {
-            const UndoHistory::Scope step (history);
             replaceState (other);
-        }
 
         other = leaving;
         slot = newSlot;
@@ -141,6 +144,15 @@ namespace unfurl
     {
         slot = active;
         other = otherState.isValid() ? otherState.createCopy() : juce::ValueTree();
+    }
+
+    std::function<void()> PresetManager::restorer (int index, const juce::String& presetName)
+    {
+        return [this, index, presetName] {
+            current = index;
+            name = presetName;
+            noteExternalChange();
+        };
     }
 
     void PresetManager::restoreCurrent (int factoryIndex, const juce::String& presetName)

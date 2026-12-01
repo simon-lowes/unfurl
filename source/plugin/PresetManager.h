@@ -4,6 +4,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <atomic>
+#include <functional>
+
 namespace unfurl
 {
     /** Factory presets, user presets as files, and the A/B comparison. Each load or flip is
@@ -54,16 +57,17 @@ namespace unfurl
 
         /** Something outside the preset manager changed the settings (a host loading a
             session or choosing a program), so the interface knows to catch up. */
-        int changeCount() const noexcept { return changes; }
+        int changeCount() const noexcept { return changes.load(); }
         void noteExternalChange() noexcept { ++changes; }
     private:
         void applyValues (const std::vector<std::pair<const char*, float>>& values);
         void replaceState (const juce::ValueTree& tree);
         static void set (juce::RangedAudioParameter& parameter, float normalised);
+        std::function<void()> restorer (int index, const juce::String& presetName);   // puts the preset name back
 
         juce::AudioProcessorValueTreeState& state;
         UndoHistory& history;
-        int changes = 0;
+        std::atomic<int> changes { 0 };
         juce::ValueTree other;   // the inactive A/B slot's state
         Slot slot = Slot::a;
         int current = 0;

@@ -285,15 +285,62 @@ TEST_CASE ("A preset or an A/B flip is one undo step", "[editor][undo]")
     undo.undo();
     REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (0.0, 1.0e-3));
     REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.9, 1.0e-3));
+    REQUIRE (pm.currentFactoryPreset() == 0);
+    REQUIRE (pm.currentName() == "Default");
+    undo.redo();
+    REQUIRE (pm.currentFactoryPreset() == 2);
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (2.5, 1.0e-3));
+    undo.undo();
 
-    // A to B (B starts as a copy of A, so flip after a change).
-    pm.copyActiveToOther();
+    // A to B and back by undo: the slots come back too, so B's settings aren't lost.
+    pm.selectSlot (unfurl::PresetManager::Slot::b);   // B starts as a copy of A
+    gesture (processor, unfurl::ids::weight, -3.0f);  // B now differs
+    pm.selectSlot (unfurl::PresetManager::Slot::a);
     gesture (processor, unfurl::ids::air, 4.0f);
     pm.selectSlot (unfurl::PresetManager::Slot::b);
-    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (0.0, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::weight), WithinAbs (-3.0, 1.0e-3));
+
     undo.undo();
+    REQUIRE (pm.activeSlot() == unfurl::PresetManager::Slot::a);
     REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (4.0, 1.0e-3));
-    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.9, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::weight), WithinAbs (0.0, 1.0e-3));
+
+    pm.selectSlot (unfurl::PresetManager::Slot::b);
+    REQUIRE_THAT (value (processor, unfurl::ids::weight), WithinAbs (-3.0, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (0.0, 1.0e-3));
+}
+
+TEST_CASE ("A drag cut short by the window closing doesn't stop undo for good", "[editor][undo]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& undo = processor.undoHistory();
+    auto* amount = processor.state().getParameter (unfurl::ids::amount);
+
+    {
+        unfurl::UnfurlEditor editor (processor);
+        amount->beginChangeGesture();   // a drag in progress...
+        amount->setValueNotifyingHost (0.8f);
+    }                                    // ...when the window closes
+
+    REQUIRE (undo.canUndo());
+    gesture (processor, unfurl::ids::presence, 2.0f);
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (0.0, 1.0e-3));
+    undo.undo();
+    REQUIRE_THAT (amount->getValue(), WithinAbs (0.5, 1.0e-3));
+
+    // And a gesture left open with no editor at all is forgotten when a session loads.
+    amount->beginChangeGesture();
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    processor.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    gesture (processor, unfurl::ids::air, 3.0f);
+    REQUIRE (undo.canUndo());
+
+    // Its end, arriving late, changes nothing.
+    amount->endChangeGesture();
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (0.0, 1.0e-3));
 }
 
 TEST_CASE ("The editor shows which build it is and follows the host's preset changes", "[editor]")

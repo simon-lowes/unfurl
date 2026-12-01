@@ -94,6 +94,8 @@ namespace unfurl
 
     UnfurlEditor::~UnfurlEditor()
     {
+        // A drag cut short by the window closing still ends, for the host and the undo history.
+        processor.undoHistory().endOpenGestures();
         stopTimer();
         setLookAndFeel (nullptr);
     }
