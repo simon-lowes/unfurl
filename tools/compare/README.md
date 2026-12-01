@@ -10,6 +10,23 @@ against: write what you hear in `docs/reference-listening.md` as observations ("
 lifts the top more on vocals"). Never copy its numbers or curves into Unfurl's targets,
 presets or code.
 
+## Getting the tool
+
+Every CI run on GitHub Actions has it as a download: `Unfurl-Compare-macOS.tar.gz`,
+`Unfurl-Compare-Windows-x64.zip` and `Unfurl-Compare-Linux-x64.tar.gz` (the tool and this
+README). Or build it with Unfurl: it ends up in `build/tools/compare/`.
+
+It is a command-line program: run it from Terminal (macOS, Linux) or PowerShell
+(Windows). It is unsigned, so on macOS clear the download flag first:
+
+```bash
+xattr -d com.apple.quarantine unfurl_compare
+```
+
+and on Windows choose More info > Run anyway if SmartScreen asks. In the examples below,
+`unfurl_compare` stands for wherever you put it (for example `./unfurl_compare`, or
+`.\unfurl_compare.exe` on Windows).
+
 ## Workflow
 
 1. Export short dry clips (WAV or AIFF, any rate) of material you know: a vocal, drums,
@@ -19,13 +36,13 @@ presets or code.
 3. Render the same clips through Unfurl with the tool, at settings you choose:
 
    ```bash
-   build/tools/compare/unfurl_compare render vocal.wav vocal-unfurl.wav --preset "Vocal presence"
+   unfurl_compare render vocal.wav vocal-unfurl.wav --preset "Vocal presence"
    ```
 
    or set any parameter by its ID, in its own units (choices by name):
 
    ```bash
-   build/tools/compare/unfurl_compare render vocal.wav vocal-unfurl.wav --set amount=0.6 --set speed=Slow --set quality="Low latency"
+   unfurl_compare render vocal.wav vocal-unfurl.wav --set amount=0.6 --set speed=Slow --set quality="Low latency"
    ```
 
    `--preset` also takes a `.unfurlpreset` file. Parameter IDs are in
@@ -35,7 +52,7 @@ presets or code.
 4. Compare:
 
    ```bash
-   build/tools/compare/unfurl_compare compare vocal.wav vocal-other.wav vocal-unfurl.wav --labels "Other,Unfurl" --out vocal-report.md
+   unfurl_compare compare vocal.wav vocal-other.wav vocal-unfurl.wav --labels "Other,Unfurl" --out vocal-report.md
    ```
 
    This writes `vocal-report.md` and `vocal-report.csv` (every band).
