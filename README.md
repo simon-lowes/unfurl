@@ -24,3 +24,19 @@ On Linux, install JUCE's dependencies first (the list is in
 `.github/workflows/build.yml`).
 
 The plug-ins are in `build/source/plugin/Unfurl_artefacts/Release/`.
+
+## Beta installers
+
+Every CI run builds what testers download, unsigned for now (no Developer ID or
+code-signing certificate yet), and checks it by installing it:
+
+- macOS: `Unfurl-<version>-build-<run>-macOS.dmg`, holding a .pkg (AU, VST3, CLAP and the
+  app as components) and the user guide (`packaging/macos/build-pkg.sh`).
+- Windows: `Unfurl-<version>-build-<run>-Windows-Setup.exe`, 64-bit, Inno Setup
+  (`packaging/windows/Unfurl.iss`).
+- Linux: a .tar.gz of the VST3, CLAP and app.
+
+They are the run's artifacts on GitHub Actions. The user guide is `docs/user-guide.md`;
+after editing it run `tools/user_guide_html.sh` (pandoc 3.1.3), and after changing
+`NOTICE.md` or a dependency run `python3 tools/third_party_licences.py`, and commit the
+results (CI checks both).
