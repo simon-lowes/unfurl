@@ -1,0 +1,265 @@
+#include "PluginEditor.h"
+#include "PluginProcessor.h"
+#include "TestHelpers.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+using Catch::Matchers::WithinAbs;
+
+namespace
+{
+    float value (unfurl::UnfurlProcessor& p, const char* id) { return p.state().getRawParameterValue (id)->load(); }
+
+    void set (unfurl::UnfurlProcessor& p, const char* id, float v)
+    {
+        auto* parameter = p.state().getParameter (id);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (v));
+    }
+
+    /** Runs some audio through so the display has frames. */
+    void play (unfurl::UnfurlProcessor& p, double seconds)
+    {
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        const auto noise = testing::pinkNoise (static_cast<std::size_t> (48000.0 * seconds), 3, 0.2f);
+        juce::AudioBuffer<float> buffer (2, 512);
+        juce::MidiBuffer midi;
+
+        for (std::size_t i = 0; i + 512 <= noise.size(); i += 512)
+        {
+            buffer.copyFrom (0, 0, noise.data() + i, 512);
+            buffer.copyFrom (1, 0, noise.data() + i, 512);
+            p.processBlock (buffer, midi);
+        }
+    }
+
+    bool overlaps (const juce::Component& a, const juce::Component& b)
+    {
+        return a.isVisible() && b.isVisible() && a.getBounds().intersects (b.getBounds());
+    }
+}
+
+TEST_CASE ("The editor opens at its default size and resizes within its limits", "[editor]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE (editor.getWidth() == unfurl::UnfurlEditor::defaultWidth);
+    REQUIRE (editor.getHeight() == unfurl::UnfurlEditor::defaultHeight);
+    REQUIRE (editor.isResizable());
+
+    for (const auto& size : { juce::Point<int> (unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::minHeight),
+                              juce::Point<int> (1280, 800),
+                              juce::Point<int> (unfurl::UnfurlEditor::maxWidth, unfurl::UnfurlEditor::maxHeight) })
+    {
+        editor.setSize (size.x, size.y);
+
+        // Every control inside the window, and no two overlapping.
+        const auto children = editor.getChildren();
+        for (auto* c : children)
+        {
+            if (! c->isVisible() || dynamic_cast<juce::TooltipWindow*> (c) != nullptr)
+                continue;
+            INFO (c->getName() << " " << c->getBounds().toString() << " at " << size.toString());
+            REQUIRE (editor.getLocalBounds().contains (c->getBounds()));
+            REQUIRE (c->getWidth() > 0);
+            REQUIRE (c->getHeight() > 0);
+        }
+
+        for (int i = 0; i < children.size(); ++i)
+            for (int j = i + 1; j < children.size(); ++j)
+            {
+                INFO (children[i]->getBounds().toString() << " and " << children[j]->getBounds().toString() << " at " << size.toString());
+                REQUIRE_FALSE (overlaps (*children[i], *children[j]));
+            }
+    }
+}
+
+TEST_CASE ("Every knob drives its parameter", "[editor]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    for (const auto* id : { unfurl::ids::amount, unfurl::ids::squash, unfurl::ids::squashCharacter, unfurl::ids::colour,
+                            unfurl::ids::speedFine, unfurl::ids::mix, unfurl::ids::output })
+    {
+        auto* k = editor.knob (id);
+        REQUIRE (k != nullptr);
+        const auto range = k->slider.getRange();
+        const auto target = range.getStart() + 0.3 * range.getLength();
+        k->slider.setValue (target, juce::sendNotificationSync);
+        INFO (id);
+        REQUIRE_THAT (value (processor, id), WithinAbs (target, 1.0e-3 * range.getLength()));
+    }
+}
+
+TEST_CASE ("Dragging a target handle sets its parameter and the handle follows", "[editor][handles]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    auto& display = editor.display();
+
+    const char* ids[] = { unfurl::ids::weight, unfurl::ids::body, unfurl::ids::presence, unfurl::ids::air };
+
+    for (int h = 0; h < unfurl::SpectrumDisplay::numHandles; ++h)
+    {
+        const auto start = display.handlePosition (h);
+        REQUIRE (display.handleAt (start) == h);
+
+        // Up 15 pixels raises the handle's value, and the handle lands where it was dragged.
+        display.setHandleFromY (h, start.y - 15.0f);
+        INFO ("handle " << h);
+        REQUIRE (value (processor, ids[h]) > 0.3f);
+        REQUIRE_THAT (display.handlePosition (h).y, WithinAbs (start.y - 15.0f, 1.0));
+
+        // Far down clamps at the bottom of the range.
+        display.setHandleFromY (h, start.y + 1000.0f);
+        REQUIRE_THAT (value (processor, ids[h]), WithinAbs (-6.0, 1.0e-3));
+    }
+}
+
+TEST_CASE ("The display gets frames from the audio thread", "[editor][display]")
+{
+    unfurl::UnfurlProcessor processor;
+    set (processor, unfurl::ids::amount, 0.8f);
+    play (processor, 2.0);
+
+    unfurl::DisplayFrame frame;
+    REQUIRE (processor.readDisplay (frame));
+    REQUIRE (frame.hasSignal);
+    REQUIRE (frame.numBands == 32);
+    REQUIRE (frame.centresHz[0] > 15.0f);
+    REQUIRE (frame.centresHz[31] > 15000.0f);
+
+    bool anyGain = false;
+    for (std::size_t b = 0; b < frame.numBands; ++b)
+        anyGain |= std::abs (frame.gainDb[b]) > 0.1f;
+    REQUIRE (anyGain);
+
+    // Nothing new until more audio runs.
+    REQUIRE_FALSE (processor.readDisplay (frame));
+}
+
+TEST_CASE ("Factory presets load their values and reset the rest", "[editor][presets]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& pm = processor.presetManager();
+
+    set (processor, unfurl::ids::output, 5.0f);
+    const auto& factory = unfurl::PresetManager::factoryPresets();
+    REQUIRE (factory.size() >= 8);
+    REQUIRE (processor.getNumPrograms() == static_cast<int> (factory.size()));
+
+    for (int i = 0; i < pm.numFactoryPresets(); ++i)
+    {
+        processor.setCurrentProgram (i);
+        REQUIRE (processor.getCurrentProgram() == i);
+        REQUIRE (processor.getProgramName (i) == juce::String (factory[static_cast<std::size_t> (i)].name));
+
+        for (const auto& [id, v] : factory[static_cast<std::size_t> (i)].values)
+            REQUIRE_THAT (value (processor, id), WithinAbs (v, 1.0e-3));
+
+        // Output isn't in any preset, so it went back to 0 dB.
+        REQUIRE_THAT (value (processor, unfurl::ids::output), WithinAbs (0.0, 1.0e-3));
+    }
+}
+
+TEST_CASE ("User presets save and load", "[editor][presets]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& pm = processor.presetManager();
+    const juce::TemporaryFile temp (unfurl::PresetManager::fileExtension);
+
+    set (processor, unfurl::ids::amount, 0.73f);
+    set (processor, unfurl::ids::air, -2.5f);
+    REQUIRE (pm.saveUserPreset (temp.getFile()));
+
+    set (processor, unfurl::ids::amount, 0.1f);
+    set (processor, unfurl::ids::air, 4.0f);
+    REQUIRE (pm.loadUserPreset (temp.getFile()));
+
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.73, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (-2.5, 1.0e-3));
+    REQUIRE (pm.currentName() == temp.getFile().getFileNameWithoutExtension());
+
+    // Not a preset: refused, nothing changes.
+    const juce::TemporaryFile junk (".txt");
+    junk.getFile().replaceWithText ("not xml");
+    REQUIRE_FALSE (pm.loadUserPreset (junk.getFile()));
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.73, 1.0e-3));
+}
+
+TEST_CASE ("A/B flips between two sets of settings, and copies one to the other", "[editor][ab]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    auto& pm = processor.presetManager();
+
+    set (processor, unfurl::ids::amount, 0.2f);
+    editor.slotButton (true).onClick();
+    REQUIRE (pm.activeSlot() == unfurl::PresetManager::Slot::b);
+    REQUIRE (editor.slotButton (true).getToggleState());
+
+    // B starts as a copy of A.
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.2, 1.0e-3));
+    set (processor, unfurl::ids::amount, 0.9f);
+
+    pm.selectSlot (unfurl::PresetManager::Slot::a);
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.2, 1.0e-3));
+
+    pm.selectSlot (unfurl::PresetManager::Slot::b);
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.9, 1.0e-3));
+
+    pm.copyActiveToOther();
+    pm.selectSlot (unfurl::PresetManager::Slot::a);
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.9, 1.0e-3));
+}
+
+TEST_CASE ("Undo and redo step through changes", "[editor][undo]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& undo = processor.undoManager();
+
+    undo.beginNewTransaction();
+    set (processor, unfurl::ids::presence, 3.0f);
+    processor.state().copyState();   // the tree follows the parameters when it is read
+    undo.beginNewTransaction();
+    set (processor, unfurl::ids::presence, -2.0f);
+    processor.state().copyState();
+
+    REQUIRE (undo.canUndo());
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (3.0, 1.0e-3));
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (0.0, 1.0e-3));
+    undo.redo();
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (3.0, 1.0e-3));
+}
+
+TEST_CASE ("The editor draws (and can be looked at)", "[editor][snapshot]")
+{
+    unfurl::UnfurlProcessor processor;
+    set (processor, unfurl::ids::amount, 0.7f);
+    set (processor, unfurl::ids::squash, 4.0f);
+    set (processor, unfurl::ids::presence, 2.0f);
+    play (processor, 3.0);
+
+    unfurl::UnfurlEditor editor (processor);
+    unfurl::DisplayFrame frame;
+    REQUIRE (processor.readDisplay (frame));
+    editor.display().setFrame (frame);
+
+    const auto image = editor.createComponentSnapshot (editor.getLocalBounds());
+    REQUIRE (image.getWidth() == editor.getWidth());
+
+    // UNFURL_SNAPSHOT=/path/to/file.png saves it, to look at the layout.
+    if (const auto path = juce::SystemStats::getEnvironmentVariable ("UNFURL_SNAPSHOT", {}); path.isNotEmpty())
+    {
+        const juce::File file { path };
+        juce::FileOutputStream out { file };
+        out.setPosition (0);
+        out.truncate();
+        juce::PNGImageFormat().writeImageToStream (image, out);
+    }
+}

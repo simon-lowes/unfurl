@@ -33,8 +33,12 @@ juce_add_plugin(Unfurl
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(Unfurl PRIVATE
+    LookAndFeel.cpp
     Parameters.cpp
-    PluginProcessor.cpp)
+    PluginEditor.cpp
+    PluginProcessor.cpp
+    PresetManager.cpp
+    SpectrumDisplay.cpp)
 
 target_compile_definitions(Unfurl PUBLIC
     JUCE_WEB_BROWSER=0

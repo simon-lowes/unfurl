@@ -9,7 +9,8 @@ add_executable(unfurl_tests
     ProgrammeTests.cpp
     SpectralProcessorTests.cpp
     SquashTests.cpp
-    TargetTests.cpp)
+    TargetTests.cpp
+    TripleBufferTests.cpp)
 
 target_link_libraries(unfurl_tests PRIVATE unfurl_engine Catch2::Catch2WithMain)
 
