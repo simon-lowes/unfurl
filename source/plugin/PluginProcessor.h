@@ -1,5 +1,9 @@
 #pragma once
 
+#include "Parameters.h"
+
+#include <unfurl/ToneShaper.h>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace unfurl
@@ -36,9 +40,14 @@ namespace unfurl
         void setStateInformation (const void* data, int sizeInBytes) override;
 
         juce::AudioProcessorValueTreeState& state() noexcept { return parameters; }
+        const ToneShaper& engine() const noexcept { return shaper; }
 
     private:
+        void applyParameters() noexcept;
+
         juce::AudioProcessorValueTreeState parameters;
+        ParameterReader reader;
+        ToneShaper shaper;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnfurlProcessor)
     };

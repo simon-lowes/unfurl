@@ -33,8 +33,8 @@ juce_add_plugin(Unfurl
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(Unfurl PRIVATE
-    PluginProcessor.cpp
-    PluginEditor.cpp)
+    Parameters.cpp
+    PluginProcessor.cpp)
 
 target_compile_definitions(Unfurl PUBLIC
     JUCE_WEB_BROWSER=0

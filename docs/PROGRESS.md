@@ -1,7 +1,7 @@
 # Progress
 
 - [x] M0 Scaffold
-- [ ] M1 Analysis
+- [x] M1 Analysis
 - [ ] M2 Target, gain computer, STFT apply
 - [ ] M3 Squash
 - [ ] M4 Colour
