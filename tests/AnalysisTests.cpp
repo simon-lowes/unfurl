@@ -343,6 +343,6 @@ TEST_CASE ("The analyser does not allocate while it runs", "[analysis][realtime]
 
     testing::AllocationCounter counter;
     for (std::size_t i = 0; i < noise.size(); i += 256)
-        analyser.push (noise.data() + i, 256);
+        analyser.push (noise.data() + i, std::min<std::size_t> (256, noise.size() - i));
     REQUIRE (counter.count() == 0);
 }

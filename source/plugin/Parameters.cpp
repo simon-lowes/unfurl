@@ -1,5 +1,7 @@
 #include "Parameters.h"
 
+#include <cmath>
+
 namespace unfurl
 {
     namespace
@@ -39,7 +41,7 @@ namespace unfurl
                 [] (float lo, float hi, float t) { return lo * std::pow (hi / lo, t); },
                 [] (float lo, float hi, float v) { return std::log (v / lo) / std::log (hi / lo); });
             return std::make_unique<Float> (juce::ParameterID { id, version }, name, range, defaultValue,
-                                            Attributes().withStringFromValueFunction (hertz).withValueFromStringFunction (fromHertz).withLabel ("Hz"));
+                                            Attributes().withStringFromValueFunction (hertz).withValueFromStringFunction (fromHertz));
         }
 
         std::unique_ptr<Float> percentParameter (const char* id, const juce::String& name, float defaultValue)
@@ -53,9 +55,27 @@ namespace unfurl
         {
             return std::make_unique<Float> (juce::ParameterID { id, version }, name, juce::NormalisableRange<float> (minimum, maximum),
                                             defaultValue,
-                                            Attributes().withStringFromValueFunction (decibels).withValueFromStringFunction (fromDecibels)
-                                                        .withLabel ("dB"));
+                                            Attributes().withStringFromValueFunction (decibels).withValueFromStringFunction (fromDecibels));
         }
+    }
+
+    float normalisedFromSaved (const juce::RangedAudioParameter& parameter, const juce::var& saved)
+    {
+        const auto value = static_cast<double> (saved);
+        if (! std::isfinite (value))
+            return parameter.getDefaultValue();
+
+        const auto& range = parameter.getNormalisableRange();
+        const auto clamped = juce::jlimit (range.start, range.end, static_cast<float> (value));
+        return juce::jlimit (0.0f, 1.0f, parameter.convertTo0to1 (clamped));
+    }
+
+    float normalisedFromTree (const juce::RangedAudioParameter& parameter, const juce::ValueTree& tree)
+    {
+        const auto child = tree.getChildWithProperty ("id", parameter.getParameterID());
+        if (child.isValid() && child.hasProperty ("value"))
+            return normalisedFromSaved (parameter, child.getProperty ("value"));
+        return parameter.getDefaultValue();
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
@@ -72,12 +92,12 @@ namespace unfurl
                                              juce::NormalisableRange<float> (0.0f, Squash::maxRangeDb), 0.0f,
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
                                                  return v <= 0.0f ? juce::String ("Off") : juce::String (v, 1) + " dB";
-                                             }).withValueFromStringFunction (fromDecibels).withLabel ("dB")));
+                                             }).withValueFromStringFunction (fromDecibels)));
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::squashCharacter, version }, "Squash character",
                                              juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f,
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
-                                                 if (v < 0.2f) return juce::String ("Gentle");
-                                                 if (v > 0.8f) return juce::String ("Firm");
+                                                 if (v <= 0.0f) return juce::String ("Gentle");
+                                                 if (v >= 1.0f) return juce::String ("Firm");
                                                  return juce::String (juce::roundToInt (v * 100.0f)) + " %";
                                              }).withValueFromStringFunction ([] (const juce::String& t) {
                                                  if (t.containsIgnoreCase ("gentle")) return 0.0f;
@@ -98,8 +118,11 @@ namespace unfurl
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
                                                  return (v > 0.0f ? "+" : "") + juce::String (juce::roundToInt (v * 100.0f)) + " %";
                                              }).withValueFromStringFunction (fromPercent)));
+        // Not automatable: a new quality changes the latency, which hosts take by stopping
+        // and restarting the plug-in.
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::quality, version }, "Quality",
-                                              juce::StringArray { "Low latency", "Normal", "High" }, 1));
+                                              juce::StringArray { "Low latency", "Normal", "High" }, 1,
+                                              juce::AudioParameterChoiceAttributes().withAutomatable (false)));
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::stereo, version }, "Stereo",
                                               juce::StringArray { "Linked", "Left/Right", "Mid/Side", "Mid only", "Side only" }, 0));
         layout.add (frequencyParameter (ids::focusLow, "Focus low", 20.0f, 2000.0f, 20.0f));

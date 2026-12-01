@@ -58,9 +58,11 @@ namespace unfurl
     } // namespace halfband
 
     /** Four-times oversampling of one channel in two half-band stages: a steep first stage
-        (passband to 20 kHz at 44.1 kHz and above, more than 100 dB of image and alias
-        rejection) and a cheaper second one, whose passband only has to reach 20 kHz at four
-        times the rate. setCoefficients happen in prepare(); processing is real-time safe. */
+        (passband to 0.42 of the sample rate, so about 18.5 kHz at 44.1 kHz and 20 kHz at
+        48 kHz, with the up and down pair about 6 dB down at Nyquist; more than 100 dB of
+        image and alias rejection) and a cheaper second one, whose passband only has to
+        reach that at four times the rate. Colour runs the dry path through it too, so the
+        two stay matched; at 22.05 and 32 kHz the top is audibly rolled off while Colour is on. setCoefficients happen in prepare(); processing is real-time safe. */
     class Oversampler4x
     {
     public:

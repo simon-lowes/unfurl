@@ -46,6 +46,7 @@ TEST_CASE ("The triple buffer never tears across threads", "[triplebuffer][threa
     });
 
     long last = 0;
+    int reads = 0;
     bool torn = false, backwards = false;
 
     while (! done.load())
@@ -56,10 +57,18 @@ TEST_CASE ("The triple buffer never tears across threads", "[triplebuffer][threa
             torn |= p.a != -p.b;
             backwards |= p.a < last;
             last = p.a;
+            ++reads;
         }
     }
 
     writer.join();
+
+    // The last value written is there once the writer has finished.
+    tb.update();
+    REQUIRE (tb.front().a == 200000);
+    REQUIRE (tb.front().a == -tb.front().b);
+
+    INFO (reads << " reads while writing");
     REQUIRE_FALSE (torn);
     REQUIRE_FALSE (backwards);
 }

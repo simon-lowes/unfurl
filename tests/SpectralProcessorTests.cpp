@@ -295,6 +295,90 @@ TEST_CASE ("Stereo channels are linked: the same gains for both", "[apply]")
         REQUIRE_THAT (right[i], WithinAbs (left[i] * 0.5f, 1.0e-5));
 }
 
+TEST_CASE ("Linked stereo shapes each channel by both channels' balance", "[apply]")
+{
+    // The right channel has a bump of its own; linked, it changes how the left is shaped
+    // too, so the left differs from the left shaped on its own.
+    const auto left = withPeak (testing::pinkNoise (48000 * 3, 1, 0.3f), 48000.0, 800.0, 6.0);
+    const auto right = withPeak (testing::pinkNoise (48000 * 3, 2, 0.3f), 48000.0, 3000.0, 12.0);
+
+    unfurl::ToneShaper linked, alone;
+    linked.prepare (48000.0, 512, 2);
+    alone.prepare (48000.0, 512, 1);
+    linked.setParameters (params (1.0f));
+    alone.setParameters (params (1.0f));
+    linked.reset();
+    alone.reset();
+
+    auto l = left, r = right, mono = left;
+    for (std::size_t i = 0; i < l.size(); i += 512)
+    {
+        const auto n = static_cast<int> (std::min<std::size_t> (512, l.size() - i));
+        float* both[] = { l.data() + i, r.data() + i };
+        float* one[] = { mono.data() + i };
+        linked.process (both, 2, n);
+        alone.process (one, 1, n);
+    }
+
+    double difference = 0.0;
+    for (std::size_t i = 48000; i < l.size(); ++i)
+        difference += static_cast<double> (l[i] - mono[i]) * (l[i] - mono[i]);
+
+    const auto rmsDifference = std::sqrt (difference / static_cast<double> (l.size() - 48000));
+    REQUIRE (rmsDifference > 0.1 * testing::rms (mono.data() + 48000, mono.size() - 48000));
+}
+
+TEST_CASE ("Changing quality or stereo mode while running fades rather than clicks", "[apply][switch]")
+{
+    for (const auto change : { 0, 1, 2 })
+    {
+        INFO ("change " << change);
+        unfurl::ToneShaper shaper;
+        shaper.prepare (48000.0, 512, 2);
+        auto p = params (0.0f);
+        shaper.setParameters (p);
+        shaper.reset();
+
+        // A steady 1 kHz tone; a second in, the setting changes.
+        const auto length = std::size_t { 48000 * 3 };
+        std::vector<float> left (length), right (length);
+        for (std::size_t i = 0; i < length; ++i)
+            left[i] = right[i] = 0.5f * static_cast<float> (std::sin (2.0 * 3.14159265358979 * 1000.0 * static_cast<double> (i) / 48000.0));
+        const auto input = left;
+
+        for (std::size_t i = 0; i < length; i += 512)
+        {
+            if (i == 48128)
+            {
+                if (change == 0) p.quality = unfurl::Quality::high;
+                if (change == 1) p.quality = unfurl::Quality::lowLatency;
+                if (change == 2) p.stereo = unfurl::StereoMode::midSide;
+                shaper.setParameters (p);
+            }
+
+            float* ch[] = { left.data() + i, right.data() + i };
+            shaper.process (ch, 2, static_cast<int> (std::min<std::size_t> (512, length - i)));
+        }
+
+        // No step bigger than the tone's own (0.5 * 2 pi * 1000 / 48000 = 0.065 a sample).
+        auto biggestStep = 0.0f;
+        for (std::size_t i = 1; i < length; ++i)
+            biggestStep = std::max (biggestStep, std::abs (left[i] - left[i - 1]));
+        REQUIRE (biggestStep < 0.07f);
+
+        // It goes quiet for the switch...
+        auto quietest = 1.0f;
+        for (std::size_t i = 48128; i < 48128 + 4096 + 2048; ++i)
+            quietest = std::min (quietest, std::abs (left[i]) + std::abs (left[i - 1]));
+        REQUIRE (quietest < 1.0e-3f);
+
+        // ...then is the tone again, delayed by the new latency.
+        const auto latency = static_cast<std::size_t> (shaper.latencySamples());
+        for (std::size_t i = 48000 * 2; i < length; ++i)
+            REQUIRE_THAT (left[i], WithinAbs (input[i - latency], 1.0e-4));
+    }
+}
+
 TEST_CASE ("Switching quality changes the latency and keeps running", "[apply][latency]")
 {
     unfurl::ToneShaper shaper;
@@ -327,6 +411,8 @@ TEST_CASE ("The tone shaper does not allocate while it runs", "[apply][realtime]
     {
         p.amount = static_cast<float> (i % 7) / 7.0f;
         p.handles.body = static_cast<float> (i % 5) - 2.0f;
+        p.quality = static_cast<unfurl::Quality> ((i / 4096) % 3);
+        p.stereo = static_cast<unfurl::StereoMode> ((i / 6144) % 5);
         shaper.setParameters (p);
         float* ch[] = { left.data() + i, right.data() + i };
         shaper.process (ch, 2, 512);

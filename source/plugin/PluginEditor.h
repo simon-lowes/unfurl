@@ -41,6 +41,8 @@ namespace unfurl
         juce::TextButton& autoGainButton() noexcept { return autoGain; }
         juce::TextButton& deltaButton() noexcept { return delta; }
         juce::ComboBox& stereoBox() noexcept { return stereo; }
+        juce::ComboBox& qualityBox() noexcept { return quality; }
+        const juce::Label& buildLabel() const noexcept { return build; }
         void refreshPresetBox();
 
     private:
@@ -52,6 +54,7 @@ namespace unfurl
         void savePreset();
         void stepPreset (int delta);
         void updateSlotButtons();
+        void selectCurrentPreset();
 
         UnfurlProcessor& processor;
         UnfurlLookAndFeel lookAndFeel;
@@ -73,6 +76,8 @@ namespace unfurl
         juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
         std::unique_ptr<juce::FileChooser> chooser;
         juce::Array<juce::File> userFiles;
+        juce::Label build;
+        int presetChanges = 0;
 
         static constexpr int userPresetIdOffset = 1000;
 

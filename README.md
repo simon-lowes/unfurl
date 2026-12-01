@@ -4,7 +4,7 @@ An adaptive tone-shaping audio plugin. Unfurl listens to your audio, compares
 its tonal balance with a target you shape, and gently pushes it there with
 dynamic EQ, frequency-dependent compression and saturation.
 
-Formats: VST3, AU and CLAP on macOS and Windows (VST3 and CLAP on Linux too).
+Formats: VST3 and CLAP on macOS, Windows and Linux; Audio Unit on macOS; plus a standalone app.
 
 Status: in development. See [docs/PLAN.md](docs/PLAN.md) and
 [docs/PROGRESS.md](docs/PROGRESS.md).

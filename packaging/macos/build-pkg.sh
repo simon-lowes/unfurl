@@ -23,9 +23,15 @@ component()
     [ -e "$SRC/$bundle" ] || { echo "missing $SRC/$bundle" >&2; exit 1; }
     mkdir -p "$WORK/root-$id"
     cp -R "$SRC/$bundle" "$WORK/root-$id/"
-    # Bundles must not be relocated to wherever an older copy happens to be.
+    # Bundles must not be relocated to wherever an older copy happens to be, and an older
+    # build must install over a newer one (a tester going back to compare), so no version
+    # check. The docs component holds no bundle, so has nothing to set.
     pkgbuild --analyze --root "$WORK/root-$id" "$WORK/$id.plist"
-    plutil -replace 0.BundleIsRelocatable -bool NO "$WORK/$id.plist" 2>/dev/null || true
+    if [ "$id" != docs ]; then
+        plutil -replace 0.BundleIsRelocatable -bool NO "$WORK/$id.plist"
+        plutil -replace 0.BundleIsVersionChecked -bool NO "$WORK/$id.plist"
+        [ "$(plutil -extract 0.BundleIsRelocatable raw "$WORK/$id.plist")" = false ] || { echo "$id: still relocatable" >&2; exit 1; }
+    fi
     # The installer merges a payload into what is already there, so a file an older build
     # had but this one doesn't would stay inside the bundle and break its signature. The
     # old copy goes first ($3 is the volume being installed to).

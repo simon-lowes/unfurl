@@ -59,7 +59,7 @@ TEST_CASE ("The plugin accepts mono and stereo, matched in and out", "[plugin]")
     REQUIRE_FALSE (processor.checkBusesLayoutSupported (layout));
 }
 
-TEST_CASE ("Every parameter is automatable and has a sensible default", "[plugin][parameters]")
+TEST_CASE ("Every parameter but Quality is automatable and has a sensible default", "[plugin][parameters]")
 {
     unfurl::UnfurlProcessor processor;
     const auto& params = processor.getParameters();
@@ -68,7 +68,8 @@ TEST_CASE ("Every parameter is automatable and has a sensible default", "[plugin
     for (auto* p : params)
     {
         INFO (p->getName (64));
-        REQUIRE (p->isAutomatable());
+        // Quality changes the latency, which hosts take by restarting the plug-in.
+        REQUIRE (p->isAutomatable() == (p != processor.state().getParameter (unfurl::ids::quality)));
         REQUIRE (p->getDefaultValue() >= 0.0f);
         REQUIRE (p->getDefaultValue() <= 1.0f);
         REQUIRE (p->getText (p->getValue(), 64).isNotEmpty());
@@ -132,22 +133,92 @@ TEST_CASE ("At Amount 0 the plugin is the input delayed by its reported latency"
     processor.releaseResources();
 }
 
-TEST_CASE ("Changing quality changes the reported latency", "[plugin][latency]")
+TEST_CASE ("Changing quality changes the reported latency, from the message thread", "[plugin][latency]")
 {
     unfurl::UnfurlProcessor processor;
     processor.setPlayConfigDetails (2, 2, 44100.0, 512);
     processor.prepareToPlay (44100.0, 512);
     REQUIRE (processor.getLatencySamples() == 2048);
 
+    // The audio thread never reports it (hosts restart the plug-in on a latency change).
     setParameter (processor, unfurl::ids::quality, 2.0f);
     auto buffer = noiseBuffer (2, 512, 1);
     juce::MidiBuffer midi;
     processor.processBlock (buffer, midi);
+    REQUIRE (processor.getLatencySamples() == 2048);
+
+    processor.updateLatency();
     REQUIRE (processor.getLatencySamples() == 4096);
 
     setParameter (processor, unfurl::ids::quality, 0.0f);
-    processor.processBlock (buffer, midi);
+    processor.updateLatency();
     REQUIRE (processor.getLatencySamples() == 0);
+}
+
+TEST_CASE ("The reported latency is the engine's at every rate and quality", "[plugin][latency]")
+{
+    for (const auto rate : { 22050.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
+        for (const auto quality : { 0.0f, 1.0f, 2.0f })
+        {
+            INFO (rate << " Hz, quality " << quality);
+            unfurl::UnfurlProcessor processor;
+            setParameter (processor, unfurl::ids::quality, quality);
+            setParameter (processor, unfurl::ids::amount, 0.0f);
+            processor.setPlayConfigDetails (1, 1, rate, 512);
+            processor.prepareToPlay (rate, 512);
+
+            const auto latency = processor.getLatencySamples();
+            REQUIRE (latency == processor.engine().latencySamples());
+
+            // An impulse comes out exactly that late.
+            juce::AudioBuffer<float> buffer (1, latency + 1024);
+            buffer.clear();
+            buffer.setSample (0, 0, 1.0f);
+            processInBlocks (processor, buffer, 512);
+
+            auto peak = 0;
+            for (int i = 1; i < buffer.getNumSamples(); ++i)
+                if (std::abs (buffer.getSample (0, i)) > std::abs (buffer.getSample (0, peak)))
+                    peak = i;
+            REQUIRE (peak == latency);
+        }
+}
+
+TEST_CASE ("Bypassed, the plugin is its input delayed by the reported latency", "[plugin][audio][bypass]")
+{
+    for (const auto quality : { 0.0f, 1.0f, 2.0f })
+    {
+        INFO ("quality " << quality);
+        unfurl::UnfurlProcessor processor;
+        setParameter (processor, unfurl::ids::quality, quality);
+        setParameter (processor, unfurl::ids::amount, 1.0f);
+        setParameter (processor, unfurl::ids::air, 6.0f);
+        processor.setPlayConfigDetails (2, 2, 48000.0, 256);
+        processor.prepareToPlay (48000.0, 256);
+        const auto latency = processor.getLatencySamples();
+
+        // Half a second processed, then a second bypassed (in uneven blocks bigger than the
+        // host promised, too).
+        auto buffer = noiseBuffer (2, 72000, 9);
+        const auto original = buffer;
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> first (buffer.getArrayOfWritePointers(), 2, 0, 24000);
+        processInBlocks (processor, first, 256);
+
+        for (int start = 24000; start < buffer.getNumSamples();)
+        {
+            const auto n = std::min (700, buffer.getNumSamples() - start);
+            juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), 2, start, n);
+            processor.processBlockBypassed (block, midi);
+            start += n;
+        }
+
+        // From the moment bypass starts, the output carries straight on with the input from
+        // `latency` samples before: no gap, no jump.
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 24000; i < buffer.getNumSamples(); ++i)
+                REQUIRE_THAT (buffer.getSample (ch, i), WithinAbs (original.getSample (ch, i - latency), 0.0));
+    }
 }
 
 TEST_CASE ("The plugin shapes audio when Amount is up", "[plugin][audio]")

@@ -7,6 +7,9 @@
     <license file="third-party-licences.txt" mime-type="text/plain"/>
     <conclusion file="conclusion.txt" mime-type="text/plain"/>
     <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <allowed-os-versions>
+        <os-version min="11.0"/>
+    </allowed-os-versions>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <choices-outline>
         <line choice="au"/>
@@ -27,7 +30,8 @@
     <choice id="app" title="Standalone app" description="Unfurl on its own, without a host. Installs in /Applications.">
         <pkg-ref id="com.unfurl.unfurl.app"/>
     </choice>
-    <choice id="docs" title="User guide" description="The user guide and third-party licences. Installs in /Library/Application Support/Unfurl.">
+    <!-- Always installed: the licence notices have to ship with the plug-ins. -->
+    <choice id="docs" title="User guide" enabled="false" selected="true" description="The user guide and third-party licences, always installed. Installs in /Library/Application Support/Unfurl.">
         <pkg-ref id="com.unfurl.unfurl.docs"/>
     </choice>
     <pkg-ref id="com.unfurl.unfurl.au" version="@VERSION@">au.pkg</pkg-ref>

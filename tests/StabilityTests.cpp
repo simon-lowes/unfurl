@@ -131,10 +131,11 @@ TEST_CASE ("Hostile input: silence, DC, full-scale square, tiny values", "[stabi
     Watch watch;
     for (std::size_t i = 0; i < length; i += 512)
     {
+        const auto n = std::min<std::size_t> (512, length - i);
         float* ch[] = { left.data() + i, right.data() + i };
-        shaper.process (ch, 2, 512);
-        watch.check (left.data() + i, 512);
-        watch.check (right.data() + i, 512);
+        shaper.process (ch, 2, static_cast<int> (n));
+        watch.check (left.data() + i, n);
+        watch.check (right.data() + i, n);
     }
 
     INFO ("input kind " << kind << ", peak " << watch.peak);

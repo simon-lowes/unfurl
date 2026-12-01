@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A session as the first beta saves it (state version 1). Every later build must load it
+     with these values: StateTests.cpp, "Sessions saved by the first beta still load". -->
+<UnfurlState version="1" slot="b" preset="Vocal presence" presetIndex="2" editorWidth="1100" editorHeight="680">
+  <Unfurl>
+    <PARAM id="amount" value="0.7"/>
+    <PARAM id="weight" value="-1.5"/>
+    <PARAM id="body" value="1.0"/>
+    <PARAM id="presence" value="2.5"/>
+    <PARAM id="air" value="-3.0"/>
+    <PARAM id="squash" value="4.0"/>
+    <PARAM id="squashCharacter" value="0.3"/>
+    <PARAM id="colour" value="0.25"/>
+    <PARAM id="speed" value="2.0"/>
+    <PARAM id="speedFine" value="-0.4"/>
+    <PARAM id="quality" value="2.0"/>
+    <PARAM id="stereo" value="2.0"/>
+    <PARAM id="focusLow" value="80.0"/>
+    <PARAM id="focusHigh" value="12000.0"/>
+    <PARAM id="mix" value="0.8"/>
+    <PARAM id="output" value="-2.0"/>
+    <PARAM id="autoGain" value="1.0"/>
+    <PARAM id="delta" value="0.0"/>
+  </Unfurl>
+  <OtherSlot>
+    <Unfurl>
+      <PARAM id="amount" value="0.3"/>
+    </Unfurl>
+  </OtherSlot>
+</UnfurlState>
