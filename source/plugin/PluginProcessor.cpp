@@ -155,14 +155,25 @@ namespace unfurl
         if (! params.hasType (parameters.state.getType()))
             return;
 
-        // Parameters a session doesn't mention take their defaults, which are how the plugin
-        // played before they existed.
-        for (auto* p : getParameters())
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
-                if (! params.getChildWithProperty ("id", ranged->getParameterID()).isValid())
-                    ranged->setValueNotifyingHost (ranged->getDefaultValue());
-
         parameters.replaceState (params);
+
+        // Every parameter set explicitly from the session, so each one's value is exactly what
+        // was saved (replaceState skips one whose stored value already reads the same, which
+        // leaves a switch at, say, 0.28 rather than 0). Parameters a session doesn't mention
+        // take their defaults, which are how the plugin played before they existed.
+        for (auto* p : getParameters())
+        {
+            auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+            if (ranged == nullptr)
+                continue;
+
+            auto normalised = ranged->getDefaultValue();
+            const auto child = params.getChildWithProperty ("id", ranged->getParameterID());
+            if (child.isValid() && child.hasProperty ("value"))
+                normalised = ranged->convertTo0to1 (static_cast<float> (child.getProperty ("value")));
+
+            ranged->setValueNotifyingHost (normalised);
+        }
     }
 } // namespace unfurl
 

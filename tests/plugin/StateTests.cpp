@@ -153,3 +153,30 @@ TEST_CASE ("A loaded session plays as it was saved", "[state][audio]")
         for (int i = 0; i < x.getNumSamples(); ++i)
             REQUIRE_THAT (x.getSample (ch, i), WithinAbs (y.getSample (ch, i), 0.0));
 }
+
+TEST_CASE ("Loading a session sets every parameter's value exactly, switches included", "[state]")
+{
+    // What pluginval does: save, move every parameter to an in-between value, load, compare.
+    unfurl::UnfurlProcessor p;
+    std::map<juce::String, float> saved;
+
+    for (auto* param : p.getParameters())
+    {
+        param->setValueNotifyingHost (0.0f);
+        saved[dynamic_cast<juce::RangedAudioParameter*> (param)->getParameterID()] = param->getValue();
+    }
+
+    const auto block = save (p);
+
+    for (auto* param : p.getParameters())
+        param->setValueNotifyingHost (0.279f);
+
+    load (p, block);
+
+    for (auto* param : p.getParameters())
+    {
+        const auto id = dynamic_cast<juce::RangedAudioParameter*> (param)->getParameterID();
+        INFO (id);
+        REQUIRE_THAT (param->getValue(), WithinAbs (saved[id], 1.0e-3));
+    }
+}
