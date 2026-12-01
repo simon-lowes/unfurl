@@ -5,6 +5,10 @@ allowed only on a legitimately licensed or trial copy, rendering the same materi
 both (clean-room rules in `docs/PLAN.md`). Write what you hear, never copied numbers,
 curves or settings.
 
+`tools/compare` (see its README) renders your clips through Unfurl and measures your renders
+against the dry files, in words, to tell you what to listen for. Its numbers stay out of
+Unfurl; what you hear goes here.
+
 Template:
 
 ```

@@ -33,6 +33,12 @@ namespace unfurl
         if (bands == 0)
             return;
 
+        // Nothing non-finite may reach the sort below (that would be undefined behaviour)
+        // or the gains; keep the last gains instead.
+        for (std::size_t b = 0; b < bands; ++b)
+            if (! std::isfinite (measuredDb[b]) || ! std::isfinite (targetDb[b]))
+                return;
+
         // The level offset between the two shapes: the median difference, so a few empty
         // bands (or one huge resonance) can't pull every other band about. The final level
         // is set by the power-keeping offset below; this one only says which bands sit

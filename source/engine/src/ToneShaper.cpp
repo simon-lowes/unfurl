@@ -199,6 +199,13 @@ namespace unfurl
             for (std::size_t ch = 0; ch < chans; ++ch)
             {
                 block[ch] = channels[ch] + done;
+
+                // A host or plug-in upstream can send NaN or infinity. Let it in and every
+                // filter and average downstream holds it for good, so it becomes silence here.
+                for (int i = 0; i < n; ++i)
+                    if (! std::isfinite (block[ch][i]))
+                        block[ch][i] = 0.0f;
+
                 auto& d = dry[ch];
                 for (int i = 0; i < n; ++i)
                     d[static_cast<std::size_t> (i)] = dryDelay[ch].process (block[ch][i]);
