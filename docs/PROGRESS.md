@@ -7,5 +7,5 @@
 - [x] M4 Colour
 - [x] M5 Low-latency path
 - [x] M6 UI
-- [ ] M7 Stereo, Focus, auto-gain, Delta, state
+- [x] M7 Stereo, Focus, auto-gain, Delta, state
 - [ ] M8 Tuning, packaging, beta
