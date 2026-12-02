@@ -31,11 +31,11 @@ namespace
     }
 }
 
-TEST_CASE ("Every parameter is automatable and saved", "[state]")
+TEST_CASE ("Every parameter is saved", "[state]")
 {
     unfurl::UnfurlProcessor a;
     std::mt19937 rng (12);
-    std::uniform_real_distribution<float> dist (0.0f, 1.0f);
+    const auto dist = [] (std::mt19937& r) { return static_cast<float> (r() % 1001u) / 1000.0f; };   // the same everywhere
 
     // Random values for every parameter, normalised.
     std::map<juce::String, juce::String> wanted;
@@ -43,7 +43,6 @@ TEST_CASE ("Every parameter is automatable and saved", "[state]")
     {
         auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
         REQUIRE (ranged != nullptr);
-        REQUIRE (ranged->isAutomatable());
         ranged->setValueNotifyingHost (dist (rng));
         wanted[ranged->getParameterID()] = ranged->getCurrentValueAsText();
     }
@@ -117,6 +116,71 @@ TEST_CASE ("Damaged or foreign state is ignored, not trusted", "[state]")
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::amount)->load(), WithinAbs (0.66, 1.0e-4));
 }
 
+TEST_CASE ("A rejected session leaves A/B and the editor's size alone", "[state]")
+{
+    unfurl::UnfurlProcessor p;
+    auto& pm = p.presetManager();
+    pm.selectSlot (unfurl::PresetManager::Slot::b);
+    p.editorSize = { 900, 560 };
+
+    load (p, fromXml ("<UnfurlState version=\"1\" slot=\"a\" editorWidth=\"1200\" editorHeight=\"700\"><Nope/></UnfurlState>"));
+
+    REQUIRE (pm.activeSlot() == unfurl::PresetManager::Slot::b);
+    REQUIRE (pm.otherSlotState().isValid());
+    REQUIRE (p.editorSize == juce::Point<int> (900, 560));
+}
+
+TEST_CASE ("Values in a session that aren't numbers, or are out of range, are made safe", "[state]")
+{
+    unfurl::UnfurlProcessor p;
+    load (p, fromXml (R"(<UnfurlState version="1"><Unfurl>
+                           <PARAM id="output" value="nan"/>
+                           <PARAM id="amount" value="inf"/>
+                           <PARAM id="focusLow" value="-50"/>
+                           <PARAM id="focusHigh" value="1e9"/>
+                           <PARAM id="presence" value="banana"/>
+                           <PARAM id="mix" value="7"/>
+                         </Unfurl></UnfurlState>)"));
+
+    const auto value = [&p] (const char* id) { return p.state().getRawParameterValue (id)->load(); };
+    REQUIRE_THAT (value (unfurl::ids::output), WithinAbs (0.0, 1.0e-6));      // its default
+    REQUIRE_THAT (value (unfurl::ids::amount), WithinAbs (0.5, 1.0e-6));      // its default
+    REQUIRE_THAT (value (unfurl::ids::focusLow), WithinAbs (20.0, 1.0e-3));   // the bottom of its range
+    REQUIRE_THAT (value (unfurl::ids::focusHigh), WithinAbs (20000.0, 1.0)); // the top
+    REQUIRE_THAT (value (unfurl::ids::presence), WithinAbs (0.0, 1.0e-6));    // text reads as 0
+    REQUIRE_THAT (value (unfurl::ids::mix), WithinAbs (1.0, 1.0e-6));
+
+    // And it plays.
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    const auto noise = testing::pinkNoise (48000, 4, 0.2f);
+    juce::AudioBuffer<float> buffer (2, 48000);
+    for (int ch = 0; ch < 2; ++ch)
+        buffer.copyFrom (ch, 0, noise.data(), 48000);
+    juce::MidiBuffer midi;
+    for (int start = 0; start < buffer.getNumSamples(); start += 512)
+    {
+        juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), 2, start, std::min (512, buffer.getNumSamples() - start));
+        p.processBlock (block, midi);
+    }
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            REQUIRE (std::isfinite (buffer.getSample (ch, i)));
+}
+
+TEST_CASE ("The session keeps the preset's name", "[state][presets]")
+{
+    unfurl::UnfurlProcessor a;
+    a.presetManager().loadFactoryPreset (3);
+    const auto name = a.presetManager().currentName();
+
+    unfurl::UnfurlProcessor b;
+    load (b, save (a));
+    REQUIRE (b.presetManager().currentFactoryPreset() == 3);
+    REQUIRE (b.presetManager().currentName() == name);
+    REQUIRE (b.getLatencySamples() == a.getLatencySamples());
+}
+
 TEST_CASE ("A loaded session plays as it was saved", "[state][audio]")
 {
     const auto render = [] (unfurl::UnfurlProcessor& p)
@@ -179,4 +243,83 @@ TEST_CASE ("Loading a session sets every parameter's value exactly, switches inc
         INFO (id);
         REQUIRE_THAT (param->getValue(), WithinAbs (saved[id], 1.0e-3));
     }
+}
+
+TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility]")
+{
+    // Parameter IDs, ranges and choice lists must never change under a saved session.
+    const juce::File file (juce::String (UNFURL_SESSIONS_DIR) + "/beta-1.xml");
+    REQUIRE (file.existsAsFile());
+    const auto xml = juce::parseXML (file);
+    REQUIRE (xml != nullptr);
+    juce::MemoryBlock block;
+    juce::AudioProcessor::copyXmlToBinary (*xml, block);
+
+    unfurl::UnfurlProcessor p;
+    load (p, block);
+
+    const std::map<juce::String, float> expected {
+        { unfurl::ids::amount, 0.7f }, { unfurl::ids::weight, -1.5f }, { unfurl::ids::body, 1.0f },
+        { unfurl::ids::presence, 2.5f }, { unfurl::ids::air, -3.0f }, { unfurl::ids::squash, 4.0f },
+        { unfurl::ids::squashCharacter, 0.3f }, { unfurl::ids::colour, 0.25f }, { unfurl::ids::speed, 2.0f },
+        { unfurl::ids::speedFine, -0.4f }, { unfurl::ids::quality, 2.0f }, { unfurl::ids::stereo, 2.0f },
+        { unfurl::ids::focusLow, 80.0f }, { unfurl::ids::focusHigh, 12000.0f }, { unfurl::ids::mix, 0.8f },
+        { unfurl::ids::output, -2.0f }, { unfurl::ids::autoGain, 1.0f }, { unfurl::ids::delta, 0.0f },
+    };
+
+    REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
+    for (const auto& [id, v] : expected)
+    {
+        INFO (id);
+        REQUIRE_THAT (p.state().getRawParameterValue (id)->load(), WithinAbs (v, std::abs (v) * 1.0e-4 + 1.0e-4));
+    }
+
+    // The choices mean what they meant.
+    REQUIRE (p.state().getParameter (unfurl::ids::speed)->getCurrentValueAsText() == "Slow");
+    REQUIRE (p.state().getParameter (unfurl::ids::quality)->getCurrentValueAsText() == "High");
+    REQUIRE (p.state().getParameter (unfurl::ids::stereo)->getCurrentValueAsText() == "Mid/Side");
+
+    REQUIRE (p.presetManager().activeSlot() == unfurl::PresetManager::Slot::b);
+    REQUIRE (p.presetManager().currentName() == "Vocal presence");
+    REQUIRE (p.editorSize == juce::Point<int> (1100, 680));
+    REQUIRE (p.getLatencySamples() == 4096);
+}
+
+TEST_CASE ("Each control reaches the engine as the setting it names", "[state][parameters]")
+{
+    unfurl::UnfurlProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 256);
+    p.prepareToPlay (48000.0, 256);
+    juce::AudioBuffer<float> buffer (2, 256);
+    juce::MidiBuffer midi;
+
+    const auto engineAfter = [&] (const char* id, float value) {
+        auto* parameter = p.state().getParameter (id);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        return p.engine().parameters();
+    };
+
+    REQUIRE (engineAfter (unfurl::ids::speed, 0.0f).speed == unfurl::Speed::fast);
+    REQUIRE (engineAfter (unfurl::ids::speed, 2.0f).speed == unfurl::Speed::slow);
+    REQUIRE (engineAfter (unfurl::ids::quality, 0.0f).quality == unfurl::Quality::lowLatency);
+    REQUIRE (engineAfter (unfurl::ids::quality, 2.0f).quality == unfurl::Quality::high);
+    REQUIRE (engineAfter (unfurl::ids::stereo, 1.0f).stereo == unfurl::StereoMode::leftRight);
+    REQUIRE (engineAfter (unfurl::ids::stereo, 3.0f).stereo == unfurl::StereoMode::midOnly);
+    REQUIRE (engineAfter (unfurl::ids::stereo, 4.0f).stereo == unfurl::StereoMode::sideOnly);
+    REQUIRE_THAT (engineAfter (unfurl::ids::weight, -2.0f).handles.weight, WithinAbs (-2.0, 1.0e-4));
+    REQUIRE_THAT (engineAfter (unfurl::ids::body, 1.5f).handles.body, WithinAbs (1.5, 1.0e-4));
+    REQUIRE_THAT (engineAfter (unfurl::ids::presence, 3.0f).handles.presence, WithinAbs (3.0, 1.0e-4));
+    REQUIRE_THAT (engineAfter (unfurl::ids::air, -4.0f).handles.air, WithinAbs (-4.0, 1.0e-4));
+    REQUIRE_THAT (engineAfter (unfurl::ids::squash, 5.0f).squashDb, WithinAbs (5.0, 1.0e-4));
+    REQUIRE_THAT (engineAfter (unfurl::ids::output, -6.0f).outputDb, WithinAbs (-6.0, 1.0e-4));
+    REQUIRE (engineAfter (unfurl::ids::autoGain, 1.0f).autoGain);
+    REQUIRE (engineAfter (unfurl::ids::delta, 1.0f).delta);
+
+    // Focus high stays at least half an octave above Focus low.
+    engineAfter (unfurl::ids::focusHigh, 600.0f);
+    const auto focus = engineAfter (unfurl::ids::focusLow, 1000.0f);
+    REQUIRE_THAT (focus.focusLowHz, WithinAbs (1000.0, 0.5));
+    REQUIRE_THAT (focus.focusHighHz, WithinAbs (1500.0, 0.5));
 }

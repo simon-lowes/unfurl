@@ -16,6 +16,11 @@ namespace unfurl
         return quality == Quality::high ? normalSize * 2 : normalSize;
     }
 
+    int ToneShaper::latencyFor (Quality quality, double sampleRate) noexcept
+    {
+        return quality == Quality::lowLatency ? 0 : static_cast<int> (fftSizeFor (quality, sampleRate));
+    }
+
     void ToneShaper::prepare (double sampleRate, int maximumBlockSize, int)
     {
         rate = sampleRate;
@@ -44,6 +49,8 @@ namespace unfurl
         deltaBlend.prepare (sampleRate, 0.02);
         loudnessCoeff = std::exp (-1.0 / (3.0 * sampleRate));
         autoGainCoeff = static_cast<float> (std::exp (-1.0 / (0.5 * sampleRate)));
+        switchStep = static_cast<float> (1.0 / (0.01 * sampleRate));
+        fresh = true;
         setParameters (params);
         reset();
     }
@@ -68,6 +75,12 @@ namespace unfurl
         deltaBlend.snap (params.delta ? 1.0f : 0.0f);
         dryLoudness = wetLoudness = 0.0;
         autoGainValue = 1.0f;
+
+        applyStructure();
+        switching = Switch::none;
+        switchGain = 1.0f;
+        holdLeft = 0;
+        fresh = true;
     }
 
     ApplyPath& ToneShaper::pathFor (Quality q) noexcept
@@ -92,16 +105,14 @@ namespace unfurl
         high.setLinked (link);
     }
 
-    void ToneShaper::setParameters (const ToneShaperParameters& p) noexcept
+    void ToneShaper::applyStructure() noexcept
     {
-        params = p;
-
-        auto* wanted = &pathFor (p.quality);
-        const auto stereoChanged = p.stereo != stereo;
+        auto* wanted = &pathFor (params.quality);
+        const auto stereoChanged = params.stereo != stereo;
 
         if (stereoChanged)
         {
-            stereo = p.stereo;
+            stereo = params.stereo;
             configurePaths();
         }
 
@@ -113,6 +124,23 @@ namespace unfurl
             active = wanted;
         }
 
+        activeQuality = params.quality;
+
+        for (auto& d : dryDelay)
+            d.setDelay (active->latency());
+        for (auto& d : passDelay)
+            d.setDelay (active->latency());
+    }
+
+    void ToneShaper::setParameters (const ToneShaperParameters& p) noexcept
+    {
+        params = p;
+
+        // A new quality or stereo mode: at once if nothing is playing, otherwise process()
+        // fades over to it.
+        if (fresh)
+            applyStructure();
+
         const auto times = analysisTimes (p.speed, p.speedFine);
 
         for (auto* sp : { static_cast<ApplyPath*> (&lowLatency), static_cast<ApplyPath*> (&normal), static_cast<ApplyPath*> (&high) })
@@ -123,11 +151,6 @@ namespace unfurl
             sp->setSquash (p.squashDb, p.squashCharacter);
             sp->setFocus (p.focusLowHz, p.focusHighHz);
         }
-
-        for (auto& d : dryDelay)
-            d.setDelay (active->latency());
-        for (auto& d : passDelay)
-            d.setDelay (active->latency());
 
         colour.setAmount (p.colour);
         mix.setTarget (std::clamp (p.mix, 0.0f, 1.0f));
@@ -186,14 +209,60 @@ namespace unfurl
         return static_cast<int> (active->latency());
     }
 
+    float ToneShaper::nextSwitchGain() noexcept
+    {
+        switch (switching)
+        {
+            case Switch::none:
+                return 1.0f;
+
+            case Switch::fadingOut:
+                switchGain = std::max (0.0f, switchGain - switchStep);
+                return switchGain;
+
+            case Switch::holding:
+                if (holdLeft > 0)
+                    --holdLeft;
+                else
+                    switching = Switch::fadingIn;
+                return 0.0f;
+
+            case Switch::fadingIn:
+                switchGain = std::min (1.0f, switchGain + switchStep);
+                if (switchGain >= 1.0f)
+                    switching = Switch::none;
+                return switchGain;
+        }
+
+        return 1.0f;
+    }
+
     void ToneShaper::process (float* const* channels, int numChannels, int numSamples) noexcept
     {
         const auto chans = std::min (static_cast<std::size_t> (std::max (numChannels, 0)), maxChannels);
         auto done = 0;
 
+        if (numSamples > 0)
+            fresh = false;
+
         while (done < numSamples)
         {
             const auto n = std::min (numSamples - done, maxBlock);
+
+            // Quality or stereo mode changed: fade out, switch once silent, hold while the new
+            // path fills, fade in. Turned back before the switch: fade straight back in.
+            const auto matches = structureMatches();
+            if (! matches && (switching == Switch::none || switching == Switch::fadingIn))
+                switching = Switch::fadingOut;
+            else if (matches && switching == Switch::fadingOut)
+                switching = Switch::fadingIn;
+
+            if ((switching == Switch::fadingOut && switchGain <= 0.0f) || (switching == Switch::holding && ! matches))
+            {
+                applyStructure();
+                switching = Switch::holding;
+                holdLeft = active->latency();
+            }
             float* block[maxChannels] {};
 
             for (std::size_t ch = 0; ch < chans; ++ch)
@@ -226,6 +295,7 @@ namespace unfurl
                 const auto m = mix.next();
                 const auto g = output.next();
                 const auto deltaAmount = deltaBlend.next();
+                const auto fade = nextSwitchGain();
 
                 // Auto-gain: the wet's loudness matched to the dry's over about three seconds,
                 // within 12 dB, gliding over half a second. Held through silence.
@@ -257,7 +327,7 @@ namespace unfurl
                     const auto out = (d + m * (wet - d)) * g;
 
                     // Delta: the output less the dry, so the two add back up to the output.
-                    block[ch][i] = out - deltaAmount * d;
+                    block[ch][i] = (out - deltaAmount * d) * fade;
                 }
             }
 

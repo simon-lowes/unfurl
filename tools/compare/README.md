@@ -1,8 +1,8 @@
 # Comparison kit
 
 Measures what processed files did to the dry file they came from, and says it in words,
-so you can compare Unfurl with your own renders through another processor (a Bloom
-trial, a reference chain) and know what to listen for.
+so you can compare Unfurl with your own renders through another processor (a
+trial of another plug-in, a reference chain) and know what to listen for.
 
 **Clean-room rules (docs/PLAN.md).** Only Simon renders through another product, on a
 licensed or trial copy, with material he owns or may use. The report is for listening

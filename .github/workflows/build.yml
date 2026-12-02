@@ -149,7 +149,7 @@ jobs:
             unzip -q pluginval.zip
           fi
           VST3=$(find build -type d -name "Unfurl.vst3" -path "*Release*" | head -n 1)
-          [ -n "$VST3" ] || VST3=$(find build -type d -name "Unfurl.vst3" | head -n 1)
+          [ -n "$VST3" ] || { echo "no Release VST3 to validate"; exit 1; }
           echo "Validating $VST3"
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a ./${{ matrix.pluginval_bin }} --strictness-level 10 --validate-in-process --validate "$VST3"
@@ -222,12 +222,23 @@ jobs:
           esac
           for f in $WANT; do [ -e "dist/$f" ] || { echo "not built: $f"; exit 1; }; done
 
-      # macOS and Linux: one .tar.gz, since a zipped artifact loses the executable bit.
+      # macOS and Linux: one .tar.gz, since a zipped artifact loses the executable bit (Windows
+      # has its installer). With the notices the components' licences ask to ship with the
+      # binaries, the user guide, and where to put each file.
       - name: Pack plugins
+        if: runner.os != 'Windows'
         shell: bash
-        run: tar czf "${{ matrix.artifact }}.tar.gz" -C dist .
+        run: |
+          mkdir -p pack
+          cp -R dist/. pack/
+          cp packaging/third-party-licences.txt "pack/Third-party licences.txt"
+          cp packaging/user-guide.html "pack/User guide.html"
+          cp packaging/INSTALL-$RUNNER_OS.txt "pack/Install - read first.txt"
+          tar czf "${{ matrix.artifact }}.tar.gz" -C pack .
+          tar tzf "${{ matrix.artifact }}.tar.gz"
 
       - name: Upload plugins
+        if: runner.os != 'Windows'
         uses: actions/upload-artifact@v7
         with:
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
@@ -249,6 +260,8 @@ jobs:
           [ -f "$BIN" ] || { echo "not built: $BIN"; exit 1; }
           cp "$BIN" compare-tool/
           cp tools/compare/README.md compare-tool/README.md
+          # It contains the plug-in, so the same notices go with it.
+          cp packaging/third-party-licences.txt "compare-tool/Third-party licences.txt"
           # It runs on its own: the self-test renders and compares end to end.
           ./compare-tool/$(basename "$BIN") selftest > /dev/null
           NAME="Unfurl-Compare-${{ matrix.artifact }}"
@@ -407,6 +420,13 @@ jobs:
           $left = @()
           for ($i = 0; $i -lt 60; $i++) {
             $left = @($expected | Where-Object { Test-Path $_ })
+            if ($left.Count -eq 0) { break }
+            Start-Sleep -Seconds 1
+          }
+          # Nor any folder: an empty Unfurl.vst3 left behind shows up as a broken plug-in.
+          $folders = @("$cf\VST3\Unfurl.vst3", "${env:ProgramFiles}\Unfurl")
+          for ($i = 0; $i -lt 30; $i++) {
+            $left = @($folders | Where-Object { Test-Path $_ })
             if ($left.Count -eq 0) { break }
             Start-Sleep -Seconds 1
           }

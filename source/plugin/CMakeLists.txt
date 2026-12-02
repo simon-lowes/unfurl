@@ -12,6 +12,17 @@ endif()
 if(UNFURL_BUILD_NUMBER)
     set(unfurlBundleVersion BUILD_VERSION "${UNFURL_BUILD_NUMBER}")
 endif()
+set(UNFURL_COMMIT "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=7 HEAD
+                    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                    OUTPUT_VARIABLE gitCommit OUTPUT_STRIP_TRAILING_WHITESPACE
+                    RESULT_VARIABLE gitResult ERROR_QUIET)
+    if(gitResult EQUAL 0 AND gitCommit MATCHES "^[0-9a-f]+$")
+        set(UNFURL_COMMIT "${gitCommit}")
+    endif()
+endif()
 
 juce_add_plugin(Unfurl
     PRODUCT_NAME "Unfurl"
@@ -32,13 +43,18 @@ juce_add_plugin(Unfurl
     ${unfurlBundleVersion}
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
+# Only the build line needs these, so a new commit recompiles one file, not the plug-in.
+set_source_files_properties(PluginProcessor.cpp PROPERTIES COMPILE_DEFINITIONS
+    "UNFURL_BUILD_NUMBER=\"${UNFURL_BUILD_NUMBER}\";UNFURL_COMMIT=\"${UNFURL_COMMIT}\"")
+
 target_sources(Unfurl PRIVATE
     LookAndFeel.cpp
     Parameters.cpp
     PluginEditor.cpp
     PluginProcessor.cpp
     PresetManager.cpp
-    SpectrumDisplay.cpp)
+    SpectrumDisplay.cpp
+    UndoHistory.cpp)
 
 target_compile_definitions(Unfurl PUBLIC
     JUCE_WEB_BROWSER=0

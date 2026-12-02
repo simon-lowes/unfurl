@@ -7,31 +7,46 @@ namespace unfurl
         : AudioProcessor (BusesProperties()
                               .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-          parameters (*this, &undo, "Unfurl", createParameterLayout()),
+          // No undo manager here: the history records only the interface's own changes,
+          // never the host's automation (UndoHistory).
+          parameters (*this, nullptr, "Unfurl", createParameterLayout()),
           reader (parameters)
     {
-        // Something sensible before the host prepares: the latency of the default quality.
-        shaper.prepare (48000.0, 512, 2);
-        setLatencySamples (shaper.latencySamples());
+        // Something sensible before the host prepares: the default quality at 48 kHz.
+        prepareToPlay (48000.0, 512);
+        startTimerHz (10);
     }
 
-    UnfurlProcessor::~UnfurlProcessor() = default;
-
-    void UnfurlProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+    UnfurlProcessor::~UnfurlProcessor()
     {
+        stopTimer();
+    }
+
+    void UnfurlProcessor::prepareToPlay (double newSampleRate, int samplesPerBlock)
+    {
+        sampleRate = newSampleRate;
         shaper.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
         shaper.setParameters (reader.read());
         shaper.reset();
-        setLatencySamples (shaper.latencySamples());
+
+        const auto maxLatency = static_cast<std::size_t> (ToneShaper::latencyFor (Quality::high, sampleRate));
+        for (auto& d : bypassDelay)
+            d.prepare (maxLatency);
+        bypassScratch.setSize (2, juce::jmax (1, samplesPerBlock));
+
+        updateLatency();
+    }
+
+    void UnfurlProcessor::updateLatency()
+    {
+        const auto latency = ToneShaper::latencyFor (reader.read().quality, sampleRate);
+        if (latency != getLatencySamples())
+            setLatencySamples (latency);
     }
 
     void UnfurlProcessor::applyParameters() noexcept
     {
-        const auto latencyBefore = shaper.latencySamples();
         shaper.setParameters (reader.read());
-
-        if (shaper.latencySamples() != latencyBefore)
-            setLatencySamples (shaper.latencySamples());
     }
 
     void UnfurlProcessor::releaseResources()
@@ -57,7 +72,59 @@ namespace unfurl
             buffer.clear (ch, 0, buffer.getNumSamples());
 
         applyParameters();
+
+        // The bypass delay hears the input while running too, so a bypass carries straight on
+        // from the audio just heard.
+        const auto delay = static_cast<std::size_t> (shaper.latencySamples());
+        const auto channels = juce::jmin (buffer.getNumChannels(), static_cast<int> (bypassDelay.size()));
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            auto& d = bypassDelay[static_cast<std::size_t> (ch)];
+            d.setDelay (delay);
+            const auto* in = buffer.getReadPointer (ch);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+                d.process (in[i]);
+        }
+
         shaper.process (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
+        publishDisplay();
+    }
+
+    void UnfurlProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+    {
+        juce::ScopedNoDenormals noDenormals;
+
+        for (auto ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
+            buffer.clear (ch, 0, buffer.getNumSamples());
+
+        applyParameters();
+        const auto channels = juce::jmin (buffer.getNumChannels(), bypassScratch.getNumChannels());
+        const auto delay = static_cast<std::size_t> (shaper.latencySamples());
+
+        for (int start = 0; start < buffer.getNumSamples(); start += bypassScratch.getNumSamples())
+        {
+            const auto n = juce::jmin (bypassScratch.getNumSamples(), buffer.getNumSamples() - start);
+            float* scratch[2] {};
+
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* io = buffer.getWritePointer (ch, start);
+                auto& d = bypassDelay[static_cast<std::size_t> (ch)];
+                scratch[ch] = bypassScratch.getWritePointer (ch);
+                d.setDelay (delay);
+
+                for (int i = 0; i < n; ++i)
+                {
+                    scratch[ch][i] = io[i];
+                    io[i] = d.process (io[i]);
+                }
+            }
+
+            // The engine hears the input too (its output unused), so its analysis and delays
+            // are current when the bypass ends.
+            shaper.process (scratch, channels, n);
+        }
+
         publishDisplay();
     }
 
@@ -97,6 +164,17 @@ namespace unfurl
         return true;
     }
 
+    juce::String UnfurlProcessor::aboutThisBuild()
+    {
+       #ifdef UNFURL_BUILD_NUMBER
+        const juce::String buildNumber (UNFURL_BUILD_NUMBER), commit (UNFURL_COMMIT);
+       #else
+        const juce::String buildNumber, commit ("unknown");
+       #endif
+        return juce::String ("Unfurl ") + JucePlugin_VersionString + " beta, "
+               + (buildNumber.isEmpty() ? juce::String ("local build") : "build " + buildNumber) + " (" + commit + ")";
+    }
+
     const juce::String UnfurlProcessor::getProgramName (int index)
     {
         const auto& factory = PresetManager::factoryPresets();
@@ -115,6 +193,8 @@ namespace unfurl
         juce::ValueTree root ("UnfurlState");
         root.setProperty ("version", stateVersion, nullptr);
         root.setProperty ("slot", presets.activeSlot() == PresetManager::Slot::b ? "b" : "a", nullptr);
+        root.setProperty ("preset", presets.currentName(), nullptr);
+        root.setProperty ("presetIndex", presets.currentFactoryPreset(), nullptr);
 
         if (editorSize.x > 0 && editorSize.y > 0)
         {
@@ -142,38 +222,45 @@ namespace unfurl
             return;
 
         const auto root = juce::ValueTree::fromXml (*xml);
-        auto params = root;   // early builds saved the parameter tree on its own
+        const auto wrapped = root.hasType ("UnfurlState");
+        const auto params = wrapped ? root.getChildWithName (parameters.state.getType())
+                                    : root;   // early builds saved the parameter tree on its own
 
-        if (root.hasType ("UnfurlState"))
-        {
-            params = root.getChildWithName (parameters.state.getType());
-            editorSize = { static_cast<int> (root.getProperty ("editorWidth", 0)), static_cast<int> (root.getProperty ("editorHeight", 0)) };
-            presets.restoreSlots (root.getProperty ("slot", "a").toString() == "b" ? PresetManager::Slot::b : PresetManager::Slot::a,
-                                  root.getChildWithName ("OtherSlot").getChild (0));
-        }
-
+        // Nothing changes unless the session holds Unfurl's parameters. A session from a newer
+        // build loads what this one knows: unknown parameters are ignored, missing ones take
+        // their defaults.
         if (! params.hasType (parameters.state.getType()))
             return;
 
-        parameters.replaceState (params);
+        if (wrapped)
+        {
+            editorSize = { static_cast<int> (root.getProperty ("editorWidth", 0)), static_cast<int> (root.getProperty ("editorHeight", 0)) };
+            presets.restoreSlots (root.getProperty ("slot", "a").toString() == "b" ? PresetManager::Slot::b : PresetManager::Slot::a,
+                                  root.getChildWithName ("OtherSlot").getChild (0));
+            presets.restoreCurrent (static_cast<int> (root.getProperty ("presetIndex", -1)), root.getProperty ("preset", {}).toString());
+        }
+
+        // Values outside a range, or not numbers, brought back into it (normalisedFromSaved)
+        // before the tree goes anywhere near the parameters.
+        auto cleaned = params.createCopy();
+        for (auto* p : getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+                if (auto child = cleaned.getChildWithProperty ("id", ranged->getParameterID()); child.isValid())
+                    child.setProperty ("value", ranged->convertFrom0to1 (normalisedFromTree (*ranged, params)), nullptr);
+
+        parameters.replaceState (cleaned);
 
         // Every parameter set explicitly from the session, so each one's value is exactly what
         // was saved (replaceState skips one whose stored value already reads the same, which
         // leaves a switch at, say, 0.28 rather than 0). Parameters a session doesn't mention
         // take their defaults, which are how the plugin played before they existed.
         for (auto* p : getParameters())
-        {
-            auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-            if (ranged == nullptr)
-                continue;
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+                ranged->setValueNotifyingHost (normalisedFromTree (*ranged, cleaned));
 
-            auto normalised = ranged->getDefaultValue();
-            const auto child = params.getChildWithProperty ("id", ranged->getParameterID());
-            if (child.isValid() && child.hasProperty ("value"))
-                normalised = ranged->convertTo0to1 (static_cast<float> (child.getProperty ("value")));
-
-            ranged->setValueNotifyingHost (normalised);
-        }
+        history.clear();
+        presets.noteExternalChange();
+        updateLatency();
     }
 } // namespace unfurl
 

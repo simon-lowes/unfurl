@@ -1,0 +1,15 @@
+Unfurl beta for macOS: the plug-ins on their own
+
+Most testers want the installer (the .dmg) instead. To install these by hand:
+  VST3:        copy Unfurl.vst3 to /Library/Audio/Plug-Ins/VST3
+  Audio Unit:  copy Unfurl.component to /Library/Audio/Plug-Ins/Components
+  CLAP:        copy Unfurl.clap to /Library/Audio/Plug-Ins/CLAP
+  App:         copy Unfurl.app to /Applications
+They are not notarised: if macOS refuses to open them, run
+  xattr -dr com.apple.quarantine <the copied file>
+then rescan plug-ins in your host.
+
+This is a private beta: please don't pass it on. It comes with no warranty. The user guide
+(User guide.html) covers every control and how to report a problem; include the build line
+from the bottom of Unfurl's window. The licences of the open-source components are in
+"Third-party licences.txt".

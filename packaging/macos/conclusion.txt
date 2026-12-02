@@ -1,5 +1,5 @@
 Unfurl is installed.
 
-Rescan plug-ins in your host if it doesn't appear. Logic Pro finds it under Audio Units > Unfurl.
+Rescan plug-ins in your host if it doesn't appear. Logic Pro finds it under Audio Units > Unfurl; after installing a newer beta, use Reset & Rescan Selection in Logic's Plug-in Manager.
 
-The user guide is in /Library/Application Support/Unfurl (in the Finder, choose Go > Go to Folder and paste that path). It covers every control and how to report a problem.
+The user guide is in /Library/Application Support/Unfurl (in the Finder, choose Go > Go to Folder and paste that path). It covers every control, what to try, and how to report a problem.

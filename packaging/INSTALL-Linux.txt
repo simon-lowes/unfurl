@@ -1,0 +1,17 @@
+Unfurl beta for Linux (x64)
+
+Needs glibc 2.36 or newer (Debian 12, Ubuntu 23.04, Fedora 37 or later).
+
+Install for your user:
+  mkdir -p ~/.vst3 ~/.clap
+  cp -R Unfurl.vst3 ~/.vst3/
+  cp Unfurl.clap ~/.clap/
+Then rescan plug-ins in your host. The standalone app is the file "Unfurl": run it from
+anywhere.
+
+To remove it, delete ~/.vst3/Unfurl.vst3 and ~/.clap/Unfurl.clap.
+
+This is a private beta: please don't pass it on. It comes with no warranty. The user guide
+(User guide.html) covers every control and how to report a problem; include the build line
+from the bottom of Unfurl's window. The licences of the open-source components are in
+"Third-party licences.txt".

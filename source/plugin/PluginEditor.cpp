@@ -22,10 +22,10 @@ namespace unfurl
         addKnob (ids::output, "Output");
 
         knob (ids::amount)->slider.setTooltip ("How far towards the target your audio is pushed. 0 leaves it untouched.");
-        knob (ids::squash)->slider.setTooltip ("Most Squash may take off a band that jumps above its recent level.");
+        knob (ids::squash)->slider.setTooltip ("The most Squash may turn a band down when it jumps above its recent level. Off at 0.");
         knob (ids::squashCharacter)->slider.setTooltip ("Squash's response, from gentle to firm.");
         knob (ids::colour)->slider.setTooltip ("Warm, band-weighted saturation, level-matched.");
-        knob (ids::speedFine)->slider.setTooltip ("Fine control of the analysis speed.");
+        knob (ids::speedFine)->slider.setTooltip ("Nudges Speed: + faster, - slower.");
 
         addChoice (speed, speedLabel, ids::speed, "Speed", speedAttachment);
         addChoice (quality, qualityLabel, ids::quality, "Quality", qualityAttachment);
@@ -39,13 +39,13 @@ namespace unfurl
         {
             button->setClickingTogglesState (true);
             button->setTooltip (tip);
-            button->onClick = [this] { processor.undoManager().beginNewTransaction(); };
             addAndMakeVisible (*button);
         }
 
         autoGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::autoGain, autoGain);
         deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
-        quality.setTooltip ("Low latency: no delay, filters. Normal and High: spectral, with latency and finer resolution.");
+        quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
+                            "Changing it while playing leaves a short gap.");
 
         addAndMakeVisible (presets);
         presets.setTextWhenNothingSelected ("Presets");
@@ -67,8 +67,15 @@ namespace unfurl
         copySlot.onClick = [this] { processor.presetManager().copyActiveToOther(); };
         updateSlotButtons();
 
-        undoButton.onClick = [this] { processor.undoManager().undo(); };
-        redoButton.onClick = [this] { processor.undoManager().redo(); };
+        undoButton.onClick = [this] { processor.undoHistory().undo(); };
+        redoButton.onClick = [this] { processor.undoHistory().redo(); };
+
+        build.setText (UnfurlProcessor::aboutThisBuild(), juce::dontSendNotification);
+        build.setColour (juce::Label::textColourId, colours::dimText);
+        build.setFont (juce::FontOptions (11.0f));
+        build.setTooltip ("Put this line in bug reports.");
+        addAndMakeVisible (build);
+        presetChanges = processor.presetManager().changeCount();
 
         // The size it had in this session, or the default (read first: setting the limits
         // resizes, which records a size).
@@ -87,6 +94,8 @@ namespace unfurl
 
     UnfurlEditor::~UnfurlEditor()
     {
+        // A drag cut short by the window closing still ends, for the host and the undo history.
+        processor.undoHistory().endOpenGestures();
         stopTimer();
         setLookAndFeel (nullptr);
     }
@@ -98,7 +107,6 @@ namespace unfurl
         k->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         k->slider.setDoubleClickReturnValue (true, static_cast<double> (processor.state().getParameter (id)->convertFrom0to1 (
                                                      processor.state().getParameter (id)->getDefaultValue())));
-        k->slider.onDragStart = [this] { processor.undoManager().beginNewTransaction(); };
         k->label.setText (name, juce::dontSendNotification);
         k->label.setJustificationType (juce::Justification::centred);
         k->label.setColour (juce::Label::textColourId, colours::dimText);
@@ -146,18 +154,32 @@ namespace unfurl
                 presets.addItem (userFiles[i].getFileNameWithoutExtension(), userPresetIdOffset + i);
         }
 
+        selectCurrentPreset();
+    }
+
+    void UnfurlEditor::selectCurrentPreset()
+    {
+        const auto& pm = processor.presetManager();
         if (pm.currentFactoryPreset() >= 0)
+        {
             presets.setSelectedId (pm.currentFactoryPreset() + 1, juce::dontSendNotification);
-        else
-            presets.setText (pm.currentName(), juce::dontSendNotification);
+            return;
+        }
+
+        for (int i = 0; i < userFiles.size(); ++i)
+            if (userFiles[i].getFileNameWithoutExtension() == pm.currentName())
+            {
+                presets.setSelectedId (userPresetIdOffset + i, juce::dontSendNotification);
+                return;
+            }
+
+        presets.setText (pm.currentName(), juce::dontSendNotification);
     }
 
     void UnfurlEditor::choosePreset (int itemId)
     {
         if (itemId <= 0)
             return;
-
-        processor.undoManager().beginNewTransaction();
 
         if (itemId >= userPresetIdOffset)
         {
@@ -187,12 +209,20 @@ namespace unfurl
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
                               [this] (const juce::FileChooser& fc) {
-                                  const auto file = fc.getResult();
-                                  if (file != juce::File())
+                                  if (fc.getResult() == juce::File())
+                                      return;
+
+                                  const auto file = fc.getResult().withFileExtension (PresetManager::fileExtension);
+
+                                  if (! processor.presetManager().saveUserPreset (file))
                                   {
-                                      processor.presetManager().saveUserPreset (file.withFileExtension (PresetManager::fileExtension));
-                                      refreshPresetBox();
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Preset not saved",
+                                                                              "Unfurl couldn't write " + file.getFullPathName() + ".");
+                                      return;
                                   }
+
+                                  processor.presetManager().restoreCurrent (-1, file.getFileNameWithoutExtension());
+                                  refreshPresetBox();
                               });
     }
 
@@ -210,8 +240,16 @@ namespace unfurl
         if (processor.readDisplay (frame))
             spectrum.setFrame (frame);
 
-        undoButton.setEnabled (processor.undoManager().canUndo());
-        redoButton.setEnabled (processor.undoManager().canRedo());
+        undoButton.setEnabled (processor.undoHistory().canUndo());
+        redoButton.setEnabled (processor.undoHistory().canRedo());
+
+        // The host loaded a session or chose a program: catch the preset menu and A/B up.
+        if (const auto changes = processor.presetManager().changeCount(); changes != presetChanges)
+        {
+            presetChanges = changes;
+            selectCurrentPreset();
+            updateSlotButtons();
+        }
     }
 
     bool UnfurlEditor::keyPressed (const juce::KeyPress& key)
@@ -219,12 +257,12 @@ namespace unfurl
         const auto command = key.getModifiers().isCommandDown();
         if (command && key.getKeyCode() == 'Z')
         {
-            key.getModifiers().isShiftDown() ? processor.undoManager().redo() : processor.undoManager().undo();
+            key.getModifiers().isShiftDown() ? processor.undoHistory().redo() : processor.undoHistory().undo();
             return true;
         }
         if (command && key.getKeyCode() == 'Y')
         {
-            processor.undoManager().redo();
+            processor.undoHistory().redo();
             return true;
         }
         return false;
@@ -264,8 +302,8 @@ namespace unfurl
         top.removeFromRight (2);
         slotA.setBounds (top.removeFromRight (30));
 
-        // Controls along the bottom, clear of the resize corner.
-        area.removeFromBottom (14);
+        // Controls along the bottom, clear of the resize corner; the build line beneath.
+        build.setBounds (area.removeFromBottom (16).withTrimmedRight (40));
         auto controls = area.removeFromBottom (juce::jlimit (140, 210, getHeight() / 4)).reduced (0, 4);
         area.removeFromBottom (4);
         spectrum.setBounds (area.reduced (0, 2));

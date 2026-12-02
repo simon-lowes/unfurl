@@ -40,7 +40,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 UninstallDisplayName=Unfurl {#VerName}
-UninstallDisplayIcon={app}\Unfurl.exe
+UninstallDisplayIcon={uninstallexe}
 ; Several components' licences ask for their notices in documentation shipped with the
 ; binaries; the licence page shows them all (tools/third_party_licences.py builds the file).
 LicenseFile=..\third-party-licences.txt
@@ -62,6 +62,14 @@ Name: "app"; Description: "Standalone app"; Types: full custom
 Type: filesandordirs; Name: "{commoncf64}\VST3\Unfurl.vst3"
 Type: files; Name: "{commoncf64}\CLAP\Unfurl.clap"
 Type: files; Name: "{app}\Unfurl.exe"
+
+; Nothing left behind: an empty Unfurl.vst3 folder shows up in some hosts as a broken plug-in.
+[UninstallDelete]
+Type: dirifempty; Name: "{commoncf64}\VST3\Unfurl.vst3\Contents\Resources"
+Type: dirifempty; Name: "{commoncf64}\VST3\Unfurl.vst3\Contents\x86_64-win"
+Type: dirifempty; Name: "{commoncf64}\VST3\Unfurl.vst3\Contents"
+Type: dirifempty; Name: "{commoncf64}\VST3\Unfurl.vst3"
+Type: dirifempty; Name: "{app}"
 
 [Files]
 Source: "{#Source}\Unfurl.vst3\*"; DestDir: "{commoncf64}\VST3\Unfurl.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs

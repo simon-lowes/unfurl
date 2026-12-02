@@ -10,6 +10,8 @@
 #include "ProgrammeMaterial.h"
 #include "SpectrumHelpers.h"
 
+#include <algorithm>
+
 #include <unfurl/ToneShaper.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -156,12 +158,20 @@ TEST_CASE ("Golden renders sound as they did", "[golden]")
 
         REQUIRE (expected.size() == print.size());
 
-        // 0.25 dB: room for different compilers and SIMD, nowhere near a tuning change.
+        // 0.25 dB: room for different compilers and SIMD, nowhere near a tuning change. Bands
+        // more than 60 dB below the loudest in their second are rounding noise (down there a
+        // compiler's choice of fused multiply-add moves them), so only the audible ones count.
         for (std::size_t c = 0; c < print.size(); ++c)
         {
             REQUIRE (expected[c].size() == print[c].size());
+            const auto loudest = std::max (*std::max_element (expected[c].begin(), expected[c].end()),
+                                           *std::max_element (print[c].begin(), print[c].end()));
+
             for (std::size_t b = 0; b < print[c].size(); ++b)
             {
+                if (expected[c][b] < loudest - 60.0 && print[c][b] < loudest - 60.0)
+                    continue;
+
                 INFO ("second " << c + 1 << ", band " << b << ": was " << expected[c][b] << " dB, now " << print[c][b] << " dB");
                 REQUIRE (std::abs (expected[c][b] - print[c][b]) < 0.25);
             }

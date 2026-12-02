@@ -17,6 +17,15 @@ namespace
         parameter->setValueNotifyingHost (parameter->convertTo0to1 (v));
     }
 
+    /** As the interface does it: one gesture. */
+    void gesture (unfurl::UnfurlProcessor& p, const char* id, float v)
+    {
+        auto* parameter = p.state().getParameter (id);
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (v));
+        parameter->endChangeGesture();
+    }
+
     /** Runs some audio through so the display has frames. */
     void play (unfurl::UnfurlProcessor& p, double seconds)
     {
@@ -141,12 +150,15 @@ TEST_CASE ("The display gets frames from the audio thread", "[editor][display]")
     REQUIRE_FALSE (processor.readDisplay (frame));
 }
 
-TEST_CASE ("Factory presets load their values and reset the rest", "[editor][presets]")
+TEST_CASE ("Factory presets load their values, reset the rest, and keep how you're working", "[editor][presets]")
 {
     unfurl::UnfurlProcessor processor;
     auto& pm = processor.presetManager();
 
     set (processor, unfurl::ids::output, 5.0f);
+    set (processor, unfurl::ids::quality, 0.0f);
+    set (processor, unfurl::ids::stereo, 2.0f);
+    set (processor, unfurl::ids::mix, 0.4f);
     const auto& factory = unfurl::PresetManager::factoryPresets();
     REQUIRE (factory.size() >= 8);
     REQUIRE (processor.getNumPrograms() == static_cast<int> (factory.size()));
@@ -160,8 +172,11 @@ TEST_CASE ("Factory presets load their values and reset the rest", "[editor][pre
         for (const auto& [id, v] : factory[static_cast<std::size_t> (i)].values)
             REQUIRE_THAT (value (processor, id), WithinAbs (v, 1.0e-3));
 
-        // Output isn't in any preset, so it went back to 0 dB.
-        REQUIRE_THAT (value (processor, unfurl::ids::output), WithinAbs (0.0, 1.0e-3));
+        // Mix isn't in any preset, so it went back to 100 %; Output, Quality and Stereo stay.
+        REQUIRE_THAT (value (processor, unfurl::ids::mix), WithinAbs (1.0, 1.0e-3));
+        REQUIRE_THAT (value (processor, unfurl::ids::output), WithinAbs (5.0, 1.0e-3));
+        REQUIRE_THAT (value (processor, unfurl::ids::quality), WithinAbs (0.0, 1.0e-3));
+        REQUIRE_THAT (value (processor, unfurl::ids::stereo), WithinAbs (2.0, 1.0e-3));
     }
 }
 
@@ -219,22 +234,127 @@ TEST_CASE ("A/B flips between two sets of settings, and copies one to the other"
 TEST_CASE ("Undo and redo step through changes", "[editor][undo]")
 {
     unfurl::UnfurlProcessor processor;
-    auto& undo = processor.undoManager();
+    auto& undo = processor.undoHistory();
+    REQUIRE_FALSE (undo.canUndo());
 
-    undo.beginNewTransaction();
-    set (processor, unfurl::ids::presence, 3.0f);
-    processor.state().copyState();   // the tree follows the parameters when it is read
-    undo.beginNewTransaction();
-    set (processor, unfurl::ids::presence, -2.0f);
-    processor.state().copyState();
+    gesture (processor, unfurl::ids::presence, 3.0f);
+    gesture (processor, unfurl::ids::presence, -2.0f);
 
     REQUIRE (undo.canUndo());
     undo.undo();
     REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (3.0, 1.0e-3));
     undo.undo();
     REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (0.0, 1.0e-3));
+    REQUIRE_FALSE (undo.canUndo());
     undo.redo();
     REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (3.0, 1.0e-3));
+}
+
+TEST_CASE ("Host automation never reaches the undo history", "[editor][undo]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& undo = processor.undoHistory();
+
+    gesture (processor, unfurl::ids::amount, 0.8f);
+
+    // Automation: values with no gesture, a lot of them.
+    for (int i = 0; i < 1000; ++i)
+    {
+        set (processor, unfurl::ids::presence, static_cast<float> (i % 12) - 6.0f);
+        set (processor, unfurl::ids::squash, static_cast<float> (i % 7));
+    }
+
+    // One undo takes back the knob move only (automation will put its own values back).
+    set (processor, unfurl::ids::presence, 1.0f);
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.5, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (1.0, 1.0e-3));
+    REQUIRE_FALSE (undo.canUndo());
+}
+
+TEST_CASE ("A preset or an A/B flip is one undo step", "[editor][undo]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& undo = processor.undoHistory();
+    auto& pm = processor.presetManager();
+
+    gesture (processor, unfurl::ids::amount, 0.9f);
+    pm.loadFactoryPreset (2);
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (2.5, 1.0e-3));
+
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (0.0, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::amount), WithinAbs (0.9, 1.0e-3));
+    REQUIRE (pm.currentFactoryPreset() == 0);
+    REQUIRE (pm.currentName() == "Default");
+    undo.redo();
+    REQUIRE (pm.currentFactoryPreset() == 2);
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (2.5, 1.0e-3));
+    undo.undo();
+
+    // A to B and back by undo: the slots come back too, so B's settings aren't lost.
+    pm.selectSlot (unfurl::PresetManager::Slot::b);   // B starts as a copy of A
+    gesture (processor, unfurl::ids::weight, -3.0f);  // B now differs
+    pm.selectSlot (unfurl::PresetManager::Slot::a);
+    gesture (processor, unfurl::ids::air, 4.0f);
+    pm.selectSlot (unfurl::PresetManager::Slot::b);
+    REQUIRE_THAT (value (processor, unfurl::ids::weight), WithinAbs (-3.0, 1.0e-3));
+
+    undo.undo();
+    REQUIRE (pm.activeSlot() == unfurl::PresetManager::Slot::a);
+    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (4.0, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::weight), WithinAbs (0.0, 1.0e-3));
+
+    pm.selectSlot (unfurl::PresetManager::Slot::b);
+    REQUIRE_THAT (value (processor, unfurl::ids::weight), WithinAbs (-3.0, 1.0e-3));
+    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (0.0, 1.0e-3));
+}
+
+TEST_CASE ("A drag cut short by the window closing doesn't stop undo for good", "[editor][undo]")
+{
+    unfurl::UnfurlProcessor processor;
+    auto& undo = processor.undoHistory();
+    auto* amount = processor.state().getParameter (unfurl::ids::amount);
+
+    {
+        unfurl::UnfurlEditor editor (processor);
+        amount->beginChangeGesture();   // a drag in progress...
+        amount->setValueNotifyingHost (0.8f);
+    }                                    // ...when the window closes
+
+    REQUIRE (undo.canUndo());
+    gesture (processor, unfurl::ids::presence, 2.0f);
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::presence), WithinAbs (0.0, 1.0e-3));
+    undo.undo();
+    REQUIRE_THAT (amount->getValue(), WithinAbs (0.5, 1.0e-3));
+
+    // And a gesture left open with no editor at all is forgotten when a session loads.
+    amount->beginChangeGesture();
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    processor.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    gesture (processor, unfurl::ids::air, 3.0f);
+    REQUIRE (undo.canUndo());
+
+    // Its end, arriving late, changes nothing.
+    amount->endChangeGesture();
+    undo.undo();
+    REQUIRE_THAT (value (processor, unfurl::ids::air), WithinAbs (0.0, 1.0e-3));
+}
+
+TEST_CASE ("The editor shows which build it is and follows the host's preset changes", "[editor]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE (editor.buildLabel().getText().startsWith ("Unfurl "));
+    REQUIRE (editor.buildLabel().getText().contains ("beta"));
+    REQUIRE (editor.buildLabel().isVisible());
+
+    processor.setCurrentProgram (4);
+    editor.refreshPresetBox();
+    REQUIRE (editor.presetBox().getSelectedId() == 5);
 }
 
 TEST_CASE ("The editor draws (and can be looked at)", "[editor][snapshot]")

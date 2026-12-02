@@ -228,7 +228,7 @@ TEST_CASE ("Turning Colour on and off crossfades without clicks", "[colour]")
             colour.setAmount (0.0f);
 
         float* ch[] = { signal.data() + i };
-        colour.process (ch, nullptr, 1, 64);
+        colour.process (ch, nullptr, 1, std::min<std::size_t> (64, signal.size() - i));
     }
 
     // No sample-to-sample jump bigger than the sine's own steepest step, plus a little.
@@ -252,7 +252,7 @@ TEST_CASE ("Colour does not allocate while it runs", "[colour][realtime]")
     {
         float* wet[] = { left.data() + i, right.data() + i };
         float* dry[] = { dl.data() + i, dr.data() + i };
-        colour.process (wet, dry, 2, 256);
+        colour.process (wet, dry, 2, std::min<std::size_t> (256, left.size() - i));
     }
     REQUIRE (counter.count() == 0);
 }

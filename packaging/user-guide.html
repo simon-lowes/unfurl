@@ -54,14 +54,16 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <li><a href="#controls" id="toc-controls">Controls</a></li>
 <li><a href="#presets-ab-and-undo" id="toc-presets-ab-and-undo">Presets, A/B and undo</a></li>
 <li><a href="#tips" id="toc-tips">Tips</a></li>
+<li><a href="#what-to-try" id="toc-what-to-try">What to try</a></li>
+<li><a href="#known-limitations" id="toc-known-limitations">Known limitations</a></li>
 <li><a href="#reporting-problems" id="toc-reporting-problems">Reporting problems</a></li>
 </ul>
 </nav>
 <p>Thank you for testing Unfurl. It listens to your audio, compares its tonal balance with a target you shape, and gently pushes it there with dynamic EQ, frequency-dependent compression (Squash) and warm saturation (Colour). One knob, Amount, does most of the work; the rest shape how.</p>
-<p>This beta is the full product with no licence check. Please try to break it, and tell us when you do (see <a href="#reporting-problems">Reporting problems</a>).</p>
+<p>This beta is the full product with no licence check. It is a private beta: please don’t pass the installer on, and keep backups of your sessions (it comes with no warranty). Please try to break it, and tell us when you do (see <a href="#what-to-try">What to try</a> and <a href="#reporting-problems">Reporting problems</a>).</p>
 <h1 id="installing">Installing</h1>
 <p>Unfurl comes as VST3, Audio Unit (macOS only), CLAP and a standalone app. There is no AAX (Pro Tools) version in this beta.</p>
-<p>You need macOS 11 or later (Apple Silicon or Intel), or 64-bit Windows 10 or 11.</p>
+<p>You need macOS 11 or later (Apple Silicon or Intel), or 64-bit Windows 10 or 11. A Linux build (VST3, CLAP and the app, as a .tar.gz) is available on request; it needs glibc 2.36 or newer (Debian 12, Ubuntu 23.04 or later) and comes with its own install notes.</p>
 <h2 id="macos">macOS</h2>
 <ol type="1">
 <li>Open the disk image (.dmg), then the .pkg installer inside it. The installer is unsigned, so macOS won’t open it with a double-click at first:
@@ -69,15 +71,18 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <li>On macOS 15 (Sequoia) or later, double-click it once and click <strong>Done</strong> when macOS refuses. Then go to System Settings &gt; Privacy &amp; Security, scroll down to the message about Unfurl, click <strong>Open Anyway</strong> and confirm with your password.</li>
 <li>On macOS 11 to 14, right-click it and choose <strong>Open</strong>, then <strong>Open</strong> again.</li>
 </ul></li>
-<li>Choose <strong>Customise</strong> if you want to leave out any of the Audio Unit, VST3, CLAP or the app.</li>
+<li>Choose <strong>Customise</strong> (<strong>Customize</strong> on a US-English Mac) if you want to leave out any of the Audio Unit, VST3, CLAP or the app. The user guide and licences are always installed.</li>
 </ol>
 <p>The plug-ins go in <code>/Library/Audio/Plug-Ins</code> (Components, VST3 and CLAP), the app in <code>/Applications</code>, and this guide in <code>/Library/Application Support/Unfurl</code>.</p>
+<p>To install a newer beta, run its installer over this one. In Logic Pro, then open Settings &gt; Plug-in Manager, select Unfurl and choose <strong>Reset &amp; Rescan Selection</strong>, so Logic checks the new build rather than remembering the old one.</p>
+<p>To uninstall, delete <code>Unfurl.component</code> from <code>/Library/Audio/Plug-Ins/Components</code>, <code>Unfurl.vst3</code> from <code>/Library/Audio/Plug-Ins/VST3</code>, <code>Unfurl.clap</code> from <code>/Library/Audio/Plug-Ins/CLAP</code>, <code>Unfurl.app</code> from <code>/Applications</code> and the folder <code>/Library/Application Support/Unfurl</code>.</p>
 <h2 id="windows">Windows</h2>
 <ol type="1">
 <li>Run the installer (<code>Unfurl-…-Windows-Setup.exe</code>). It is unsigned, so Windows SmartScreen may warn you: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
 <li>Choose which formats to install, or leave everything ticked.</li>
 </ol>
-<p>The VST3 goes in <code>C:\Program Files\Common Files\VST3</code>, the CLAP in <code>C:\Program Files\Common Files\CLAP</code>, and the app, this guide and the licences in <code>C:\Program Files\Unfurl</code>. Uninstall from Settings &gt; Apps.</p>
+<p>The VST3 goes in <code>C:\Program Files\Common Files\VST3</code>, the CLAP in <code>C:\Program Files\Common Files\CLAP</code>, and the app, this guide and the licences in <code>C:\Program Files\Unfurl</code>. To install a newer beta, run its installer over this one. Uninstall from Settings &gt; Apps.</p>
+<p>The standalone app needs microphone access for its input: if it hears nothing, check Settings &gt; Privacy &amp; security &gt; Microphone, and turn on <strong>Let desktop apps access your microphone</strong>.</p>
 <p>After installing, rescan plug-ins in your host if Unfurl doesn’t appear.</p>
 <h1 id="quick-start">Quick start</h1>
 <ol type="1">
@@ -92,25 +97,25 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <table>
 <thead>
 <tr class="header">
-<th>Line</th>
+<th>Line (key name, colour)</th>
 <th>What it shows</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<td>Grey (filled)</td>
+<td>Input (grey, filled)</td>
 <td>The balance of your audio, measured over the last moments (as fast as <strong>Speed</strong> says).</td>
 </tr>
 <tr class="even">
-<td>Copper</td>
+<td>Target (copper)</td>
 <td>The target balance Unfurl pushes towards.</td>
 </tr>
 <tr class="odd">
-<td>Green</td>
-<td>The gain Unfurl applies at each frequency, read on the scale at the right (±12 dB).</td>
+<td>Gain (green)</td>
+<td>The gain Unfurl applies at each frequency, read on the scale at the right (labelled to ±12 dB).</td>
 </tr>
 <tr class="even">
-<td>Rose</td>
+<td>Squash (rose)</td>
 <td>The part of that gain that comes from Squash.</td>
 </tr>
 </tbody>
@@ -148,8 +153,8 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 </tr>
 <tr class="even">
 <td>Character</td>
-<td>Squash’s response, from gentle (a soft ratio, only big jumps) to firm (a strong ratio, smaller jumps too).</td>
-<td>Gentle–Firm</td>
+<td>Squash’s response, from gentle (a soft ratio, only big jumps) to firm (a strong ratio, smaller jumps too). Called <em>Squash character</em> in your host.</td>
+<td>Gentle (0 %)–Firm (100 %)</td>
 <td>50 %</td>
 </tr>
 <tr class="odd">
@@ -160,19 +165,19 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 </tr>
 <tr class="even">
 <td>Speed</td>
-<td>How quickly Unfurl follows changes in your audio’s balance. Fast follows each phrase; Slow treats a whole section as one balance.</td>
+<td>How quickly Unfurl follows changes in your audio’s balance. Fast follows each note or hit; Medium each phrase; Slow averages over a few seconds.</td>
 <td>Fast, Medium, Slow</td>
 <td>Medium</td>
 </tr>
 <tr class="odd">
 <td>Fine</td>
-<td>Fine control of Speed: towards + is faster, towards − slower.</td>
+<td>Fine control of Speed: towards + is faster, towards − slower. Called <em>Speed fine</em> in your host.</td>
 <td>±100 %</td>
 <td>0 %</td>
 </tr>
 <tr class="even">
 <td>Focus low, Focus high</td>
-<td>The range Unfurl works in. Below Focus low and above Focus high it leaves your audio alone.</td>
+<td>The range Unfurl works in. Below Focus low and above Focus high it leaves your audio alone. Focus high always stays at least half an octave above Focus low.</td>
 <td>20 Hz–2 kHz, 500 Hz–20 kHz</td>
 <td>20 Hz, 20 kHz</td>
 </tr>
@@ -190,13 +195,13 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 </tr>
 <tr class="odd">
 <td>Quality</td>
-<td>Low latency: no delay at all, filters do the work (for tracking and live use). Normal: spectral processing, a little latency (about 43 ms at 48 kHz). High: finer resolution, twice the latency. Your host compensates the latency automatically.</td>
+<td>Low latency: no delay at all, filters do the work (for tracking and live use). Normal: spectral processing, a little latency (about 43 ms at 48 kHz). High: finer resolution, twice the latency. Your host compensates the latency automatically. Changing Quality while playing leaves a short gap while the new setting fills, and some hosts only take the new latency after you stop and start playback. Quality can’t be automated.</td>
 <td>Low latency, Normal, High</td>
 <td>Normal</td>
 </tr>
 <tr class="even">
 <td>Stereo</td>
-<td>Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched.</td>
+<td>Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched. Changing it while playing leaves a short gap.</td>
 <td></td>
 <td>Linked</td>
 </tr>
@@ -214,11 +219,13 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 </tr>
 </tbody>
 </table>
-<p>Every control can be automated, and everything (including the A/B slots and the window size) is saved with your session.</p>
+<p>Double-click a knob to put it back to its default, or click its value and type a new one.</p>
+<p>Every control but Quality can be automated, and everything (including the A/B slots, the preset’s name and the window size) is saved with your session. Bypassing Unfurl in your host keeps it in time with everything else.</p>
 <h1 id="presets-ab-and-undo">Presets, A/B and undo</h1>
-<p>The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. <strong>&lt;</strong> and <strong>&gt;</strong> step through the factory presets; <strong>Save</strong> saves the current settings as a preset of your own (they live in <code>Documents/Unfurl/Presets</code>).</p>
+<p>The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. <strong>&lt;</strong> and <strong>&gt;</strong> step through the factory presets; <strong>Save</strong> saves the current settings as a preset of your own (they live in <code>Documents/Unfurl/Presets</code>; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.</p>
+<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus and Mix. It leaves how you’re working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
 <p><strong>A</strong> and <strong>B</strong> are two complete sets of settings: set one up, click <strong>B</strong>, change things, and flip between them to compare. <strong>A &gt; B</strong> (or <strong>B &gt; A</strong>) copies the one you’re on to the other.</p>
-<p><strong>Undo</strong> and <strong>Redo</strong> step through your changes, as do Cmd-Z and Cmd-Shift-Z (Ctrl-Z and Ctrl-Y on Windows).</p>
+<p><strong>Undo</strong> and <strong>Redo</strong> step through the changes you make in Unfurl’s window (each knob move, preset and A/B flip is one step); your host’s automation is never part of it. Cmd-Z and Cmd-Shift-Z (Ctrl-Z and Ctrl-Y on Windows) do the same while Unfurl’s window has keyboard focus, but many hosts keep those keys for their own undo, so the buttons are the sure way.</p>
 <p>Drag the bottom-right corner to resize the window.</p>
 <h1 id="tips">Tips</h1>
 <ul>
@@ -228,9 +235,26 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <li>If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.</li>
 <li>Use Low latency while recording, and switch to Normal or High for mixing.</li>
 </ul>
-<h1 id="reporting-problems">Reporting problems</h1>
-<p>Please tell whoever sent you this beta about anything that sounds, looks or behaves wrong. It helps a great deal to include:</p>
+<h1 id="what-to-try">What to try</h1>
+<p>Anything you like, but these are the places a beta most often goes wrong:</p>
 <ul>
+<li>switching Quality and Stereo while playing, and bypassing Unfurl in your host;</li>
+<li>loading and stepping through presets, saving your own, and A/B;</li>
+<li>automating controls, then undoing and redoing your own changes;</li>
+<li>saving a session, closing the host, and opening it again (does it sound the same?);</li>
+<li>several instances at once, different sample rates and buffer sizes, and mono tracks.</li>
+</ul>
+<h1 id="known-limitations">Known limitations</h1>
+<ul>
+<li>The installers aren’t signed yet, so macOS and Windows warn you the first time (see <a href="#installing">Installing</a>).</li>
+<li>No AAX (Pro Tools) version yet.</li>
+<li>Your own presets can’t be renamed or deleted inside Unfurl yet (do it in the presets folder).</li>
+<li>There’s no uninstaller on macOS (see <a href="#macos">macOS</a> for what to delete).</li>
+</ul>
+<h1 id="reporting-problems">Reporting problems</h1>
+<p>Please reply to the email this beta came with about anything that sounds, looks or behaves wrong. It helps a great deal to include:</p>
+<ul>
+<li>the build line from the bottom left of Unfurl’s window (for example <em>Unfurl 0.1.0 beta, build 57 (abc1234)</em>), or the installer’s file name, which has the build number;</li>
 <li>your host and its version, and your macOS or Windows version;</li>
 <li>which format (AU, VST3, CLAP or the app) and which Quality setting;</li>
 <li>what you did, what you expected and what happened instead;</li>

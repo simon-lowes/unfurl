@@ -16,9 +16,6 @@ repository.
 | [CLAP](https://github.com/free-audio/clap) | CLAP format | MIT |
 | [clap-helpers](https://github.com/free-audio/clap-helpers) (inside clap-juce-extensions) | CLAP format | MIT |
 | [pffft](https://github.com/marton78/pffft) | FFT for analysis and the spectral apply path | BSD-style FFTPACK licence (Julien Pommier, Hayati Ayguen, Dario Mambro, UCAR) |
-| [Catch2](https://github.com/catchorg/Catch2) | Unit tests (not shipped) | BSL-1.0 |
-| [pluginval](https://github.com/Tracktion/pluginval) 1.0.4 | Plug-in validation in CI only: built and run as a separate program, never linked or shipped | GPL-3.0 |
-| [clap-validator](https://github.com/free-audio/clap-validator) 0.3.2 | CLAP validation in CI only (not shipped) | MIT |
 
 JUCE compiles these into the plug-in from its own source tree:
 
@@ -42,10 +39,18 @@ all of them in full on their licence page and install them beside the plug-ins:
 file and each component's licence. Rebuild it whenever this file or a dependency changes
 (CI checks it is up to date).
 
-Tools used only to build the installers, never shipped inside Unfurl:
-[Inno Setup](https://jrsoftware.org/isinfo.php) (Windows installer; its own licence allows
-commercial use), Apple's `pkgbuild`/`productbuild`, and [pandoc](https://pandoc.org) (GPL,
-run as a separate program to turn the user guide into HTML; its output is our own text).
+Tools used only to build, test and package Unfurl, never shipped inside it:
+[Catch2](https://github.com/catchorg/Catch2) (unit tests; BSL-1.0),
+[pluginval](https://github.com/Tracktion/pluginval) 1.0.4 (plug-in validation in CI, built
+and run as a separate program, never linked; GPL-3.0),
+[clap-validator](https://github.com/free-audio/clap-validator) 0.3.2 (CLAP validation in CI;
+MIT), [Inno Setup](https://jrsoftware.org/isinfo.php) (Windows installer; its own licence
+allows commercial use), Apple's `pkgbuild`/`productbuild`, and
+[pandoc](https://pandoc.org) (run as a separate program to turn the user guide into HTML;
+its output is our own text; GPL).
+
+VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other
+countries. Audio Units is a trademark of Apple Inc.
 
 ## Published methods used (no code copied)
 

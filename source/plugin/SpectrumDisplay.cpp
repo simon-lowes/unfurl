@@ -266,8 +266,6 @@ namespace unfurl
         if (dragging >= 0)
             if (auto* p = handleParameter (dragging))
             {
-                if (auto* um = state.undoManager)
-                    um->beginNewTransaction();
                 p->beginChangeGesture();
             }
     }
@@ -295,8 +293,6 @@ namespace unfurl
         if (h >= 0)
             if (auto* p = handleParameter (h))
             {
-                if (auto* um = state.undoManager)
-                    um->beginNewTransaction();
                 p->beginChangeGesture();
                 p->setValueNotifyingHost (p->getDefaultValue());
                 p->endChangeGesture();

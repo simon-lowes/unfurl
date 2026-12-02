@@ -51,6 +51,12 @@ namespace unfurl
     /** The whole of Unfurl's processing for up to two channels: stereo encoding, the adaptive
         apply path for the chosen quality, Colour, auto-gain, then mix with the latency-
         compensated dry signal, output gain and Delta.
+
+        A change of quality or stereo mode while running fades the output out over 10 ms,
+        switches, stays silent while the new path fills (its latency), then fades back in:
+        a short gap rather than a cut and a burst. Before any audio has gone through since
+        prepare() or reset(), it switches at once.
+
         prepare() allocates everything; process() is real-time safe. */
     class ToneShaper
     {
@@ -60,6 +66,10 @@ namespace unfurl
         /** The FFT size of the Normal and High paths at a sample rate (2048 and 4096 at 44.1
             and 48 kHz, scaled with the rate so the resolution in Hz stays about the same). */
         static std::size_t fftSizeFor (Quality quality, double sampleRate) noexcept;
+
+        /** The latency of a quality at a sample rate, in samples (what latencySamples() reports
+            once that quality is running). */
+        static int latencyFor (Quality quality, double sampleRate) noexcept;
 
         void prepare (double sampleRate, int maximumBlockSize, int numChannels);
         void reset() noexcept;
@@ -88,11 +98,22 @@ namespace unfurl
         void decode (float* const* block, std::size_t chans, int n) noexcept;
         void applyPath (float* const* block, std::size_t chans, int n) noexcept;
         void configurePaths() noexcept;
+        void applyStructure() noexcept;
+        bool structureMatches() const noexcept { return params.quality == activeQuality && params.stereo == stereo; }
+        float nextSwitchGain() noexcept;
 
         std::array<DelayLine, maxChannels> dryDelay, passDelay;
         std::array<std::vector<float>, maxChannels> dry;
         Ramp mix, output, deltaBlend;
         StereoMode stereo = StereoMode::linked;
+        Quality activeQuality = Quality::normal;
+
+        // Switching quality or stereo mode while running (see the class comment).
+        enum class Switch { none, fadingOut, holding, fadingIn };
+        Switch switching = Switch::none;
+        float switchGain = 1.0f, switchStep = 0.01f;
+        std::size_t holdLeft = 0;
+        bool fresh = true;   // nothing processed since prepare() or reset()
 
         // Auto-gain: K-weighted (ITU-R BS.1770's shape) mean squares of dry and wet.
         struct KWeighting

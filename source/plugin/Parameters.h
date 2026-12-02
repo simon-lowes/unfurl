@@ -33,6 +33,15 @@ namespace unfurl
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
+    /** A value from a saved session or preset file, normalised for the parameter: within its
+        range, and its default if the value isn't a number at all (a hand-edited or damaged
+        file can hold "nan", which would otherwise reach the audio). */
+    float normalisedFromSaved (const juce::RangedAudioParameter& parameter, const juce::var& saved);
+
+    /** The saved value of a parameter in a parameter tree (APVTS form), normalised; the
+        parameter's default if the tree doesn't mention it. */
+    float normalisedFromTree (const juce::RangedAudioParameter& parameter, const juce::ValueTree& tree);
+
     /** The parameters' current values, read lock-free on the audio thread. */
     class ParameterReader
     {

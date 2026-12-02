@@ -58,10 +58,13 @@ TEST_CASE ("Audio, automation, editor and state all at once", "[stress][threads]
         }
     });
 
-    // The message thread: the editor comes and goes, the display is read, state saved and loaded.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (3);
+    // The message thread: the editor comes and goes, the display is read, state saved and
+    // loaded. A fixed number of rounds (a slow sanitizer build just takes longer), with a time
+    // limit only as a backstop.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (60);
+    constexpr int wantedRounds = 40;
     int rounds = 0;
-    while (std::chrono::steady_clock::now() < until)
+    while (rounds < wantedRounds && std::chrono::steady_clock::now() < until)
     {
         {
             unfurl::UnfurlEditor editor (processor);
@@ -92,7 +95,7 @@ TEST_CASE ("Audio, automation, editor and state all at once", "[stress][threads]
     INFO (blocks.load() << " audio blocks, " << rounds << " editor rounds");
     REQUIRE (finite.load());
     REQUIRE (blocks.load() > 100);
-    REQUIRE (rounds > 10);
+    REQUIRE (rounds == wantedRounds);
     processor.releaseResources();
 }
 
