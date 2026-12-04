@@ -31,6 +31,7 @@ namespace unfurl
         inline constexpr auto delta = "delta";
         inline constexpr auto steadyLevel = "steadyLevel";   // added after the first beta
         inline constexpr auto longTermMatch = "longTermMatch"; // added after the first beta
+        inline constexpr auto targetProfile = "targetProfile"; // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -73,5 +74,6 @@ namespace unfurl
         std::atomic<float>* delta;
         std::atomic<float>* steadyLevel;
         std::atomic<float>* longTermMatch;
+        std::atomic<float>* targetProfile;
     };
 } // namespace unfurl

@@ -114,3 +114,71 @@ TEST_CASE ("Each handle bends its own region of the target", "[target][handles]"
     for (std::size_t b = 0; b < layout.numBands(); ++b)
         REQUIRE_THAT (curve.at (layout.centreHz (b)), WithinAbs (curve.bandsDb()[b], 1.0e-3));
 }
+
+TEST_CASE ("Universal is the built-in base, and the profiles are their own curves", "[target][profile]")
+{
+    using unfurl::TargetCurve;
+    using unfurl::TargetProfile;
+
+    // Universal is exactly the curve every earlier session used.
+    REQUIRE (&TargetCurve::profileBase (TargetProfile::universal) == &TargetCurve::defaultBase());
+
+    const auto& universal = TargetCurve::defaultBase();
+    const auto& vocal = TargetCurve::profileBase (TargetProfile::vocal);
+    const auto& bass = TargetCurve::profileBase (TargetProfile::bass);
+    const auto read = [] (const std::vector<TargetCurve::Point>& base, float hz) { return TargetCurve::readBase (base, hz); };
+    const auto shape = [&] (const std::vector<TargetCurve::Point>& base, float hz) { return read (base, hz) - read (base, 300.0f); };
+
+    // Vocal: steps aside below the lowest sung notes and sits darker than Universal above
+    // 1 kHz; unchanged in between.
+    CHECK (shape (vocal, 40.0f) < shape (universal, 40.0f) - 10.0f);
+    CHECK_THAT (shape (vocal, 400.0f), WithinAbs (shape (universal, 400.0f), 0.3));
+    CHECK (shape (vocal, 4000.0f) < shape (universal, 4000.0f) - 5.0f);
+    CHECK (shape (vocal, 8000.0f) < shape (vocal, 2000.0f) - 8.0f);
+
+    // Bass: Universal through its fundamentals, rolling away above them.
+    for (const auto hz : { 40.0f, 100.0f, 250.0f })
+        CHECK_THAT (shape (bass, hz), WithinAbs (shape (universal, hz), 0.05));
+    CHECK (shape (bass, 4000.0f) < shape (universal, 4000.0f) - 15.0f);
+    for (float hz = 500.0f; hz < 20000.0f; hz *= 1.25f)
+        CHECK (read (bass, hz * 1.25f) < read (bass, hz));
+}
+
+TEST_CASE ("Switching the profile changes the target, keeps the handles and doesn't allocate", "[target][profile][realtime]")
+{
+    using unfurl::TargetProfile;
+
+    unfurl::BandLayout layout;
+    layout.prepare (48000.0, 2048, {});
+    unfurl::TargetCurve curve;
+    curve.prepare (layout);
+    unfurl::TargetHandles handles;
+    handles.presence = 3.0f;
+    curve.setHandles (handles);
+    const auto universal = curve.bandsDb();
+
+    {
+        testing::AllocationCounter counter;
+        curve.setProfile (TargetProfile::bass);
+        curve.setProfile (TargetProfile::vocal);
+        REQUIRE (counter.count() == 0);
+    }
+
+    REQUIRE (curve.profile() == TargetProfile::vocal);
+    REQUIRE (curve.bandsDb() != universal);
+    for (std::size_t b = 0; b < layout.numBands(); ++b)
+    {
+        const auto hz = layout.centreHz (b);
+        const auto expected = unfurl::TargetCurve::readBase (unfurl::TargetCurve::profileBase (TargetProfile::vocal), hz)
+                              + 3.0f * unfurl::TargetCurve::handleShape (2, hz);
+        REQUIRE_THAT (curve.bandsDb()[b], WithinAbs (expected, 1.0e-3));
+        REQUIRE_THAT (curve.at (hz), WithinAbs (curve.bandsDb()[b], 1.0e-3));
+    }
+
+    // Back to Universal: exactly as before; anything out of range is Universal too.
+    curve.setProfile (TargetProfile::universal);
+    REQUIRE (curve.bandsDb() == universal);
+    curve.setProfile (static_cast<TargetProfile> (7));
+    REQUIRE (curve.profile() == TargetProfile::universal);
+    REQUIRE (curve.bandsDb() == universal);
+}

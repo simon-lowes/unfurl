@@ -2,6 +2,8 @@
 
 #include "DisplayData.h"
 
+#include <unfurl/TargetCurve.h>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -50,6 +52,7 @@ namespace unfurl
     private:
         float shapeYForDb (float db) const noexcept;
         float gainYForDb (float db) const noexcept;
+        const std::vector<TargetCurve::Point>& targetBase() const;
         float targetShapeAt (float hz) const;
         float targetShapeMean() const;
         float handleValue (int handle) const;

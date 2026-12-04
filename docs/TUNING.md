@@ -15,6 +15,7 @@ default keeps the old behaviour (see `CLAUDE.md`).
 | What | Where | Now |
 |---|---|---|
 | Base target curve | `source/engine/targets/default.target` (data, no code) | Pink (−3 dB/oct) with gentle shelving below ~60 Hz and above ~12 kHz |
+| Target profiles (Vocal, Bass) | `source/engine/targets/vocal.target`, `bass.target` (data; each file says how it was built) | Vocal: 90 Hz high-pass shape, halfway to the ANSI S3.5 speech spectrum above 500 Hz. Bass: Universal to 400 Hz, then 3 dB/oct steeper and a 2.5 kHz low-pass shape. First drafts, not yet listened to. Retuning one changes sessions that use it: after v0.1, add a new profile instead |
 | Handle positions and shapes | `TargetCurve::handleHz`, `TargetCurve::handleShape` | Weight shelf 110 Hz, Body bell 350 Hz, Presence bell 3 kHz, Air shelf 10 kHz; ±6 dB |
 | Band layout | `BandLayout::Config` | 32 ERB-spaced bands, 20 Hz–20 kHz |
 | Analysis speeds | `analysisTimes()` in `SpectralAnalyser.cpp` | Attack/release: Fast 60/180 ms, Medium 250/750 ms, Slow 0.9/2.7 s; Fine ×2^±1.5 |

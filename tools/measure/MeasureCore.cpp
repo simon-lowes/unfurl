@@ -5,12 +5,14 @@
 
 #include <unfurl/Biquad.h>
 #include <unfurl/Fft.h>
+#include <unfurl/GainComputer.h>
 #include <unfurl/SpectralAnalyser.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <numeric>
 #include <sstream>
 
@@ -158,12 +160,13 @@ namespace unfurl::measure
         return layout.centresHz();
     }
 
-    std::vector<double> targetBands (double sampleRate, const TargetHandles& handles)
+    std::vector<double> targetBands (double sampleRate, const TargetHandles& handles, TargetProfile profile)
     {
         BandLayout layout;
         layout.prepare (sampleRate, analysisFft, {});
         TargetCurve target;
         target.prepare (layout);
+        target.setProfile (profile);
         target.setHandles (handles);
         return { target.bandsDb().begin(), target.bandsDb().end() };
     }
@@ -198,6 +201,42 @@ namespace unfurl::measure
         }
 
         return count > 0 ? std::sqrt (sum / count) : 0.0;
+    }
+
+    double reachableFloor (const std::vector<double>& dryDb, const std::vector<double>& targetDb,
+                           const std::vector<float>& centresHz, double maxBoostDb, double maxCutDb)
+    {
+        // The deviations the bands would need (target minus dry, median taken out), on the
+        // bands targetError() scores.
+        std::vector<double> diff;
+        for (std::size_t b = 0; b < dryDb.size(); ++b)
+            if (inScoredRange (centresHz[b]))
+                diff.push_back (targetDb[b] - dryDb[b]);
+        const auto offset = median (diff);
+        std::vector<double> need;
+        for (const auto d : diff)
+            if (d - offset <= 30.0)
+                need.push_back (d - offset);
+
+        if (need.empty())
+            return 0.0;
+
+        // Level is free, so slide the gain window (-maxCut to +maxBoost) to where it leaves
+        // the least: what each band can't get is its need less the clamped gain.
+        auto best = std::numeric_limits<double>::max();
+        std::vector<double> left (need.size());
+        for (double shift = -40.0; shift <= 40.0; shift += 0.05)
+        {
+            for (std::size_t i = 0; i < need.size(); ++i)
+                left[i] = need[i] + shift - std::clamp (need[i] + shift, -maxCutDb, maxBoostDb);
+            const auto m = median (left);
+            double sum = 0.0;
+            for (const auto l : left)
+                sum += (l - m) * (l - m);
+            best = std::min (best, std::sqrt (sum / static_cast<double> (left.size())));
+        }
+
+        return best;
     }
 
     double thdPlusNoiseDb (const Signal& signal, double frequency, double sampleRate)
@@ -436,16 +475,21 @@ namespace unfurl::measure
 
         // 1. Reaching the target: long-term shape error, dry and processed, per source.
         {
-            struct Source { const char* id; const char* name; Signal signal; };
+            // Each source's own target profile: Universal where there is none for it.
+            struct Source { const char* id; const char* name; Signal signal; TargetProfile profile; };
             std::vector<Source> sources;
-            sources.push_back ({ "vocal", "vocal", corpus::vocal (rate, seconds) });
-            sources.push_back ({ "drums", "drums", corpus::drums (rate, seconds) });
-            sources.push_back ({ "bass", "bass", corpus::bass (rate, seconds) });
-            sources.push_back ({ "mix", "mix", corpus::mix (rate, seconds) });
-            sources.push_back ({ "bumped", "pink noise with a 1 kHz bump", corpus::bumpedNoise (rate, seconds, 0.1f) });
+            sources.push_back ({ "vocal", "vocal", corpus::vocal (rate, seconds), TargetProfile::vocal });
+            sources.push_back ({ "drums", "drums", corpus::drums (rate, seconds), TargetProfile::universal });
+            sources.push_back ({ "bass", "bass", corpus::bass (rate, seconds), TargetProfile::bass });
+            sources.push_back ({ "mix", "mix", corpus::mix (rate, seconds), TargetProfile::universal });
+            sources.push_back ({ "bumped", "pink noise with a 1 kHz bump", corpus::bumpedNoise (rate, seconds, 0.1f), TargetProfile::universal });
 
             double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0, steadyHalfMean = 0.0, steadyFullMean = 0.0;
             double longHalfMean = 0.0, longFullMean = 0.0, bothFullMean = 0.0;
+            double profileDryMean = 0.0, profileHalfMean = 0.0, profileFullMean = 0.0, profileLongFullMean = 0.0;
+            double floorMean = 0.0;
+            const auto floorOf = [&] (const std::vector<double>& dry, const std::vector<double>& aim)
+            { return reachableFloor (dry, aim, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb); };
             for (auto& s : sources)
             {
                 // Every render of a source is scored on the bands its unprocessed spectrum has.
@@ -484,17 +528,55 @@ namespace unfurl::measure
                 add (std::string ("target.") + s.id + ".amount50.longterm", std::string ("Target error, ") + s.name + ", Amount 50%, Long-term match", longHalf, "dB RMS");
                 add (std::string ("target.") + s.id + ".amount100.longterm", std::string ("Target error, ") + s.name + ", Amount 100%, Long-term match", longFull, "dB RMS");
                 dryMean += dry; halfMean += half; fullMean += full;
+                const auto floor = floorOf (dryBands, target);
+                floorMean += floor;
+                add (std::string ("target.") + s.id + ".floor", std::string ("Least target error any band gains within Unfurl's limits could leave, ") + s.name, floor, "dB RMS");
+
+                // With the source's own profile chosen, scored against that profile (sources
+                // without one repeat the Universal figures).
+                if (s.profile == TargetProfile::universal)
+                {
+                    profileDryMean += dry; profileHalfMean += half; profileFullMean += full; profileLongFullMean += longFull;
+                    continue;
+                }
+
+                const auto own = targetBands (rate, {}, s.profile);
+                const auto scoreOwn = [&] (const ToneShaperParameters& q)
+                { return targetError (longTermBands (render ({ s.signal }, rate, q)[0], rate, settle), own, centres, &dryBands); };
+                auto q = defaults();
+                q.profile = s.profile;
+                const auto ownDry = targetError (dryBands, own, centres, &dryBands);
+                const auto ownHalf = scoreOwn (q);
+                q.amount = 1.0f;
+                const auto ownFull = scoreOwn (q);
+                q.longTermMatch = true;
+                const auto ownLongFull = scoreOwn (q);
+                profileDryMean += ownDry; profileHalfMean += ownHalf; profileFullMean += ownFull; profileLongFullMean += ownLongFull;
+
+                add (std::string ("target.") + s.id + ".profile.floor", std::string ("Least error against its own profile any band gains within Unfurl's limits could leave, ") + s.name, floorOf (dryBands, own), "dB RMS");
+                add (std::string ("target.") + s.id + ".profile.dry", std::string ("Target error against its own profile, ") + s.name + ", unprocessed", ownDry, "dB RMS");
+                add (std::string ("target.") + s.id + ".profile.amount50", std::string ("Target error against its own profile, ") + s.name + ", Amount 50%", ownHalf, "dB RMS");
+                add (std::string ("target.") + s.id + ".profile.amount100", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%", ownFull, "dB RMS");
+                add (std::string ("target.") + s.id + ".profile.amount100.longterm", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match", ownLongFull, "dB RMS");
             }
 
             const auto n = static_cast<double> (sources.size());
             add ("target.mean.dry", "Target error, corpus mean, unprocessed", dryMean / n, "dB RMS");
             add ("target.mean.amount100", "Target error, corpus mean, Amount 100%", fullMean / n, "dB RMS");
+            add ("target.mean.floor", "Least target error any band gains within Unfurl's limits could leave, corpus mean", floorMean / n, "dB RMS");
+            add ("target.mean.reachable100", "Share of the reachable target error (unprocessed less floor) removed at Amount 100% (corpus mean)", 100.0 * (dryMean - fullMean) / (dryMean - floorMean), "%");
+            add ("target.mean.reachable100.longterm", "Share of the reachable target error removed at Amount 100%, Long-term match (corpus mean)", 100.0 * (dryMean - longFullMean) / (dryMean - floorMean), "%");
             add ("target.mean.reduction100", "Share of the target error removed at Amount 100% (corpus mean)", 100.0 * (1.0 - fullMean / dryMean), "%");
             add ("target.mean.reduction50", "Share of the target error removed at Amount 50% (corpus mean)", 100.0 * (1.0 - halfMean / dryMean), "%");
             add ("target.mean.reduction100.steady", "Share of the target error removed at Amount 100%, Steady level (corpus mean)", 100.0 * (1.0 - steadyFullMean / dryMean), "%");
             add ("target.mean.reduction50.steady", "Share of the target error removed at Amount 50%, Steady level (corpus mean)", 100.0 * (1.0 - steadyHalfMean / dryMean), "%");
             add ("target.mean.reduction100.longterm", "Share of the target error removed at Amount 100%, Long-term match (corpus mean)", 100.0 * (1.0 - longFullMean / dryMean), "%");
             add ("target.mean.reduction50.longterm", "Share of the target error removed at Amount 50%, Long-term match (corpus mean)", 100.0 * (1.0 - longHalfMean / dryMean), "%");
+            add ("target.mean.profile.dry", "Target error, corpus mean, each source against its own profile, unprocessed", profileDryMean / n, "dB RMS");
+            add ("target.mean.profile.amount100", "Target error, corpus mean, each source against its own profile, Amount 100%", profileFullMean / n, "dB RMS");
+            add ("target.mean.reduction100.profile", "Share of the target error removed at Amount 100%, each source with its own profile (corpus mean)", 100.0 * (1.0 - profileFullMean / profileDryMean), "%");
+            add ("target.mean.reduction50.profile", "Share of the target error removed at Amount 50%, each source with its own profile (corpus mean)", 100.0 * (1.0 - profileHalfMean / profileDryMean), "%");
+            add ("target.mean.reduction100.profile.longterm", "Share of the target error removed at Amount 100%, each source with its own profile, Long-term match (corpus mean)", 100.0 * (1.0 - profileLongFullMean / profileDryMean), "%");
             add ("target.mean.reduction100.steady.longterm", "Share of the target error removed at Amount 100%, Steady level and Long-term match (corpus mean)", 100.0 * (1.0 - bothFullMean / dryMean), "%");
         }
 

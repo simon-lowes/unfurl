@@ -147,6 +147,7 @@ namespace unfurl
         {
             sp->setTimes (times);
             sp->setAmount (std::clamp (p.amount, 0.0f, 1.0f));
+            sp->setProfile (p.profile);
             sp->setHandles (p.handles);
             sp->setSquash (p.squashDb, p.squashCharacter);
             sp->setFocus (p.focusLowHz, p.focusHighHz);

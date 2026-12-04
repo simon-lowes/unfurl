@@ -2,14 +2,17 @@
 # benchmarked and reused outside the plugin. Real-time safe: everything is allocated in
 # prepare() or a constructor, never while processing.
 
-# The base target curve is data (targets/*.target), compiled in as text so it can be tuned
-# without touching code.
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/targets/default.target" UNFURL_DEFAULT_TARGET)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/targets/default.target")
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/DefaultTarget.cpp" CONTENT
-"// Generated from source/engine/targets/default.target; edit that file instead.
-namespace unfurl::targets { extern const char* const defaultTarget; const char* const defaultTarget = R\"unfurltarget(@UNFURL_DEFAULT_TARGET@)unfurltarget\"; }
-" @ONLY)
+# The base target curves are data (targets/*.target), compiled in as text so they can be
+# tuned without touching code: default.target is the Universal target, the others are the
+# per-source profiles (TargetProfile).
+set(UNFURL_TARGET_SOURCES "// Generated from source/engine/targets/*.target; edit those files instead.\nnamespace unfurl::targets\n{\n")
+foreach(target_name default vocal bass)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/targets/${target_name}.target" UNFURL_TARGET_TEXT)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/targets/${target_name}.target")
+    string(APPEND UNFURL_TARGET_SOURCES "    extern const char* const ${target_name}Target;\n    const char* const ${target_name}Target = R\"unfurltarget(${UNFURL_TARGET_TEXT})unfurltarget\";\n")
+endforeach()
+string(APPEND UNFURL_TARGET_SOURCES "}\n")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/DefaultTarget.cpp" CONTENT "${UNFURL_TARGET_SOURCES}" @ONLY)
 
 add_library(unfurl_engine STATIC
     src/AdaptiveCore.cpp

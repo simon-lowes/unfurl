@@ -122,6 +122,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 </table>
 <p>Balances are drawn as shapes, tilted so that pink noise would look flat: only the shape matters, never the level. Shaded areas at the edges are outside <strong>Focus</strong>, where Unfurl does nothing.</p>
 <p>The four dots on the target are its handles: <strong>Weight</strong> (low end), <strong>Body</strong> (low mids), <strong>Presence</strong> (upper mids) and <strong>Air</strong> (top). Drag one up or down (±6 dB on the target); its value shows while you drag. Double-click a dot to put it back to 0.</p>
+<p><strong>Target</strong>, above the display on the right, picks the curve the handles bend. <strong>Universal</strong> suits any source and full mixes, and is the one curve earlier betas had. <strong>Vocal</strong> steps aside below the lowest sung notes (so rumble and plosives aren’t lifted) and sits darker above 1 kHz, as voices do. <strong>Bass</strong> follows Universal through the bass’s own range and rolls away above it, so string and amp noise up top isn’t lifted towards a full-range balance. Sessions from earlier betas open on Universal and play exactly as before.</p>
 <h1 id="controls">Controls</h1>
 <table>
 <thead>
@@ -235,7 +236,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <p>Every control but Quality can be automated, and everything (including the A/B slots, the preset’s name and the window size) is saved with your session. Bypassing Unfurl in your host keeps it in time with everything else.</p>
 <h1 id="presets-ab-and-undo">Presets, A/B and undo</h1>
 <p>The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. <strong>&lt;</strong> and <strong>&gt;</strong> step through the factory presets; <strong>Save</strong> saves the current settings as a preset of your own (they live in <code>Documents/Unfurl/Presets</code>; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.</p>
-<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady and Long-term. It leaves how you’re working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
+<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term and Target. It leaves how you’re working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
 <p><strong>A</strong> and <strong>B</strong> are two complete sets of settings: set one up, click <strong>B</strong>, change things, and flip between them to compare. <strong>A &gt; B</strong> (or <strong>B &gt; A</strong>) copies the one you’re on to the other.</p>
 <p><strong>Undo</strong> and <strong>Redo</strong> step through the changes you make in Unfurl’s window (each knob move, preset and A/B flip is one step); your host’s automation is never part of it. Cmd-Z and Cmd-Shift-Z (Ctrl-Z and Ctrl-Y on Windows) do the same while Unfurl’s window has keyboard focus, but many hosts keep those keys for their own undo, so the buttons are the sure way.</p>
 <p>Drag the bottom-right corner to resize the window.</p>
@@ -246,6 +247,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <li>On drums, Squash at a firmer Character tames ringing hits in their own range without pumping the rest.</li>
 <li>If cymbals or the top of a mix seem to lift with each kick or bass note, especially at Speed Fast, turn on Steady.</li>
 <li>If Amount at 100 % seems to do no more than 50 % on drums or a full mix, turn on Long-term.</li>
+<li>On a lone vocal or bass part, try Target Vocal or Bass: Universal is shaped for full-range material.</li>
 <li>If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.</li>
 <li>Use Low latency while recording, and switch to Normal or High for mixing.</li>
 </ul>

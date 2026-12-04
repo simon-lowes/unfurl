@@ -93,6 +93,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     p.state().getParameter (unfurl::ids::focusLow)->setValueNotifyingHost (0.7f);
     p.state().getParameter (unfurl::ids::steadyLevel)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::longTermMatch)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::targetProfile)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -104,6 +105,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::stereo)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::steadyLevel)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::longTermMatch)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::targetProfile)->load(), WithinAbs (0.0, 1.0e-6));
 }
 
 TEST_CASE ("Damaged or foreign state is ignored, not trusted", "[state]")
@@ -272,6 +274,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         // Added after the first beta: absent from its sessions, so it loads off (as they played).
         { unfurl::ids::steadyLevel, 0.0f },
         { unfurl::ids::longTermMatch, 0.0f },
+        { unfurl::ids::targetProfile, 0.0f },   // Universal: the one target the first beta had
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -285,6 +288,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
     REQUIRE (p.state().getParameter (unfurl::ids::speed)->getCurrentValueAsText() == "Slow");
     REQUIRE (p.state().getParameter (unfurl::ids::quality)->getCurrentValueAsText() == "High");
     REQUIRE (p.state().getParameter (unfurl::ids::stereo)->getCurrentValueAsText() == "Mid/Side");
+    REQUIRE (p.state().getParameter (unfurl::ids::targetProfile)->getCurrentValueAsText() == "Universal");
 
     REQUIRE (p.presetManager().activeSlot() == unfurl::PresetManager::Slot::b);
     REQUIRE (p.presetManager().currentName() == "Vocal presence");

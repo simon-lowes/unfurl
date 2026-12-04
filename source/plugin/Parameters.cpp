@@ -18,14 +18,22 @@ namespace unfurl
 
         juce::String decibels (float value, int)
         {
-            return (value > 0.0f ? "+" : "") + juce::String (value, 1) + " dB";
+            // Signed by what the text shows, so it reads back the same ("0.0 dB", never "-0.0").
+            const auto shown = std::round (value * 10.0f) / 10.0f;
+            if (shown == 0.0f)
+                return "0.0 dB";
+            return (shown > 0.0f ? "+" : "") + juce::String (shown, 1) + " dB";
         }
 
         float fromDecibels (const juce::String& text) { return text.retainCharacters ("-+0123456789.").getFloatValue(); }
 
         juce::String hertz (float value, int)
         {
-            return value >= 1000.0f ? juce::String (value / 1000.0f, value >= 10000.0f ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (value)) + " Hz";
+            // Units and decimals chosen by what the text will show, so it reads back the same.
+            if (juce::roundToInt (value) < 1000)
+                return juce::String (juce::roundToInt (value)) + " Hz";
+            const auto tenThousand = juce::roundToInt (value / 100.0f) >= 100;
+            return juce::String (value / 1000.0f, tenThousand ? 1 : 2) + " kHz";
         }
 
         float fromHertz (const juce::String& text)
@@ -91,14 +99,17 @@ namespace unfurl
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::squash, version }, "Squash",
                                              juce::NormalisableRange<float> (0.0f, Squash::maxRangeDb), 0.0f,
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
-                                                 return v <= 0.0f ? juce::String ("Off") : juce::String (v, 1) + " dB";
+                                                 // Off whenever the text would read 0.0 dB, so text round-trips.
+                                                 return v < 0.05f ? juce::String ("Off") : juce::String (v, 1) + " dB";
                                              }).withValueFromStringFunction (fromDecibels)));
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::squashCharacter, version }, "Squash character",
                                              juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f,
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
-                                                 if (v <= 0.0f) return juce::String ("Gentle");
-                                                 if (v >= 1.0f) return juce::String ("Firm");
-                                                 return juce::String (juce::roundToInt (v * 100.0f)) + " %";
+                                                 // Named whenever the text would read 0 or 100 %, so text round-trips.
+                                                 const auto shown = juce::roundToInt (v * 100.0f);
+                                                 if (shown <= 0) return juce::String ("Gentle");
+                                                 if (shown >= 100) return juce::String ("Firm");
+                                                 return juce::String (shown) + " %";
                                              }).withValueFromStringFunction ([] (const juce::String& t) {
                                                  if (t.containsIgnoreCase ("gentle")) return 0.0f;
                                                  if (t.containsIgnoreCase ("firm")) return 1.0f;
@@ -107,7 +118,7 @@ namespace unfurl
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::colour, version }, "Colour",
                                              juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f,
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
-                                                 return v <= 0.0f ? juce::String ("Off") : percent (v, 0);
+                                                 return juce::roundToInt (v * 100.0f) <= 0 ? juce::String ("Off") : percent (v, 0);
                                              }).withValueFromStringFunction ([] (const juce::String& t) {
                                                  return t.containsIgnoreCase ("off") ? 0.0f : fromPercent (t);
                                              })));
@@ -116,7 +127,8 @@ namespace unfurl
         layout.add (std::make_unique<Float> (juce::ParameterID { ids::speedFine, version }, "Speed fine",
                                              juce::NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
                                              Attributes().withStringFromValueFunction ([] (float v, int) {
-                                                 return (v > 0.0f ? "+" : "") + juce::String (juce::roundToInt (v * 100.0f)) + " %";
+                                                 const auto shown = juce::roundToInt (v * 100.0f);
+                                                 return (shown > 0 ? "+" : "") + juce::String (shown) + " %";
                                              }).withValueFromStringFunction (fromPercent)));
         // Not automatable: a new quality changes the latency, which hosts take by stopping
         // and restarting the plug-in.
@@ -134,6 +146,10 @@ namespace unfurl
         // Added after the first beta: off is how the plug-in played before it.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", false));
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, version }, "Long-term match", false));
+        // Universal is the one target every earlier session used. Append new profiles at the
+        // end only (TargetProfile's values are saved).
+        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::targetProfile, version }, "Target",
+                                              juce::StringArray { "Universal", "Vocal", "Bass" }, 0));
         return layout;
     }
 
@@ -157,7 +173,8 @@ namespace unfurl
           autoGain (state.getRawParameterValue (ids::autoGain)),
           delta (state.getRawParameterValue (ids::delta)),
           steadyLevel (state.getRawParameterValue (ids::steadyLevel)),
-          longTermMatch (state.getRawParameterValue (ids::longTermMatch))
+          longTermMatch (state.getRawParameterValue (ids::longTermMatch)),
+          targetProfile (state.getRawParameterValue (ids::targetProfile))
     {
     }
 
@@ -182,6 +199,7 @@ namespace unfurl
         p.delta = delta->load (std::memory_order_relaxed) > 0.5f;
         p.steadyLevel = steadyLevel->load (std::memory_order_relaxed) > 0.5f;
         p.longTermMatch = longTermMatch->load (std::memory_order_relaxed) > 0.5f;
+        p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
         return p;
     }
 } // namespace unfurl

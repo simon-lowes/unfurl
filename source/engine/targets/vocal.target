@@ -1,0 +1,46 @@
+# Unfurl's Vocal target: chosen with Target > Vocal (the default, Universal, is
+# default.target). Same format and rules as default.target: "frequency-in-Hz level-in-dB"
+# per line, as power density, only the shape matters.
+#
+# Built from the Universal curve and published speech data (no other product's curve):
+# - Below 150 Hz: a 2nd-order high-pass shape at 90 Hz. The lowest sung fundamentals sit
+#   around 80 Hz (a bass voice's E2); below that a vocal track holds rumble and plosives,
+#   which the Universal target would ask Unfurl to lift.
+# - Above 500 Hz: halfway between the Universal slope and the standard long-term speech
+#   spectrum (ANSI S3.5-1997, Speech Intelligibility Index, Table 3, normal effort; the
+#   values are reproduced in the CRAN "SII" package: https://rdrr.io/cran/SII/f/inst/doc/SII.pdf),
+#   continued past 8 kHz at half its 4-8 kHz slope. A voice is darker than a full mix;
+#   halfway keeps a produced vocal's presence instead of aiming at raw speech.
+# Generated once from those rules, not fitted to the test corpus; tune by listening.
+
+20      -31.6
+25      -25.9
+31.5    -20.4
+40      -15.3
+50      -11.0
+63      -7.1
+80      -5.2
+100     -4.2
+125     -4.0
+160     -4.5
+200     -5.2
+250     -6.1
+315     -7.0
+400     -8.0
+500     -9.0
+630     -10.6
+800     -13.0
+1000    -15.1
+1250    -16.6
+1600    -18.6
+2000    -20.5
+2500    -23.0
+3150    -24.4
+4000    -26.0
+5000    -28.5
+6300    -30.3
+8000    -31.6
+10000   -33.4
+12500   -35.4
+16000   -37.7
+20000   -40.2

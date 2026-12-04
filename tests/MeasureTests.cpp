@@ -45,6 +45,31 @@ TEST_CASE ("Target error is zero for the target itself, at any level", "[measure
     CHECK_THAT (ms::targetError (stepped, target, centres), WithinAbs (expected, 1.0e-6));
 }
 
+TEST_CASE ("The reachable floor is zero within the gain limits and counts only what they can't reach", "[measure]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto target = ms::targetBands (rate);
+
+    // Bands off the target by less than the limits allow: every one is reachable.
+    auto dry = target;
+    for (std::size_t b = 0; b < dry.size(); ++b)
+        dry[b] += (b % 3 == 0) ? 6.0 : (b % 3 == 1 ? -8.0 : 0.0);
+    CHECK (ms::reachableFloor (dry, target, centres, 9.0, 12.0) < 0.01);
+
+    // One scored band 25 dB too loud, with 12 dB of cut and 9 of boost: sliding the window,
+    // the best leaves 4 dB on that band (the rest lifted 9); never more than without limits.
+    dry = target;
+    std::size_t loud = 0;
+    for (std::size_t b = 0; b < centres.size(); ++b)
+        if (centres[b] > 900.0f && loud == 0)
+            loud = b;
+    dry[loud] += 25.0;
+    const auto floor = ms::reachableFloor (dry, target, centres, 9.0, 12.0);
+    CHECK (floor > 0.1);
+    CHECK (floor < ms::targetError (dry, target, centres));
+    CHECK (ms::reachableFloor (dry, target, centres, 30.0, 30.0) < 0.01);
+}
+
 TEST_CASE ("THD+N reads a known distortion", "[measure]")
 {
     const auto n = static_cast<std::size_t> (rate);
@@ -289,4 +314,51 @@ TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes n
         p.longTermMatch = true;
         CHECK (ms::residualDb (ms::render ({ mix }, rate, p)[0], ms::corpus::mix (rate, 8.0)) < -120.0);
     }
+}
+
+TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; Universal is the default", "[measure][scorecard][profile]")
+{
+    const auto centres = ms::bandCentres (rate);
+
+    // The vocal, chosen as Vocal, ends closer to the Vocal curve than the same vocal through
+    // Universal does, at Amount 50% and 100%.
+    {
+        const auto source = ms::corpus::vocal (rate, 8.0);
+        const auto own = ms::targetBands (rate, {}, unfurl::TargetProfile::vocal);
+        const auto dry = ms::longTermBands (source, rate, 3.0);
+        const auto score = [&] (const unfurl::ToneShaperParameters& p)
+        { return ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), own, centres, &dry); };
+
+        for (const auto amount : { 0.5f, 1.0f })
+        {
+            unfurl::ToneShaperParameters p;
+            p.amount = amount;
+            const auto universal = score (p);
+            p.profile = unfurl::TargetProfile::vocal;
+            const auto vocal = score (p);
+            CHECK (vocal < universal - 0.5);
+            CHECK (vocal < ms::targetError (dry, own, centres, &dry));
+        }
+    }
+
+    // Every profile moves a broadband source (drums) towards its own curve.
+    {
+        const auto source = ms::corpus::drums (rate, 8.0);
+        const auto dry = ms::longTermBands (source, rate, 3.0);
+        for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass })
+        {
+            const auto own = ms::targetBands (rate, {}, profile);
+            unfurl::ToneShaperParameters p;
+            p.amount = 1.0f;
+            const auto universal = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), own, centres, &dry);
+            p.profile = profile;
+            const auto chosen = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), own, centres, &dry);
+            CHECK (chosen < universal - 0.5);
+        }
+    }
+
+    // Universal is the default, and the target every earlier session used.
+    unfurl::ToneShaperParameters defaults;
+    REQUIRE (defaults.profile == unfurl::TargetProfile::universal);
+    REQUIRE (ms::targetBands (rate) == ms::targetBands (rate, {}, unfurl::TargetProfile::universal));
 }

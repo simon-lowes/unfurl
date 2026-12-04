@@ -41,6 +41,7 @@ namespace unfurl
         static constexpr double longTermSeconds = 6.0;
         void setLongTermMatch (bool on) noexcept;
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
+        void setProfile (TargetProfile profile) noexcept { if (profile != target.profile()) target.setProfile (profile); }
 
         void beginFrame() noexcept { analysis.clear(); }
         void addSpectrum (const float* spectrum, float weight) noexcept { analysis.addSpectrum (spectrum, weight); }

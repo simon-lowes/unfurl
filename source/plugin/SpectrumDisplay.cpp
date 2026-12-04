@@ -70,9 +70,16 @@ namespace unfurl
         return state.getRawParameterValue (handleIds[handle])->load();
     }
 
+    const std::vector<TargetCurve::Point>& SpectrumDisplay::targetBase() const
+    {
+        const auto profile = juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (state.getRawParameterValue (ids::targetProfile)->load()));
+        return TargetCurve::profileBase (static_cast<TargetProfile> (profile));
+    }
+
     float SpectrumDisplay::targetShapeAt (float hz) const
     {
-        auto t = TargetCurve::readBase (TargetCurve::defaultBase(), hz) + tilt (hz);
+        const auto& base = targetBase();
+        auto t = TargetCurve::readBase (base, hz) + tilt (hz);
         for (int h = 0; h < numHandles; ++h)
             t += handleValue (h) * TargetCurve::handleShape (h, hz);
         return t;
@@ -82,10 +89,11 @@ namespace unfurl
     {
         // The base curve's own mean (tilted) over the axis, without handles, so the curve
         // doesn't shift as a whole when one handle moves.
+        const auto& base = targetBase();
         double sum = 0.0;
         int n = 0;
         for (auto hz = minHz; hz <= maxHz; hz *= 1.1f, ++n)
-            sum += TargetCurve::readBase (TargetCurve::defaultBase(), hz) + tilt (hz);
+            sum += TargetCurve::readBase (base, hz) + tilt (hz);
         return static_cast<float> (sum / n);
     }
 
