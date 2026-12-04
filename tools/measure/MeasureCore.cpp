@@ -169,8 +169,17 @@ namespace unfurl::measure
     }
 
     double targetError (const std::vector<double>& bandsDb, const std::vector<double>& targetDb,
-                        const std::vector<float>& centresHz)
+                        const std::vector<float>& centresHz, const std::vector<double>* scoredFromDb)
     {
+        // Which bands are essentially empty (more than 30 dB short once the level is taken
+        // out), on the reference spectrum if there is one.
+        const auto& reference = scoredFromDb != nullptr ? *scoredFromDb : bandsDb;
+        std::vector<double> referenceDiff;
+        for (std::size_t b = 0; b < reference.size(); ++b)
+            if (inScoredRange (centresHz[b]))
+                referenceDiff.push_back (targetDb[b] - reference[b]);
+        const auto referenceOffset = median (referenceDiff);
+
         std::vector<double> diff;
         for (std::size_t b = 0; b < bandsDb.size(); ++b)
             if (inScoredRange (centresHz[b]))
@@ -179,11 +188,11 @@ namespace unfurl::measure
         const auto offset = median (diff);
         double sum = 0.0;
         int count = 0;
-        for (auto d : diff)
+        for (std::size_t i = 0; i < diff.size(); ++i)
         {
-            const auto dev = d - offset;
-            if (dev > 30.0)
+            if (referenceDiff[i] - referenceOffset > 30.0)
                 continue;
+            const auto dev = diff[i] - offset;
             sum += dev * dev;
             ++count;
         }
@@ -436,25 +445,44 @@ namespace unfurl::measure
             sources.push_back ({ "bumped", "pink noise with a 1 kHz bump", corpus::bumpedNoise (rate, seconds, 0.1f) });
 
             double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0, steadyHalfMean = 0.0, steadyFullMean = 0.0;
+            double longHalfMean = 0.0, longFullMean = 0.0, bothFullMean = 0.0;
             for (auto& s : sources)
             {
-                const auto dry = targetError (longTermBands (s.signal, rate, settle), target, centres);
+                // Every render of a source is scored on the bands its unprocessed spectrum has.
+                const auto dryBands = longTermBands (s.signal, rate, settle);
+                const auto score = [&] (const ToneShaperParameters& q)
+                { return targetError (longTermBands (render ({ s.signal }, rate, q)[0], rate, settle), target, centres, &dryBands); };
+                const auto dry = targetError (dryBands, target, centres, &dryBands);
                 auto p = defaults();
-                const auto half = targetError (longTermBands (render ({ s.signal }, rate, p)[0], rate, settle), target, centres);
+                const auto half = score (p);
                 p.amount = 1.0f;
-                const auto full = targetError (longTermBands (render ({ s.signal }, rate, p)[0], rate, settle), target, centres);
+                const auto full = score (p);
 
                 // The same with Steady level on.
                 p.steadyLevel = true;
-                const auto steadyFull = targetError (longTermBands (render ({ s.signal }, rate, p)[0], rate, settle), target, centres);
+                const auto steadyFull = score (p);
                 p.amount = 0.5f;
-                const auto steadyHalf = targetError (longTermBands (render ({ s.signal }, rate, p)[0], rate, settle), target, centres);
+                const auto steadyHalf = score (p);
                 steadyHalfMean += steadyHalf;
                 steadyFullMean += steadyFull;
+
+                // With Long-term match on, with and without Steady level.
+                p.longTermMatch = true;
+                p.amount = 1.0f;
+                const auto bothFull = score (p);
+                p.steadyLevel = false;
+                const auto longFull = score (p);
+                p.amount = 0.5f;
+                const auto longHalf = score (p);
+                longHalfMean += longHalf;
+                longFullMean += longFull;
+                bothFullMean += bothFull;
 
                 add (std::string ("target.") + s.id + ".dry", std::string ("Target error, ") + s.name + ", unprocessed", dry, "dB RMS");
                 add (std::string ("target.") + s.id + ".amount50", std::string ("Target error, ") + s.name + ", Amount 50%", half, "dB RMS");
                 add (std::string ("target.") + s.id + ".amount100", std::string ("Target error, ") + s.name + ", Amount 100%", full, "dB RMS");
+                add (std::string ("target.") + s.id + ".amount50.longterm", std::string ("Target error, ") + s.name + ", Amount 50%, Long-term match", longHalf, "dB RMS");
+                add (std::string ("target.") + s.id + ".amount100.longterm", std::string ("Target error, ") + s.name + ", Amount 100%, Long-term match", longFull, "dB RMS");
                 dryMean += dry; halfMean += half; fullMean += full;
             }
 
@@ -465,16 +493,20 @@ namespace unfurl::measure
             add ("target.mean.reduction50", "Share of the target error removed at Amount 50% (corpus mean)", 100.0 * (1.0 - halfMean / dryMean), "%");
             add ("target.mean.reduction100.steady", "Share of the target error removed at Amount 100%, Steady level (corpus mean)", 100.0 * (1.0 - steadyFullMean / dryMean), "%");
             add ("target.mean.reduction50.steady", "Share of the target error removed at Amount 50%, Steady level (corpus mean)", 100.0 * (1.0 - steadyHalfMean / dryMean), "%");
+            add ("target.mean.reduction100.longterm", "Share of the target error removed at Amount 100%, Long-term match (corpus mean)", 100.0 * (1.0 - longFullMean / dryMean), "%");
+            add ("target.mean.reduction50.longterm", "Share of the target error removed at Amount 50%, Long-term match (corpus mean)", 100.0 * (1.0 - longHalfMean / dryMean), "%");
+            add ("target.mean.reduction100.steady.longterm", "Share of the target error removed at Amount 100%, Steady level and Long-term match (corpus mean)", 100.0 * (1.0 - bothFullMean / dryMean), "%");
         }
 
         // 2. Loudness independence: the long-term change at three input levels.
         {
             const auto mix = corpus::mix (rate, seconds);
-            struct LevelCase { const char* id; const char* suffix; float squash; bool steady; };
+            struct LevelCase { const char* id; const char* suffix; float squash; bool steady; bool longTerm; };
             const LevelCase levelCases[] {
-                { "level.default", "", 0.0f, false },
-                { "level.squash6", ", Squash 6 dB", 6.0f, false },
-                { "level.steady", ", Steady level", 0.0f, true },
+                { "level.default", "", 0.0f, false, false },
+                { "level.squash6", ", Squash 6 dB", 6.0f, false, false },
+                { "level.steady", ", Steady level", 0.0f, true, false },
+                { "level.longterm", ", Long-term match", 0.0f, false, true },
             };
             for (const auto& lc : levelCases)
             {
@@ -482,6 +514,7 @@ namespace unfurl::measure
                 auto p = defaults();
                 p.squashDb = squash;
                 p.steadyLevel = lc.steady;
+                p.longTermMatch = lc.longTerm;
                 std::vector<std::vector<double>> changes;
                 for (const auto levelDb : { 0.0f, -18.0f, -36.0f })
                 {
@@ -510,7 +543,7 @@ namespace unfurl::measure
         //    noise (pumping), and gain movement on drums.
         {
             const auto kickNoise = corpus::noiseAndKick (rate, seconds);
-            struct Case { const char* id; const char* what; Speed speed; float squash; bool steady; };
+            struct Case { const char* id; const char* what; Speed speed; float squash; bool steady; bool longTerm = false; };
             const Case cases[] {
                 { "pump.medium", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium)", Speed::medium, 0.0f, false },
                 { "pump.fast", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast)", Speed::fast, 0.0f, false },
@@ -518,6 +551,9 @@ namespace unfurl::measure
                 { "pump.medium.steady", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Steady level)", Speed::medium, 0.0f, true },
                 { "pump.fast.steady", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast, Steady level)", Speed::fast, 0.0f, true },
                 { "pump.squash6.steady", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Squash 6 dB, Steady level)", Speed::medium, 6.0f, true },
+                { "pump.medium.longterm", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Long-term match)", Speed::medium, 0.0f, false, true },
+                { "pump.fast.longterm", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast, Long-term match)", Speed::fast, 0.0f, false, true },
+                { "pump.medium.steady.longterm", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Steady level and Long-term match)", Speed::medium, 0.0f, true, true },
             };
 
             for (const auto& c : cases)
@@ -526,6 +562,7 @@ namespace unfurl::measure
                 p.speed = c.speed;
                 p.squashDb = c.squash;
                 p.steadyLevel = c.steady;
+                p.longTermMatch = c.longTerm;
                 std::vector<double> track;
                 std::size_t blocks = 0;
                 const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
@@ -552,12 +589,17 @@ namespace unfurl::measure
             }
 
             const auto drums = corpus::drums (rate, seconds);
-            for (const auto steady : { false, true })
+            // Default, Steady level, Long-term match.
+            struct Option { const char* suffix; const char* label; bool steady; bool longTerm; };
+            const Option options[] { { "", "", false, false }, { ".steady", ", Steady level", true, false }, { ".longterm", ", Long-term match", false, true } };
+
+            for (const auto& option : options)
             for (const auto speed : { Speed::fast, Speed::medium })
             {
                 auto p = defaults();
                 p.speed = speed;
-                p.steadyLevel = steady;
+                p.steadyLevel = option.steady;
+                p.longTermMatch = option.longTerm;
                 std::vector<std::vector<double>> history;
                 std::size_t blocks = 0;
                 const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
@@ -584,9 +626,9 @@ namespace unfurl::measure
                     sumStd += std::sqrt (sq / static_cast<double> (history.size()));
                     ++n;
                 }
-                add (std::string (speed == Speed::fast ? "movement.drums.fast" : "movement.drums.medium") + (steady ? ".steady" : ""),
+                add (std::string (speed == Speed::fast ? "movement.drums.fast" : "movement.drums.medium") + option.suffix,
                      std::string ("Gain movement on drums, mean per-band standard deviation (") + (speed == Speed::fast ? "Fast" : "Medium")
-                         + (steady ? ", Steady level" : "") + ")",
+                         + option.label + ")",
                      n > 0 ? sumStd / n : 0.0, "dB");
             }
         }
@@ -641,6 +683,8 @@ namespace unfurl::measure
                 auto zero = defaults (q);
                 zero.amount = 0.0f;
                 add ("null.amount0." + name, "Null against the input at Amount 0, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
+                zero.longTermMatch = true;
+                add ("null.amount0.longterm." + name, "Null against the input at Amount 0, Long-term match, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
 
                 // Latency: the measured delay of the raw output against the input, less the
                 // reported latency, at three rates (the worst error).

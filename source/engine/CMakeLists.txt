@@ -19,6 +19,7 @@ add_library(unfurl_engine STATIC
     src/FilterBank.cpp
     src/GainComputer.cpp
     src/LevelFollower.cpp
+    src/LongTermMatch.cpp
     src/LowLatencyProcessor.cpp
     src/Oversampler.cpp
     src/SpectralAnalyser.cpp

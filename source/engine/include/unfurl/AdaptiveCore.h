@@ -3,6 +3,7 @@
 #include <unfurl/BandLayout.h>
 #include <unfurl/GainComputer.h>
 #include <unfurl/LevelFollower.h>
+#include <unfurl/LongTermMatch.h>
 #include <unfurl/SpectralAnalyser.h>
 #include <unfurl/Squash.h>
 #include <unfurl/TargetCurve.h>
@@ -28,12 +29,17 @@ namespace unfurl
             octave beyond each edge. */
         void setFocus (float lowHz, float highHz) noexcept;
         const std::vector<float>& focusWeights() const noexcept { return focus; }
-        void setAmount (float amount) noexcept { gainComputer.setAmount (amount); }
+        void setAmount (float amount) noexcept { gainComputer.setAmount (amount); longTerm.setAmount (amount); }
 
         /** Steady level: the power-keeping offset follows the signal over steadyLevelSeconds
             rather than frame by frame (GainComputer). Off by default, as before. */
         static constexpr float steadyLevelSeconds = 1.5f;
         void setSteadyLevel (bool steady) noexcept;
+
+        /** Long-term match: a slow trim so the balance averaged over longTermSeconds lands
+            where Amount says (LongTermMatch). Off by default, as before. */
+        static constexpr double longTermSeconds = 6.0;
+        void setLongTermMatch (bool on) noexcept;
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
 
         void beginFrame() noexcept { analysis.clear(); }
@@ -48,7 +54,9 @@ namespace unfurl
         const std::vector<float>& levels() const noexcept { return follower.levels(); }
         /** The gains applied: the balance gains plus Squash's reduction. */
         const std::vector<float>& bandGainsDb() const noexcept { return combinedDb; }
-        const std::vector<float>& balanceGainsDb() const noexcept { return gainComputer.gainsDb(); }
+        /** The balance gains applied (with the long-term trim when that is on). */
+        const std::vector<float>& balanceGainsDb() const noexcept { return balanceDb; }
+        const std::vector<float>& longTermTrimDb() const noexcept { return longTerm.trimDb(); }
         const std::vector<float>& squashDb() const noexcept { return squash.reductionDb(); }
         const std::vector<float>& deviationDb() const noexcept { return gainComputer.deviationDb(); }
 
@@ -62,8 +70,10 @@ namespace unfurl
         TargetCurve target;
         GainComputer gainComputer;
         Squash squash;
+        LongTermMatch longTerm;
+        bool longTermOn = false;
 
-        std::vector<float> frameDb, combinedDb, binGainsDb, binGainsLinear, focus;
+        std::vector<float> frameDb, balanceDb, combinedDb, binGainsDb, binGainsLinear, focus;
         float focusLow = 0.0f, focusHigh = 0.0f;
         double framesPerSecond = 100.0;
     };

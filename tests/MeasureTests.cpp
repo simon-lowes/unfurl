@@ -211,3 +211,82 @@ TEST_CASE ("Scorecard: Steady level stops a kick pumping the top end, and change
         CHECK (ms::residualDb (ms::render ({ mix }, rate, p)[0], mix) < -120.0);
     }
 }
+
+TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes nothing when off", "[measure][scorecard][longterm]")
+{
+    const auto target = ms::targetBands (rate);
+    const auto centres = ms::bandCentres (rate);
+
+    // Drums and mix: Amount 100% used to end further from the target than 50%. With the
+    // option it ends clearly closer than either.
+    for (const auto& source : { ms::corpus::drums (rate, 8.0), ms::corpus::mix (rate, 8.0) })
+    {
+        const auto dry = ms::longTermBands (source, rate, 3.0);
+        const auto score = [&] (const unfurl::ToneShaperParameters& p)
+        { return ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres, &dry); };
+
+        unfurl::ToneShaperParameters p;
+        p.amount = 0.5f;
+        const auto half = score (p);
+        p.amount = 1.0f;
+        const auto full = score (p);
+        p.longTermMatch = true;
+        const auto matched = score (p);
+        CHECK (matched < 0.8 * full);
+        CHECK (matched < 0.85 * half);
+    }
+
+    // Every source of the corpus: with the option, Amount 100% is never further from the
+    // target than 50%, and 50% never further than the unprocessed source.
+    for (const auto& source : { ms::corpus::vocal (rate, 8.0), ms::corpus::drums (rate, 8.0), ms::corpus::bass (rate, 8.0),
+                                ms::corpus::mix (rate, 8.0), ms::corpus::bumpedNoise (rate, 8.0, 0.1f) })
+    {
+        const auto dry = ms::longTermBands (source, rate, 3.0);
+        unfurl::ToneShaperParameters p;
+        p.longTermMatch = true;
+        p.amount = 0.5f;
+        const auto half = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres, &dry);
+        p.amount = 1.0f;
+        const auto full = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres, &dry);
+        CHECK (half < ms::targetError (dry, target, centres, &dry));
+        CHECK (full <= half + 0.05);
+    }
+
+    // Off is the default.
+    unfurl::ToneShaperParameters defaults;
+    REQUIRE_FALSE (defaults.longTermMatch);
+
+    // Loudness independence holds with it on.
+    const auto mix = ms::corpus::mix (rate, 8.0);
+    {
+        unfurl::ToneShaperParameters p;
+        p.longTermMatch = true;
+        std::vector<std::vector<double>> changes;
+        for (const auto gain : { 1.0f, 0.125f, 0.015625f })
+        {
+            auto in = mix;
+            for (auto& x : in)
+                x *= gain;
+            const auto before = ms::longTermBands (in, rate, 3.0);
+            const auto after = ms::longTermBands (ms::render ({ in }, rate, p)[0], rate, 3.0);
+            std::vector<double> change (before.size());
+            for (std::size_t b = 0; b < change.size(); ++b)
+                change[b] = after[b] - before[b];
+            changes.push_back (change);
+        }
+        for (std::size_t l = 1; l < changes.size(); ++l)
+            for (std::size_t b = 0; b < centres.size(); ++b)
+                if (centres[b] >= 40.0f && centres[b] <= 16000.0f)
+                    CHECK (std::abs (changes[l][b] - changes[0][b]) < 0.1);
+    }
+
+    // Amount 0 still nulls with it on, in every Quality mode.
+    for (const auto q : { unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = q;
+        p.amount = 0.0f;
+        p.longTermMatch = true;
+        CHECK (ms::residualDb (ms::render ({ mix }, rate, p)[0], ms::corpus::mix (rate, 8.0)) < -120.0);
+    }
+}

@@ -30,6 +30,7 @@ namespace unfurl
         void setSquash (float rangeDb, float character) noexcept { for (auto& c : cores) c.setSquash (rangeDb, character); }
         void setFocus (float lowHz, float highHz) noexcept { for (auto& c : cores) c.setFocus (lowHz, highHz); }
         void setSteadyLevel (bool steady) noexcept { for (auto& c : cores) c.setSteadyLevel (steady); }
+        void setLongTermMatch (bool on) noexcept { for (auto& c : cores) c.setLongTermMatch (on); }
 
         /** The core channel ch is analysed by (all channels share core 0 when linked). */
         const AdaptiveCore& core (std::size_t ch = 0) const noexcept { return cores[linked ? 0 : ch]; }

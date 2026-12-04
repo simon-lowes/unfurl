@@ -40,6 +40,7 @@ namespace unfurl
         juce::TextButton& slotButton (bool b) noexcept { return b ? slotB : slotA; }
         juce::TextButton& autoGainButton() noexcept { return autoGain; }
         juce::TextButton& steadyButton() noexcept { return steady; }
+        juce::TextButton& longTermButton() noexcept { return longTerm; }
         juce::TextButton& deltaButton() noexcept { return delta; }
         juce::ComboBox& stereoBox() noexcept { return stereo; }
         juce::ComboBox& qualityBox() noexcept { return quality; }
@@ -70,8 +71,8 @@ namespace unfurl
         juce::ComboBox presets, speed, quality, stereo;
         juce::Label speedLabel, qualityLabel, stereoLabel;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment;
-        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" };
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment;
+        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
         juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };
         juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
