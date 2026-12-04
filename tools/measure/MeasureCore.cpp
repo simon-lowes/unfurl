@@ -1,0 +1,666 @@
+#include "MeasureCore.h"
+
+#include "CompareCore.h"
+#include "ProgrammeMaterial.h"
+
+#include <unfurl/Biquad.h>
+#include <unfurl/Fft.h>
+#include <unfurl/SpectralAnalyser.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <numeric>
+#include <sstream>
+
+namespace unfurl::measure
+{
+    namespace
+    {
+        constexpr double pi = 3.14159265358979323846;
+        constexpr std::size_t analysisFft = 4096;
+
+        double toDb (double x) { return 20.0 * std::log10 (std::max (x, 1.0e-30)); }
+
+        double rmsOf (const Signal& s, std::size_t from = 0)
+        {
+            double sum = 0.0;
+            for (auto i = from; i < s.size(); ++i)
+                sum += static_cast<double> (s[i]) * s[i];
+            return s.size() > from ? std::sqrt (sum / static_cast<double> (s.size() - from)) : 0.0;
+        }
+
+        Signal scaled (Signal s, float gain)
+        {
+            for (auto& x : s)
+                x *= gain;
+            return s;
+        }
+
+        double median (std::vector<double> v)
+        {
+            if (v.empty())
+                return 0.0;
+            const auto mid = v.begin() + static_cast<std::ptrdiff_t> (v.size() / 2);
+            std::nth_element (v.begin(), mid, v.end());
+            auto m = *mid;
+            if (v.size() % 2 == 0)
+                m = 0.5 * (m + *std::max_element (v.begin(), mid));
+            return m;
+        }
+
+        bool inScoredRange (float hz) { return hz >= 40.0f && hz <= 16000.0f; }
+
+        const char* qualityName (Quality q)
+        {
+            switch (q)
+            {
+                case Quality::lowLatency: return "lowlat";
+                case Quality::normal: return "normal";
+                case Quality::high: return "high";
+            }
+            return "?";
+        }
+
+        const char* qualityLabel (Quality q)
+        {
+            switch (q)
+            {
+                case Quality::lowLatency: return "Low latency";
+                case Quality::normal: return "Normal";
+                case Quality::high: return "High";
+            }
+            return "?";
+        }
+
+        constexpr Quality allQualities[] { Quality::lowLatency, Quality::normal, Quality::high };
+
+        ToneShaperParameters defaults (Quality q = Quality::normal)
+        {
+            ToneShaperParameters p;
+            p.quality = q;
+            return p;
+        }
+    } // namespace
+
+    Channels render (const Channels& input, double sampleRate, const ToneShaperParameters& parameters,
+                     int blockSize, bool compensate, const BlockProbe& probe)
+    {
+        const auto chans = input.size();
+        const auto length = chans > 0 ? input[0].size() : 0;
+
+        ToneShaper shaper;
+        shaper.prepare (sampleRate, blockSize, static_cast<int> (chans));
+        shaper.setParameters (parameters);
+
+        const auto latency = static_cast<std::size_t> (std::max (0, ToneShaper::latencyFor (parameters.quality, sampleRate)));
+        const auto total = length + (compensate ? latency : 0);
+
+        Channels out (chans, Signal (total, 0.0f));
+        for (std::size_t c = 0; c < chans; ++c)
+            std::copy (input[c].begin(), input[c].end(), out[c].begin());
+
+        std::vector<float*> pointers (chans);
+        for (std::size_t start = 0; start < total; start += static_cast<std::size_t> (blockSize))
+        {
+            const auto n = std::min (static_cast<std::size_t> (blockSize), total - start);
+            for (std::size_t c = 0; c < chans; ++c)
+                pointers[c] = out[c].data() + start;
+
+            shaper.process (pointers.data(), static_cast<int> (chans), static_cast<int> (n));
+
+            if (probe)
+                probe (shaper);
+        }
+
+        if (compensate)
+            for (auto& ch : out)
+                ch.erase (ch.begin(), ch.begin() + static_cast<std::ptrdiff_t> (latency));
+
+        return out;
+    }
+
+    std::vector<double> longTermBands (const Signal& signal, double sampleRate, double skipSeconds)
+    {
+        SpectralAnalyser analyser;
+        SpectralAnalyser::Config c;
+        c.sampleRate = sampleRate;
+        c.fftSize = analysisFft;
+        analyser.prepare (c);
+
+        const auto bands = analyser.layout().numBands();
+        std::vector<double> sum (bands, 0.0);
+        int frames = 0;
+        const auto hop = analyser.hopSize();
+        const auto skip = static_cast<std::size_t> (skipSeconds * sampleRate);
+
+        for (std::size_t i = 0; i + hop <= signal.size(); i += hop)
+        {
+            if (analyser.push (signal.data() + i, hop) > 0 && i >= skip)
+            {
+                for (std::size_t b = 0; b < bands; ++b)
+                    sum[b] += std::pow (10.0, analyser.frameLevels()[b] / 10.0);
+                ++frames;
+            }
+        }
+
+        for (auto& s : sum)
+            s = 10.0 * std::log10 (std::max (s / std::max (frames, 1), 1.0e-30));
+
+        return sum;
+    }
+
+    std::vector<float> bandCentres (double sampleRate)
+    {
+        BandLayout layout;
+        layout.prepare (sampleRate, analysisFft, {});
+        return layout.centresHz();
+    }
+
+    std::vector<double> targetBands (double sampleRate, const TargetHandles& handles)
+    {
+        BandLayout layout;
+        layout.prepare (sampleRate, analysisFft, {});
+        TargetCurve target;
+        target.prepare (layout);
+        target.setHandles (handles);
+        return { target.bandsDb().begin(), target.bandsDb().end() };
+    }
+
+    double targetError (const std::vector<double>& bandsDb, const std::vector<double>& targetDb,
+                        const std::vector<float>& centresHz)
+    {
+        std::vector<double> diff;
+        for (std::size_t b = 0; b < bandsDb.size(); ++b)
+            if (inScoredRange (centresHz[b]))
+                diff.push_back (targetDb[b] - bandsDb[b]);
+
+        const auto offset = median (diff);
+        double sum = 0.0;
+        int count = 0;
+        for (auto d : diff)
+        {
+            const auto dev = d - offset;
+            if (dev > 30.0)
+                continue;
+            sum += dev * dev;
+            ++count;
+        }
+
+        return count > 0 ? std::sqrt (sum / count) : 0.0;
+    }
+
+    double thdPlusNoiseDb (const Signal& signal, double frequency, double sampleRate)
+    {
+        // Least squares for a cos + b sin + c: the normal equations, 3x3.
+        double m[3][3] {}, v[3] {};
+        const auto w = 2.0 * pi * frequency / sampleRate;
+        for (std::size_t i = 0; i < signal.size(); ++i)
+        {
+            const double basis[3] { std::cos (w * static_cast<double> (i)), std::sin (w * static_cast<double> (i)), 1.0 };
+            for (int r = 0; r < 3; ++r)
+            {
+                v[r] += basis[r] * signal[i];
+                for (int c = 0; c < 3; ++c)
+                    m[r][c] += basis[r] * basis[c];
+            }
+        }
+
+        // Gaussian elimination.
+        double a[3][4];
+        for (int r = 0; r < 3; ++r)
+        {
+            for (int c = 0; c < 3; ++c)
+                a[r][c] = m[r][c];
+            a[r][3] = v[r];
+        }
+        for (int p = 0; p < 3; ++p)
+            for (int r = p + 1; r < 3; ++r)
+            {
+                const auto f = a[r][p] / a[p][p];
+                for (int c = p; c < 4; ++c)
+                    a[r][c] -= f * a[p][c];
+            }
+        double x[3];
+        for (int r = 2; r >= 0; --r)
+        {
+            auto s = a[r][3];
+            for (int c = r + 1; c < 3; ++c)
+                s -= a[r][c] * x[c];
+            x[r] = s / a[r][r];
+        }
+
+        double residual = 0.0, fitted = 0.0;
+        for (std::size_t i = 0; i < signal.size(); ++i)
+        {
+            const auto f = x[0] * std::cos (w * static_cast<double> (i)) + x[1] * std::sin (w * static_cast<double> (i));
+            const auto r = signal[i] - f - x[2];
+            residual += r * r;
+            fitted += f * f;
+        }
+
+        return 10.0 * std::log10 (std::max (residual, 1.0e-30) / std::max (fitted, 1.0e-30));
+    }
+
+    double inharmonicDb (const Signal& signal, double frequency, double sampleRate)
+    {
+        constexpr std::size_t size = 65536;
+        if (signal.size() < size)
+            return 0.0;
+
+        Fft fft (size);
+        std::vector<float> frame (size), spectrum (size + 2);
+        const auto start = signal.size() - size;
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            const auto t = 2.0 * pi * static_cast<double> (i) / static_cast<double> (size);
+            const auto window = 0.35875 - 0.48829 * std::cos (t) + 0.14128 * std::cos (2.0 * t) - 0.01168 * std::cos (3.0 * t);
+            frame[i] = static_cast<float> (signal[start + i] * window);
+        }
+        fft.forward (frame.data(), spectrum.data());
+
+        const auto binHz = sampleRate / static_cast<double> (size);
+        constexpr double guardBins = 8.0;
+        double fundamental = 0.0, spurs = 0.0;
+
+        for (std::size_t k = 1; k <= size / 2; ++k)
+        {
+            const auto hz = static_cast<double> (k) * binHz;
+            if (hz < 20.0)
+                continue;
+
+            const auto power = static_cast<double> (spectrum[2 * k]) * spectrum[2 * k] + static_cast<double> (spectrum[2 * k + 1]) * spectrum[2 * k + 1];
+            const auto harmonic = std::round (hz / frequency);
+            const auto nearHarmonic = harmonic >= 1.0 && std::abs (hz - harmonic * frequency) <= guardBins * binHz;
+
+            if (nearHarmonic && harmonic == 1.0)
+                fundamental += power;
+            else if (! nearHarmonic)
+                spurs += power;
+        }
+
+        return 10.0 * std::log10 (std::max (spurs, 1.0e-30) / std::max (fundamental, 1.0e-30));
+    }
+
+    ImpulseFigures impulseFigures (const Signal& h, std::size_t zeroIndex, double sampleRate)
+    {
+        ImpulseFigures f;
+        if (h.empty() || zeroIndex >= h.size())
+            return f;
+
+        const auto guard = static_cast<std::size_t> (std::ceil (1.0e-4 * sampleRate));
+        double total = 0.0, before = 0.0, peak = 0.0;
+        for (std::size_t i = 0; i < h.size(); ++i)
+        {
+            const auto e = static_cast<double> (h[i]) * h[i];
+            total += e;
+            if (i + guard < zeroIndex)
+                before += e;
+            peak = std::max (peak, static_cast<double> (std::abs (h[i])));
+        }
+        f.preRingEnergyDb = 10.0 * std::log10 (std::max (before, 1.0e-30) / std::max (total, 1.0e-30));
+
+        const auto threshold = peak * 0.01;   // -40 dB
+        for (std::size_t i = 0; i < zeroIndex; ++i)
+            if (std::abs (h[i]) > threshold)
+            {
+                f.preRingMs = 1000.0 * static_cast<double> (zeroIndex - i) / sampleRate;
+                break;
+            }
+
+        // Phase: the response rotated so zeroIndex sits at time zero, then the phase of each
+        // bin, unwrapped from 50 Hz upwards.
+        constexpr std::size_t size = 16384;
+        Fft fft (size);
+        std::vector<float> frame (size, 0.0f), spectrum (size + 2);
+        for (std::size_t i = 0; i < h.size(); ++i)
+        {
+            const auto offset = static_cast<long> (i) - static_cast<long> (zeroIndex);
+            if (offset >= -static_cast<long> (size / 2) && offset < static_cast<long> (size / 2))
+                frame[static_cast<std::size_t> ((offset + static_cast<long> (size)) % static_cast<long> (size))] = h[i];
+        }
+        fft.forward (frame.data(), spectrum.data());
+
+        // Bins more than 60 dB below the strongest have no meaningful phase; skip them.
+        double strongest = 0.0;
+        for (std::size_t k = 0; k <= size / 2; ++k)
+            strongest = std::max (strongest, std::hypot (static_cast<double> (spectrum[2 * k]), static_cast<double> (spectrum[2 * k + 1])));
+
+        const auto binHz = sampleRate / static_cast<double> (size);
+        double previous = 0.0, unwrapped = 0.0, worst = 0.0;
+        bool first = true;
+        for (std::size_t k = 1; k <= size / 2; ++k)
+        {
+            const auto hz = static_cast<double> (k) * binHz;
+            if (hz < 50.0)
+                continue;
+            if (hz > 15000.0)
+                break;
+
+            if (std::hypot (static_cast<double> (spectrum[2 * k]), static_cast<double> (spectrum[2 * k + 1])) < 1.0e-3 * strongest)
+                continue;
+
+            const auto phase = std::atan2 (static_cast<double> (spectrum[2 * k + 1]), static_cast<double> (spectrum[2 * k]));
+            if (first)
+            {
+                unwrapped = phase;
+                first = false;
+            }
+            else
+            {
+                auto step = phase - previous;
+                while (step > pi) step -= 2.0 * pi;
+                while (step < -pi) step += 2.0 * pi;
+                unwrapped += step;
+            }
+            previous = phase;
+            worst = std::max (worst, std::abs (unwrapped));
+        }
+        f.maxPhaseDeg = worst * 180.0 / pi;
+
+        return f;
+    }
+
+    double residualDb (const Signal& a, const Signal& b, std::size_t skip)
+    {
+        const auto n = std::min (a.size(), b.size());
+        double diff = 0.0, ref = 0.0;
+        for (auto i = skip; i < n; ++i)
+        {
+            const auto d = static_cast<double> (a[i]) - b[i];
+            diff += d * d;
+            ref += static_cast<double> (b[i]) * b[i];
+        }
+        return 10.0 * std::log10 (std::max (diff, 1.0e-30) / std::max (ref, 1.0e-30));
+    }
+
+    namespace corpus
+    {
+        Signal vocal (double rate, double seconds) { return testing::programme::vocal (rate, seconds); }
+        Signal drums (double rate, double seconds) { return testing::programme::drums (rate, seconds); }
+        Signal bass (double rate, double seconds) { return testing::programme::bass (rate, seconds); }
+        Signal mix (double rate, double seconds) { return testing::programme::mix (rate, seconds); }
+
+        Signal pinkNoise (double rate, double seconds, float rms, unsigned seed)
+        {
+            auto s = testing::pinkNoise (static_cast<std::size_t> (rate * seconds), seed);
+            const auto r = rmsOf (s);
+            return scaled (std::move (s), r > 0.0 ? static_cast<float> (rms / r) : 0.0f);
+        }
+
+        Signal bumpedNoise (double rate, double seconds, float rms, unsigned seed)
+        {
+            auto s = testing::pinkNoise (static_cast<std::size_t> (rate * seconds), seed);
+            Biquad bump;
+            bump.setCoefficients (Biquad::peak (rate, 1000.0, 1.0, 6.0));
+            for (auto& x : s)
+                x = bump.process (x);
+            const auto r = rmsOf (s);
+            return scaled (std::move (s), r > 0.0 ? static_cast<float> (rms / r) : 0.0f);
+        }
+
+        Signal noiseAndKick (double rate, double seconds)
+        {
+            auto s = pinkNoise (rate, seconds, 0.05f, 11);
+            const auto beat = static_cast<std::size_t> (rate * 0.5);
+            for (std::size_t i = 0; i < s.size(); ++i)
+            {
+                const auto t = static_cast<double> (i % beat) / rate;
+                s[i] += static_cast<float> (0.7 * std::sin (2.0 * pi * 60.0 * t) * std::exp (-t / 0.12));
+            }
+            return s;
+        }
+    } // namespace corpus
+
+    std::vector<Figure> measureAll (bool quick)
+    {
+        std::vector<Figure> out;
+        const double rate = 48000.0;
+        const double seconds = quick ? 8.0 : 20.0;
+        const double settle = quick ? 3.0 : 5.0;
+        const auto centres = bandCentres (rate);
+        const auto target = targetBands (rate);
+
+        auto add = [&] (std::string id, std::string what, double value, std::string unit)
+        { out.push_back ({ std::move (id), std::move (what), value, std::move (unit) }); };
+
+        // 1. Reaching the target: long-term shape error, dry and processed, per source.
+        {
+            struct Source { const char* id; const char* name; Signal signal; };
+            std::vector<Source> sources;
+            sources.push_back ({ "vocal", "vocal", corpus::vocal (rate, seconds) });
+            sources.push_back ({ "drums", "drums", corpus::drums (rate, seconds) });
+            sources.push_back ({ "bass", "bass", corpus::bass (rate, seconds) });
+            sources.push_back ({ "mix", "mix", corpus::mix (rate, seconds) });
+            sources.push_back ({ "bumped", "pink noise with a 1 kHz bump", corpus::bumpedNoise (rate, seconds, 0.1f) });
+
+            double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0;
+            for (auto& s : sources)
+            {
+                const auto dry = targetError (longTermBands (s.signal, rate, settle), target, centres);
+                auto p = defaults();
+                const auto half = targetError (longTermBands (render ({ s.signal }, rate, p)[0], rate, settle), target, centres);
+                p.amount = 1.0f;
+                const auto full = targetError (longTermBands (render ({ s.signal }, rate, p)[0], rate, settle), target, centres);
+
+                add (std::string ("target.") + s.id + ".dry", std::string ("Target error, ") + s.name + ", unprocessed", dry, "dB RMS");
+                add (std::string ("target.") + s.id + ".amount50", std::string ("Target error, ") + s.name + ", Amount 50%", half, "dB RMS");
+                add (std::string ("target.") + s.id + ".amount100", std::string ("Target error, ") + s.name + ", Amount 100%", full, "dB RMS");
+                dryMean += dry; halfMean += half; fullMean += full;
+            }
+
+            const auto n = static_cast<double> (sources.size());
+            add ("target.mean.dry", "Target error, corpus mean, unprocessed", dryMean / n, "dB RMS");
+            add ("target.mean.amount100", "Target error, corpus mean, Amount 100%", fullMean / n, "dB RMS");
+            add ("target.mean.reduction100", "Share of the target error removed at Amount 100% (corpus mean)", 100.0 * (1.0 - fullMean / dryMean), "%");
+            add ("target.mean.reduction50", "Share of the target error removed at Amount 50% (corpus mean)", 100.0 * (1.0 - halfMean / dryMean), "%");
+        }
+
+        // 2. Loudness independence: the long-term change at three input levels.
+        {
+            const auto mix = corpus::mix (rate, seconds);
+            for (const auto squash : { 0.0f, 6.0f })
+            {
+                auto p = defaults();
+                p.squashDb = squash;
+                std::vector<std::vector<double>> changes;
+                for (const auto levelDb : { 0.0f, -18.0f, -36.0f })
+                {
+                    const auto gain = std::pow (10.0f, levelDb / 20.0f);
+                    const auto in = scaled (mix, gain);
+                    const auto before = longTermBands (in, rate, settle);
+                    const auto after = longTermBands (render ({ in }, rate, p)[0], rate, settle);
+                    std::vector<double> change (before.size());
+                    for (std::size_t b = 0; b < change.size(); ++b)
+                        change[b] = after[b] - before[b];
+                    changes.push_back (change);
+                }
+
+                double worst = 0.0;
+                for (std::size_t l = 1; l < changes.size(); ++l)
+                    for (std::size_t b = 0; b < centres.size(); ++b)
+                        if (inScoredRange (centres[b]))
+                            worst = std::max (worst, std::abs (changes[l][b] - changes[0][b]));
+
+                add (squash > 0.0f ? "level.squash6" : "level.default",
+                     std::string ("Loudness independence: largest change in the EQ curve across 0/-18/-36 dB input") + (squash > 0.0f ? ", Squash 6 dB" : ""),
+                     worst, "dB");
+            }
+        }
+
+        // 3. Reaction to transients: gain movement above 1 kHz when a kick plays under steady
+        //    noise (pumping), and gain movement on drums.
+        {
+            const auto kickNoise = corpus::noiseAndKick (rate, seconds);
+            struct Case { const char* id; const char* what; Speed speed; float squash; };
+            const Case cases[] {
+                { "pump.medium", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium)", Speed::medium, 0.0f },
+                { "pump.fast", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast)", Speed::fast, 0.0f },
+                { "pump.squash6", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Squash 6 dB)", Speed::medium, 6.0f },
+            };
+
+            for (const auto& c : cases)
+            {
+                auto p = defaults();
+                p.speed = c.speed;
+                p.squashDb = c.squash;
+                std::vector<double> track;
+                std::size_t blocks = 0;
+                const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
+                render ({ kickNoise }, rate, p, 256, true, [&] (const ToneShaper& s)
+                {
+                    if (++blocks < settleBlocks)
+                        return;
+                    const auto& core = s.activePath().core();
+                    const auto& gains = core.bandGainsDb();
+                    const auto& hz = core.layout().centresHz();
+                    double sum = 0.0;
+                    int n = 0;
+                    for (std::size_t b = 0; b < gains.size(); ++b)
+                        if (hz[b] >= 1000.0f && hz[b] <= 16000.0f)
+                        {
+                            sum += gains[b];
+                            ++n;
+                        }
+                    track.push_back (n > 0 ? sum / n : 0.0);
+                });
+
+                const auto [lo, hi] = std::minmax_element (track.begin(), track.end());
+                add (c.id, c.what, track.empty() ? 0.0 : *hi - *lo, "dB p-p");
+            }
+
+            const auto drums = corpus::drums (rate, seconds);
+            for (const auto speed : { Speed::fast, Speed::medium })
+            {
+                auto p = defaults();
+                p.speed = speed;
+                std::vector<std::vector<double>> history;
+                std::size_t blocks = 0;
+                const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
+                std::vector<float> hz;
+                render ({ drums }, rate, p, 256, true, [&] (const ToneShaper& s)
+                {
+                    if (++blocks < settleBlocks)
+                        return;
+                    const auto& core = s.activePath().core();
+                    hz = core.layout().centresHz();
+                    history.emplace_back (core.bandGainsDb().begin(), core.bandGainsDb().end());
+                });
+
+                double sumStd = 0.0;
+                int n = 0;
+                for (std::size_t b = 0; ! history.empty() && b < history[0].size(); ++b)
+                {
+                    if (! inScoredRange (hz[b]))
+                        continue;
+                    double mean = 0.0, sq = 0.0;
+                    for (const auto& h : history) mean += h[b];
+                    mean /= static_cast<double> (history.size());
+                    for (const auto& h : history) sq += (h[b] - mean) * (h[b] - mean);
+                    sumStd += std::sqrt (sq / static_cast<double> (history.size()));
+                    ++n;
+                }
+                add (speed == Speed::fast ? "movement.drums.fast" : "movement.drums.medium",
+                     std::string ("Gain movement on drums, mean per-band standard deviation (") + (speed == Speed::fast ? "Fast" : "Medium") + ")",
+                     n > 0 ? sumStd / n : 0.0, "dB");
+            }
+        }
+
+        // 4. Artefacts per Quality mode: THD+N, inharmonic spurs (aliasing) with Colour, pre-ringing
+        //    and phase, null at Amount 0, latency.
+        {
+            const auto sineSeconds = quick ? 4.0 : 6.0;
+            const auto sine1k = testing::sine (static_cast<std::size_t> (rate * sineSeconds), 1000.0, rate, 0.25f);
+            const auto sineHigh = testing::sine (static_cast<std::size_t> (rate * sineSeconds), 6997.0, rate, 0.5f);
+            // The steady part: 2 s ending 0.5 s before the end, clear of the start and of the end
+            // (a linear-phase path's output there already hears the input stopping).
+            const auto lastPart = [&] (const Signal& s)
+            {
+                const auto end = s.end() - static_cast<std::ptrdiff_t> (rate * 0.5);
+                return Signal (end - static_cast<std::ptrdiff_t> (rate * 2.0), end);
+            };
+
+            const auto noise = corpus::bumpedNoise (rate, 8.0, 0.1f);
+            auto clicked = noise;
+            const auto clickAt = static_cast<std::size_t> (6.0 * rate);
+            clicked[clickAt] += 1.0f;
+
+            const auto mixDry = corpus::mix (rate, seconds);
+
+            for (const auto q : allQualities)
+            {
+                const std::string name = qualityName (q);
+                const std::string label = qualityLabel (q);
+
+                auto p = defaults (q);
+                add ("thdn." + name, "THD+N, 1 kHz at -12 dBFS, " + label, thdPlusNoiseDb (lastPart (render ({ sine1k }, rate, p)[0]), 1000.0, rate), "dB");
+                p.colour = 0.5f;
+                add ("thdn.colour50." + name, "THD+N, 1 kHz at -12 dBFS, Colour 50%, " + label, thdPlusNoiseDb (lastPart (render ({ sine1k }, rate, p)[0]), 1000.0, rate), "dB");
+                p.colour = 1.0f;
+                add ("alias.colour100." + name, "Inharmonic spurs (aliasing), 7 kHz at -6 dBFS, Colour 100%, " + label, inharmonicDb (lastPart (render ({ sineHigh }, rate, p)[0]), 6997.0, rate), "dB");
+
+                auto slow = defaults (q);
+                slow.speed = Speed::slow;
+                const auto a = render ({ noise }, rate, slow)[0];
+                const auto b = render ({ clicked }, rate, slow)[0];
+                const auto from = clickAt - static_cast<std::size_t> (0.2 * rate);
+                const auto to = std::min (b.size(), clickAt + static_cast<std::size_t> (0.2 * rate));
+                Signal h (to - from);
+                for (std::size_t i = from; i < to; ++i)
+                    h[i - from] = b[i] - a[i];
+                const auto imp = impulseFigures (h, clickAt - from, rate);
+                add ("prering.energy." + name, "Pre-ringing energy (share arriving before the click), " + label, imp.preRingEnergyDb, "dB");
+                add ("prering.ms." + name, "Pre-ringing length above -40 dB, " + label, imp.preRingMs, "ms");
+                add ("phase.max." + name, "Largest phase shift from a pure delay, 50 Hz-15 kHz, correcting a +6 dB bump, " + label, imp.maxPhaseDeg, "deg");
+
+                auto zero = defaults (q);
+                zero.amount = 0.0f;
+                add ("null.amount0." + name, "Null against the input at Amount 0, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
+
+                // Latency: the measured delay of the raw output against the input, less the
+                // reported latency, at three rates (the worst error).
+                long worst = 0;
+                for (const auto r : { 44100.0, 48000.0, 96000.0 })
+                {
+                    const auto in = corpus::mix (r, 4.0);
+                    const auto raw = render ({ in }, r, defaults (q), 256, false)[0];
+                    const auto lag = compare::findLag (in, raw, static_cast<long> (r / 2));
+                    const auto error = lag - ToneShaper::latencyFor (q, r);
+                    if (std::abs (error) > std::abs (worst))
+                        worst = error;
+                }
+                add ("latency.error." + name, "Measured minus reported latency (worst of 44.1/48/96 kHz), " + label, static_cast<double> (worst), "samples");
+                add ("latency.ms48." + name, "Latency at 48 kHz, " + label, 1000.0 * ToneShaper::latencyFor (q, 48000.0) / 48000.0, "ms");
+            }
+        }
+
+        // 5. CPU: stereo mix, typical settings, per mode, as a share of real time on one core.
+        {
+            const auto cpuSeconds = quick ? 5.0 : 20.0;
+            const Channels stereo { corpus::mix (rate, cpuSeconds), corpus::mix (rate, cpuSeconds) };
+            for (const auto q : allQualities)
+            {
+                auto p = defaults (q);
+                p.squashDb = 6.0f;
+                p.colour = 0.3f;
+                const auto start = std::chrono::steady_clock::now();
+                render (stereo, rate, p, 512);
+                const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
+                add (std::string ("cpu.") + qualityName (q), std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), ") + qualityLabel (q),
+                     100.0 * elapsed / cpuSeconds, "%");
+            }
+        }
+
+        return out;
+    }
+
+    std::string toMarkdown (const std::vector<Figure>& figures)
+    {
+        std::ostringstream s;
+        s << "| ID | Measure | Value | Unit |\n|---|---|---:|---|\n";
+        for (const auto& f : figures)
+            s << "| `" << f.id << "` | " << f.what << " | " << std::fixed << std::setprecision (2) << f.value << " | " << f.unit << " |\n";
+        return s.str();
+    }
+} // namespace unfurl::measure

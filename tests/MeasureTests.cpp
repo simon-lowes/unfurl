@@ -1,0 +1,158 @@
+#include "TestHelpers.h"
+
+#include <CompareCore.h>
+#include <MeasureCore.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <cmath>
+
+using Catch::Matchers::WithinAbs;
+namespace ms = unfurl::measure;
+
+namespace
+{
+    constexpr double rate = 48000.0;
+}
+
+TEST_CASE ("Target error is zero for the target itself, at any level", "[measure]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto target = ms::targetBands (rate);
+    auto shifted = target;
+    for (auto& b : shifted)
+        b -= 23.0;
+
+    CHECK_THAT (ms::targetError (shifted, target, centres), WithinAbs (0.0, 1.0e-9));
+
+    // A 3 dB step over the top quarter of the scored bands: the median ignores it, so it
+    // reads as 3 dB times the root of the share of bands it covers.
+    auto stepped = shifted;
+    std::size_t scored = 0;
+    for (std::size_t b = 0; b < centres.size(); ++b)
+        if (centres[b] >= 40.0f && centres[b] <= 16000.0f)
+            ++scored;
+    std::size_t seen = 0, stepCount = 0;
+    for (std::size_t b = 0; b < centres.size(); ++b)
+        if (centres[b] >= 40.0f && centres[b] <= 16000.0f && ++seen > scored - scored / 4)
+        {
+            stepped[b] += 3.0;
+            ++stepCount;
+        }
+    const auto expected = 3.0 * std::sqrt (static_cast<double> (stepCount) / static_cast<double> (scored));
+    CHECK_THAT (ms::targetError (stepped, target, centres), WithinAbs (expected, 1.0e-6));
+}
+
+TEST_CASE ("THD+N reads a known distortion", "[measure]")
+{
+    const auto n = static_cast<std::size_t> (rate);
+    auto s = testing::sine (n, 1000.0, rate, 0.5f);
+    CHECK (ms::thdPlusNoiseDb (s, 1000.0, rate) < -120.0);
+
+    // A third harmonic 40 dB down.
+    const auto third = testing::sine (n, 3000.0, rate, 0.005f);
+    for (std::size_t i = 0; i < n; ++i)
+        s[i] += third[i];
+    CHECK_THAT (ms::thdPlusNoiseDb (s, 1000.0, rate), WithinAbs (-40.0, 0.1));
+}
+
+TEST_CASE ("Inharmonic spurs are counted, harmonics are not", "[measure]")
+{
+    const auto n = static_cast<std::size_t> (2 * rate);
+    auto s = testing::sine (n, 6997.0, rate, 0.5f);
+    const auto harmonic = testing::sine (n, 2 * 6997.0, rate, 0.05f);   // -20 dB, ignored
+    const auto alias = testing::sine (n, 3011.0, rate, 0.0005f);         // -60 dB, counted
+    for (std::size_t i = 0; i < n; ++i)
+        s[i] += harmonic[i] + alias[i];
+
+    CHECK_THAT (ms::inharmonicDb (s, 6997.0, rate), WithinAbs (-60.0, 0.5));
+}
+
+TEST_CASE ("Impulse figures tell a pure delay from a linear-phase filter", "[measure]")
+{
+    ms::Signal delta (4800, 0.0f);
+    delta[2400] = 1.0f;
+    const auto clean = ms::impulseFigures (delta, 2400, rate);
+    CHECK (clean.preRingEnergyDb < -200.0);
+    CHECK (clean.preRingMs == 0.0);
+    CHECK (clean.maxPhaseDeg < 0.01);
+
+    // A symmetric (linear-phase) smoother rings before as much as after.
+    ms::Signal symmetric (4800, 0.0f);
+    for (int k = -20; k <= 20; ++k)
+        symmetric[static_cast<std::size_t> (2400 + k)] = static_cast<float> (std::exp (-0.02 * k * k));
+    const auto lin = ms::impulseFigures (symmetric, 2400, rate);
+    CHECK (lin.preRingEnergyDb > -20.0);
+    CHECK (lin.preRingMs > 0.1);
+    CHECK (lin.maxPhaseDeg < 0.1);
+
+    // The same response one sample late is a phase ramp, not pre-ringing.
+    ms::Signal late (4800, 0.0f);
+    late[2401] = 1.0f;
+    CHECK (ms::impulseFigures (late, 2400, rate).maxPhaseDeg > 100.0);
+}
+
+// The scorecard rows that must never regress (docs/SCORECARD.md).
+
+TEST_CASE ("Scorecard: Amount 0 nulls and the reported latency is exact, in every Quality mode", "[measure][scorecard]")
+{
+    const auto mix = ms::corpus::mix (rate, 4.0);
+
+    for (const auto q : { unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = q;
+        p.amount = 0.0f;
+        CHECK (ms::residualDb (ms::render ({ mix }, rate, p)[0], mix) < -120.0);
+
+        p.amount = 0.5f;
+        for (const auto r : { 44100.0, 48000.0, 96000.0 })
+        {
+            const auto in = ms::corpus::mix (r, 3.0);
+            const auto raw = ms::render ({ in }, r, p, 256, false)[0];
+            CHECK (unfurl::compare::findLag (in, raw, static_cast<long> (r / 2)) == unfurl::ToneShaper::latencyFor (q, r));
+        }
+    }
+}
+
+TEST_CASE ("Scorecard: the curve doesn't depend on input level", "[measure][scorecard]")
+{
+    const auto mix = ms::corpus::mix (rate, 6.0);
+    const auto centres = ms::bandCentres (rate);
+    unfurl::ToneShaperParameters p;
+    p.squashDb = 6.0f;
+
+    std::vector<std::vector<double>> changes;
+    for (const auto gain : { 1.0f, 0.0158f })   // 0 and -36 dB
+    {
+        auto in = mix;
+        for (auto& x : in)
+            x *= gain;
+        const auto before = ms::longTermBands (in, rate, 2.0);
+        const auto after = ms::longTermBands (ms::render ({ in }, rate, p)[0], rate, 2.0);
+        std::vector<double> change (before.size());
+        for (std::size_t b = 0; b < change.size(); ++b)
+            change[b] = after[b] - before[b];
+        changes.push_back (change);
+    }
+
+    for (std::size_t b = 0; b < centres.size(); ++b)
+        if (centres[b] >= 40.0f && centres[b] <= 16000.0f)
+            CHECK_THAT (changes[1][b], WithinAbs (changes[0][b], 0.1));
+}
+
+TEST_CASE ("Scorecard: processing moves each source towards the target", "[measure][scorecard]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto target = ms::targetBands (rate);
+
+    for (const auto& source : { ms::corpus::mix (rate, 8.0), ms::corpus::bumpedNoise (rate, 8.0, 0.1f) })
+    {
+        unfurl::ToneShaperParameters p;
+        p.amount = 1.0f;
+        const auto dry = ms::targetError (ms::longTermBands (source, rate, 3.0), target, centres);
+        const auto wet = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres);
+        CHECK (wet < 0.6 * dry);
+    }
+}

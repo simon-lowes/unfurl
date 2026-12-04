@@ -1,0 +1,92 @@
+#pragma once
+
+#include <unfurl/ToneShaper.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+/** The measurement harness behind docs/SCORECARD.md (README.md here): objective figures for
+    how well Unfurl does its job and what it costs, on synthetic material, so progress can be
+    shown by numbers rather than by claims about sound. JUCE-free; it drives the engine
+    (ToneShaper) directly. */
+namespace unfurl::measure
+{
+    using Signal = std::vector<float>;
+    using Channels = std::vector<Signal>;
+
+    /** Called after every block with the engine, to read its gains. */
+    using BlockProbe = std::function<void (const ToneShaper&)>;
+
+    /** Renders channels through a ToneShaper with these parameters, in blocks, and returns the
+        output with the reported latency taken out (so it lines up with the input). If
+        compensate is false the raw output is returned instead, as long as the input. */
+    Channels render (const Channels& input, double sampleRate, const ToneShaperParameters& parameters,
+                     int blockSize = 256, bool compensate = true, const BlockProbe& probe = {});
+
+    /** Long-term band levels (dB density, the engine's 32 ERB bands at a 4096-point analysis),
+        power averaged over every frame after skipSeconds. */
+    std::vector<double> longTermBands (const Signal& signal, double sampleRate, double skipSeconds = 0.0);
+
+    /** The band centres longTermBands() reports, and the engine's target read on them. */
+    std::vector<float> bandCentres (double sampleRate);
+    std::vector<double> targetBands (double sampleRate, const TargetHandles& handles = {});
+
+    /** How far a long-term spectrum's shape is from the target: the RMS, over bands between
+        40 Hz and 16 kHz, of target minus measured after taking out their median difference
+        (level doesn't count, only shape). Bands more than 30 dB short of the target are left
+        out, as the engine leaves them (they are essentially empty). In dB. */
+    double targetError (const std::vector<double>& bandsDb, const std::vector<double>& targetDb,
+                        const std::vector<float>& centresHz);
+
+    /** THD+N of a steady sine at a known frequency, in dB relative to the fundamental: least-
+        squares fit of the sine (and DC) over the signal, residual RMS over fitted RMS. */
+    double thdPlusNoiseDb (const Signal& signal, double frequency, double sampleRate);
+
+    /** Power in everything that is neither the fundamental nor one of its harmonics below
+        Nyquist (aliases, intermodulation, modulation noise), relative to the fundamental, in
+        dB. Blackman-Harris window over the last 65536 samples. */
+    double inharmonicDb (const Signal& signal, double frequency, double sampleRate);
+
+    /** What an impulse response says about phase: h is the response, with the click's expected
+        arrival (after latency compensation) at index zeroIndex. */
+    struct ImpulseFigures
+    {
+        double preRingEnergyDb = 0.0;   // energy arriving more than 0.1 ms before zeroIndex, against the total
+        double preRingMs = 0.0;         // how long before zeroIndex the response first exceeds -40 dB of its peak
+        double maxPhaseDeg = 0.0;       // largest phase departure from a pure delay, 50 Hz to 15 kHz (bins within 60 dB of the strongest)
+    };
+    ImpulseFigures impulseFigures (const Signal& h, std::size_t zeroIndex, double sampleRate);
+
+    /** RMS of a against b (a - b over b), in dB. */
+    double residualDb (const Signal& a, const Signal& b, std::size_t skip = 0);
+
+    /** One measured figure. */
+    struct Figure
+    {
+        std::string id;        // stable key, used by docs/SCORECARD.md and the tests
+        std::string what;      // plain description
+        double value = 0.0;
+        std::string unit;
+    };
+
+    /** Every figure the scorecard uses. quick shortens the material (for CI). */
+    std::vector<Figure> measureAll (bool quick = false);
+
+    /** A Markdown table of figures. */
+    std::string toMarkdown (const std::vector<Figure>& figures);
+
+    /** Synthetic corpus (deterministic). */
+    namespace corpus
+    {
+        Signal vocal (double rate, double seconds);
+        Signal drums (double rate, double seconds);
+        Signal bass (double rate, double seconds);
+        Signal mix (double rate, double seconds);
+        Signal pinkNoise (double rate, double seconds, float rms, unsigned seed = 7);
+        /** Pink noise with a 1 kHz bump (+6 dB, Q 1): a spectrum the engine has to correct. */
+        Signal bumpedNoise (double rate, double seconds, float rms, unsigned seed = 7);
+        /** Steady pink noise with a kick-like 60 Hz thump every half second. */
+        Signal noiseAndKick (double rate, double seconds);
+    }
+} // namespace unfurl::measure

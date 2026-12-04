@@ -121,6 +121,26 @@ jobs:
         shell: bash
         run: ctest --test-dir build -C Release --no-tests=error --output-on-failure
 
+      # The scorecard figures (docs/SCORECARD.md, tools/measure), short version, on the
+      # job summary and as a download. CPU figures depend on the runner.
+      - name: Measure
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) BIN=build/tools/measure/Release/unfurl_measure.exe ;;
+            *)       BIN=build/tools/measure/unfurl_measure ;;
+          esac
+          "$BIN" --quick --out "measurements-${{ runner.os }}.md" > /dev/null
+          { echo "## Measurements (quick, ${{ matrix.name }})"; echo; cat "measurements-${{ runner.os }}.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload measurements
+        uses: actions/upload-artifact@v7
+        with:
+          name: Unfurl-Measurements-${{ runner.os }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          path: measurements-*.md
+          if-no-files-found: error
+
       - name: Cache pluginval
         if: matrix.pluginval == 'source'
         uses: actions/cache@v6
