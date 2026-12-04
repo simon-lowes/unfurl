@@ -255,3 +255,28 @@ TEST_CASE ("Hosts that send bigger blocks than they promised are handled", "[plu
         for (int i = 0; i < buffer.getNumSamples(); ++i)
             REQUIRE (std::isfinite (buffer.getSample (ch, i)));
 }
+
+TEST_CASE ("Every parameter's text reads back to the same text", "[plugin][parameters]")
+{
+    // What hosts and clap-validator check: value -> text -> value -> text is stable.
+    unfurl::UnfurlProcessor processor;
+    for (auto* param : processor.getParameters())
+    {
+        for (int i = 0; i <= 2000; ++i)
+        {
+            const auto v = static_cast<float> (i) / 2000.0f;
+            const auto text = param->getText (v, 64);
+            const auto back = param->getText (param->getValueForText (text), 64);
+            INFO (param->getName (64) << " at " << v << ": '" << text << "' -> '" << back << "'");
+            REQUIRE (back == text);
+        }
+
+        // The value clap-validator found, and values just above each named end.
+        for (const auto v : { 0.0033756117740566536f, 1.0e-4f, 0.004f, 0.996f })
+        {
+            const auto text = param->getText (v, 64);
+            INFO (param->getName (64) << " at " << v << ": '" << text << "'");
+            REQUIRE (param->getText (param->getValueForText (text), 64) == text);
+        }
+    }
+}
