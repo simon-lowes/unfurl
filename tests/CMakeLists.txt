@@ -7,6 +7,7 @@ add_executable(unfurl_tests
     GainComputerTests.cpp
     GoldenTests.cpp
     LowLatencyTests.cpp
+    MeasureTests.cpp
     OversamplerTests.cpp
     ProgrammeTests.cpp
     SpectralProcessorTests.cpp
@@ -16,7 +17,7 @@ add_executable(unfurl_tests
     TargetTests.cpp
     TripleBufferTests.cpp)
 
-target_link_libraries(unfurl_tests PRIVATE unfurl_engine unfurl_compare_core Catch2::Catch2WithMain)
+target_link_libraries(unfurl_tests PRIVATE unfurl_engine unfurl_compare_core unfurl_measure_core Catch2::Catch2WithMain)
 target_compile_definitions(unfurl_tests PRIVATE UNFURL_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 
 include(CTest)

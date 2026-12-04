@@ -1,0 +1,48 @@
+# Measurement harness
+
+`unfurl_measure` prints the objective figures behind `docs/SCORECARD.md`. It drives the
+engine (`ToneShaper`) directly, without JUCE, on synthetic material (the same generators
+the tests use, `tests/ProgrammeMaterial.h`), so every figure is reproducible on any
+machine and no recordings are shipped.
+
+```bash
+cmake --build build --target unfurl_measure
+./build/tools/measure/unfurl_measure            # full figures (about 30 s)
+./build/tools/measure/unfurl_measure --quick    # shorter material, as CI runs it
+./build/tools/measure/unfurl_measure --out figures.md
+```
+
+CI runs the quick version on macOS, Windows and Linux and puts the table on each job's
+summary page and in an `Unfurl-Measurements-<OS>` download. The figures the scorecard
+treats as must-not-regress are also unit tests (`tests/MeasureTests.cpp`, tag
+`[scorecard]`).
+
+## What it measures
+
+Everything runs at 48 kHz with the plug-in's defaults (Amount 50%, Medium, Normal, Squash
+and Colour off) unless a row says otherwise.
+
+| Figure (ID prefix) | How |
+|---|---|
+| Target error (`target.`) | Long-term spectrum of the output in the engine's 32 ERB bands (4096-point analysis, after the first seconds), against the target curve: RMS over 40 Hz–16 kHz of target minus measured, after removing their median difference, so only shape counts. Bands more than 30 dB short are skipped (the engine treats them as empty). Sources: synthetic vocal, drums, bass, mix and pink noise with a +6 dB bump at 1 kHz. |
+| Loudness independence (`level.`) | The long-term EQ curve (output minus input per band) with the mix at 0, -18 and -36 dB; the largest difference from the 0 dB curve. |
+| Pumping (`pump.`) | Steady pink noise with a 60 Hz kick every half second: the peak-to-peak swing of the engine's mean gain above 1 kHz, where the kick has no energy. Any swing there is the kick moving gains in bands it doesn't touch. |
+| Gain movement (`movement.`) | On drums: each band's standard deviation of gain over time, averaged over 40 Hz–16 kHz. |
+| THD+N (`thdn.`) | A 1 kHz sine at -12 dBFS; least-squares fit of the sine over 2 steady seconds, residual against fit. |
+| Inharmonic spurs (`alias.`) | A 6997 Hz sine at -6 dBFS with Colour at 100%: power everywhere except the fundamental and its harmonics below Nyquist (aliases, intermodulation, modulation noise), against the fundamental. |
+| Pre-ringing and phase (`prering.`, `phase.`) | The response to a click under bumped pink noise (difference of two renders with and without the click, Speed Slow so the click barely moves the gains): energy arriving before the click, how long before it the response first passes -40 dB of its peak, and the largest phase departure from a pure delay over 50 Hz–15 kHz. |
+| Null (`null.`) | Amount 0 against the input, latency removed. |
+| Latency (`latency.`) | Cross-correlation lag of the raw output against the input, minus the reported latency, worst of 44.1, 48 and 96 kHz. |
+| CPU (`cpu.`) | Wall time to process 20 s of stereo mix (Squash 6 dB, Colour 30%) as a share of real time on one core. Depends on the machine: compare figures from the same machine only. |
+
+## Limits
+
+- The material is synthetic. It has the spectral and dynamic shape of each kind of source,
+  not the detail of real recordings. Adding permissively licensed recordings (CC0 or CC-BY
+  with the licence recorded in `NOTICE.md`) is a scorecard row of its own.
+- No perceptual score yet. ViSQOL (Apache-2.0; the pure-Python port needs no Bazel) is the
+  only permissively licensed candidate found, but it was trained on codec and network
+  degradations and compares against a reference: for a tone shaper the dry signal is not
+  the ideal output, so a score against it would only measure how much changed.
+- Never measure another product with this tool. Comparisons with other processors are
+  Simon's, by ear or with `tools/compare`, under the clean-room rules in `docs/PLAN.md`.

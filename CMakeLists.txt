@@ -42,6 +42,7 @@ endif()
 add_subdirectory(source/engine)
 add_subdirectory(source/plugin)
 add_subdirectory(tools/compare)
+add_subdirectory(tools/measure)
 
 if(UNFURL_BUILD_TESTS)
     add_subdirectory(tests)
