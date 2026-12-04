@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using Catch::Matchers::WithinAbs;
 
@@ -170,4 +171,78 @@ TEST_CASE ("Bands far below the target aren't boosted into noise", "[gain]")
     // The empty top bands get no more than the overall make-up gain the curve carries.
     const auto& g = gc.gainsDb();
     REQUIRE (g[31] <= g[10] + 0.1f);
+}
+
+namespace
+{
+    /** How far band 28's gain moves while bands 0-3 jump 12 dB for a dozen frames (about a
+        kick's length), with the given level smoothing; also returns the gains after the
+        burst has been held for a long time. */
+    std::pair<float, std::vector<float>> burstSwing (float smoothing)
+    {
+        unfurl::GainComputer gc;
+        prepare (gc);
+        gc.setAmount (1.0f);
+        gc.setLevelSmoothing (smoothing);
+
+        const auto target = slope (32, 0.0f, -1.0f);
+        const auto quiet = slope (32, 0.0f, -1.0f);
+        auto loud = quiet;
+        for (std::size_t b = 0; b < 4; ++b)
+            loud[b] += 12.0f;
+
+        gc.process (quiet.data(), target.data());
+        const auto before = gc.gainsDb()[28];
+
+        float swing = 0.0f;
+        for (int frame = 0; frame < 12; ++frame)
+        {
+            gc.process (loud.data(), target.data());
+            swing = std::max (swing, std::abs (gc.gainsDb()[28] - before));
+        }
+
+        for (int frame = 0; frame < 3000; ++frame)
+            gc.process (loud.data(), target.data());
+
+        return { swing, gc.gainsDb() };
+    }
+}
+
+TEST_CASE ("Level smoothing keeps a short burst in one region from moving the others", "[gain][steady]")
+{
+    // Off (the default, as before): the power-keeping offset follows each frame, so the
+    // burst moves the top band's gain at once.
+    const auto [plainSwing, plainHeld] = burstSwing (0.0f);
+    REQUIRE (plainSwing > 1.0f);
+
+    // A 1.5 s time constant at about 94 frames a second, as AdaptiveCore sets it.
+    const auto [steadySwing, steadyHeld] = burstSwing (std::exp (-1.0f / (1.5f * 93.75f)));
+    REQUIRE (steadySwing < 0.15f * plainSwing);
+
+    // Held long enough, it settles where the unsmoothed offset is.
+    for (std::size_t b = 0; b < 32; ++b)
+        REQUIRE_THAT (steadyHeld[b], WithinAbs (plainHeld[b], 0.01));
+}
+
+TEST_CASE ("Level smoothing starts afresh after a reset", "[gain][steady]")
+{
+    unfurl::GainComputer smoothed, plain;
+    prepare (smoothed);
+    prepare (plain);
+    smoothed.setAmount (0.8f);
+    plain.setAmount (0.8f);
+    smoothed.setLevelSmoothing (0.999f);
+
+    const auto target = slope (32, 0.0f, -1.0f);
+    auto measured = slope (32, 10.0f, -2.0f);
+    measured[6] += 9.0f;
+
+    // The first frame after a reset is taken as it is, so it matches the unsmoothed result.
+    smoothed.process (target.data(), target.data());
+    smoothed.reset();
+    smoothed.process (measured.data(), target.data());
+    plain.process (measured.data(), target.data());
+
+    for (std::size_t b = 0; b < 32; ++b)
+        REQUIRE_THAT (smoothed.gainsDb()[b], WithinAbs (plain.gainsDb()[b], 1.0e-5));
 }

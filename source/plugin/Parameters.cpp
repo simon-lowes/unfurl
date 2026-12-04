@@ -131,6 +131,8 @@ namespace unfurl
         layout.add (decibelParameter (ids::output, "Output", -24.0f, 24.0f, 0.0f));
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::autoGain, version }, "Auto gain", false));
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::delta, version }, "Delta", false));
+        // Added after the first beta: off is how the plug-in played before it.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", false));
         return layout;
     }
 
@@ -152,7 +154,8 @@ namespace unfurl
           mix (state.getRawParameterValue (ids::mix)),
           output (state.getRawParameterValue (ids::output)),
           autoGain (state.getRawParameterValue (ids::autoGain)),
-          delta (state.getRawParameterValue (ids::delta))
+          delta (state.getRawParameterValue (ids::delta)),
+          steadyLevel (state.getRawParameterValue (ids::steadyLevel))
     {
     }
 
@@ -175,6 +178,7 @@ namespace unfurl
         p.outputDb = output->load (std::memory_order_relaxed);
         p.autoGain = autoGain->load (std::memory_order_relaxed) > 0.5f;
         p.delta = delta->load (std::memory_order_relaxed) > 0.5f;
+        p.steadyLevel = steadyLevel->load (std::memory_order_relaxed) > 0.5f;
         return p;
     }
 } // namespace unfurl

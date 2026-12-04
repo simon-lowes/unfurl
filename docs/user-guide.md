@@ -75,6 +75,7 @@ The four dots on the target are its handles: **Weight** (low end), **Body** (low
 | Stereo | Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched. Changing it while playing leaves a short gap. | | Linked |
 | Auto gain | Matches the processed loudness to the input's, so A/B comparisons are about tone. | On, off | Off |
 | Delta | Plays only what Unfurl changes (the output minus the original). Add the original back and you get the output exactly. | On, off | Off |
+| Steady | Unfurl keeps your overall level where it was while it rebalances. With Steady off it does that moment by moment, so a loud kick or bass note that it turns down also nudges every other band up for that moment. With Steady on it keeps the level over a second or two instead, so the top end stays put under a kick. Called *Steady level* in your host. Off plays exactly as earlier betas did. | On, off | Off |
 
 Double-click a knob to put it back to its default, or click its value and type a new one.
 
@@ -84,7 +85,7 @@ Every control but Quality can be automated, and everything (including the A/B sl
 
 The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. **<** and **>** step through the factory presets; **Save** saves the current settings as a preset of your own (they live in `Documents/Unfurl/Presets`; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.
 
-A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus and Mix. It leaves how you're working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.
+A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix and Steady. It leaves how you're working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.
 
 **A** and **B** are two complete sets of settings: set one up, click **B**, change things, and flip between them to compare. **A > B** (or **B > A**) copies the one you're on to the other.
 
@@ -97,6 +98,7 @@ Drag the bottom-right corner to resize the window.
 - On a mix bus, start with Amount around 30–40 %, Speed Slow and Stereo Linked.
 - On a vocal, try a little Presence and Squash with Character around the middle to calm harsh syllables.
 - On drums, Squash at a firmer Character tames ringing hits in their own range without pumping the rest.
+- If cymbals or the top of a mix seem to lift with each kick or bass note, especially at Speed Fast, turn on Steady.
 - If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.
 - Use Low latency while recording, and switch to Normal or High for mixing.
 

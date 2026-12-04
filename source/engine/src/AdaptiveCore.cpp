@@ -11,7 +11,8 @@ namespace unfurl
     {
         bands.prepare (sampleRate, fftSize, config);
         analysis.prepare (bands, hannWindow);
-        follower.prepare (bands.numBands(), sampleRate / static_cast<double> (fftSize / 4));
+        framesPerSecond = sampleRate / static_cast<double> (fftSize / 4);
+        follower.prepare (bands.numBands(), framesPerSecond);
         // Mean band density, dB re 1 per Hz: about -85 dBFS of broadband signal at 48 kHz.
         follower.setGate (-130.0f);
         target.prepare (bands);
@@ -48,6 +49,11 @@ namespace unfurl
         follower.setTimes (times.attackSeconds, times.releaseSeconds);
         // Squash's reference follows the speed too: Medium's attack is the default.
         squash.setReferenceScale (times.attackSeconds / 0.25f);
+    }
+
+    void AdaptiveCore::setSteadyLevel (bool steady) noexcept
+    {
+        gainComputer.setLevelSmoothing (steady ? onePoleCoefficient (steadyLevelSeconds, framesPerSecond) : 0.0f);
     }
 
     void AdaptiveCore::setFocus (float lowHz, float highHz) noexcept

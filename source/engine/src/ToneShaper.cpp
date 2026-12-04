@@ -150,6 +150,7 @@ namespace unfurl
             sp->setHandles (p.handles);
             sp->setSquash (p.squashDb, p.squashCharacter);
             sp->setFocus (p.focusLowHz, p.focusHighHz);
+            sp->setSteadyLevel (p.steadyLevel);
         }
 
         colour.setAmount (p.colour);

@@ -8,20 +8,20 @@ running, inspecting or measuring another product (clean-room rules, `docs/PLAN.m
 
 "Not published" means no public figure was found; the target is then our own bar.
 
-Last refreshed: 2026-12-04 (harness added; research checked the same day).
+Last refreshed: 2026-12-04 (Steady level added; research checked the same day).
 
 ## Measured qualities
 
 | # | Quality | Unfurl now | Best documented competitor | Target | Gap |
 |---|---|---|---|---|---|
-| 1 | Reaching the target: share of long-term shape error removed at Amount 100% (corpus mean; `target.mean.reduction100`) | 28.9% (7.62 → 5.42 dB RMS). Amount 50% removes 27.9%: Amount 100% adds almost nothing, and on drums and mix it ends further from the target than 50% (drums 4.05 → 4.38, mix 1.80 → 2.04 dB) | Not published. smart:EQ 4 and Ozone 12 Stabilizer match long-term references and profiles ([smart:EQ 4 manual](https://sonible.com/wp-content/uploads/2024/02/manual-smEQ4_ES.pdf), [Stabilizer](https://www.izotope.com/en/products/ozone/features/stabilizer)) | ≥ 60% at Amount 100%, and Amount 100% never further than 50% | **Large** |
-| 2 | Cross-band pumping: gain swing above 1 kHz caused by a kick under steady noise (`pump.*`) | Fast 7.22 dB p-p; Medium 2.44; Medium with Squash 6 dB 2.44 | Not published | ≤ 1 dB at Fast, ≤ 0.5 dB at Medium | **Large** |
-| 3 | Gain movement on drums, mean per-band SD (`movement.drums.*`) | Fast 2.95 dB; Medium 2.10 dB | Not published | Medium ≤ 1.5 dB without losing row 1 | Medium |
+| 1 | Reaching the target: share of long-term shape error removed at Amount 100% (corpus mean; `target.mean.reduction100`) | 28.9% (7.62 → 5.42 dB RMS). Amount 50% removes 27.9%: Amount 100% adds almost nothing, and on drums and mix it ends further from the target than 50% (drums 4.05 → 4.38, mix 1.80 → 2.04 dB). With Steady on: 27.3% at 100%, 27.4% at 50% (`target.mean.reduction*.steady`) | Not published. smart:EQ 4 and Ozone 12 Stabilizer match long-term references and profiles ([smart:EQ 4 manual](https://sonible.com/wp-content/uploads/2024/02/manual-smEQ4_ES.pdf), [Stabilizer](https://www.izotope.com/en/products/ozone/features/stabilizer)) | ≥ 60% at Amount 100%, and Amount 100% never further than 50% | **Large** |
+| 2 | Cross-band pumping: gain swing above 1 kHz caused by a kick under steady noise (`pump.*`) | With **Steady** on: Fast 0.62 dB p-p; Medium 0.33; Medium with Squash 6 dB 0.33 (`pump.*.steady`). Steady off (the default, as earlier betas): Fast 7.22; Medium 2.44; Squash 6 dB 2.44 | Not published | ≤ 1 dB at Fast, ≤ 0.5 dB at Medium | Met with Steady on; open while it is off by default |
+| 3 | Gain movement on drums, mean per-band SD (`movement.drums.*`) | With Steady on: Fast 1.80 dB; Medium 0.83 dB (`movement.drums.*.steady`). Off: Fast 2.95; Medium 2.10 | Not published | Medium ≤ 1.5 dB without losing row 1 | Met with Steady on, at a cost to row 1 of 1.5 points (below) |
 | 4 | Pre-ringing, Normal and High (`prering.*`) | -34.1 dB of the response before the click (Normal), -34.0 (High); Low latency none | Bloom's Normal and High are mixed-phase and its cuts always minimum-phase ([manual](https://oeksound.com/manuals/bloom)); Pro-Q 4 and Soothe 3 offer minimum or natural phase beside linear ([Pro-Q 4](https://www.fabfilter.com/help/pro-q/using/processingmode), [Soothe 3](https://oeksound.com/manuals/soothe3)) | A phase option for Normal and High with pre-ringing ≤ -60 dB | Medium |
 | 5 | Phase shift correcting a +6 dB bump (`phase.max.*`) | Normal 1.6°, High 1.9° (linear phase); Low latency 12.7° | Linear-phase modes in Pro-Q 4, Soothe 3, smart:EQ 4 (figures not published) | Hold | Held |
 | 6 | THD+N on a 1 kHz sine, Colour off (`thdn.*`) | Low latency -127.5 dB; Normal -83.9; High -89.8 (the residue in Normal and High is sidebands at the STFT hop rate, ±93.75 Hz, about -85 dB) | Not published | ≤ -100 dB in every mode | Small |
 | 7 | Aliasing with Colour at 100%, 7 kHz sine at -6 dBFS (`alias.colour100.*`) | -93.9 dB in every mode | Not published (Kelvin advertises linear-phase oversampling in four quality modes: [Kelvin](https://toneprojects.com/kelvin-tone-shaper.html)) | ≤ -90 dB | Held |
-| 8 | Loudness independence: EQ curve change across 0/-18/-36 dB input (`level.*`) | 0.00 dB (default and with Squash 6 dB) | Not published | ≤ 0.1 dB | Held |
+| 8 | Loudness independence: EQ curve change across 0/-18/-36 dB input (`level.*`) | 0.00 dB (default, Squash 6 dB, and Steady on) | Not published | ≤ 0.1 dB | Held |
 | 9 | Null at Amount 0 (`null.amount0.*`) | Low latency -345.8 dB; Normal -138.7; High -139.2 | Not published | ≤ -120 dB | Held |
 | 10 | Latency accuracy, reported against measured (`latency.error.*`) | 0 samples in every mode at 44.1/48/96 kHz | Not published | 0 | Held |
 | 11 | Lowest latency (`latency.ms48.lowlat`) | 0 samples (Low latency) | Soothe 3 low latency 0 samples at 44.1/48 kHz ([manual](https://oeksound.com/manuals/soothe3)); Bloom low latency 64 samples, 1.33 ms ([manual](https://oeksound.com/manuals/bloom)); Pro-Q 4 zero latency 0 | 0 | Held |
@@ -57,13 +57,17 @@ Last refreshed: 2026-12-04 (harness added; research checked the same day).
 
 ## Next up
 
-Biggest gaps, for value against effort: rows 2 (cross-band pumping) and 1 (Amount 100%
-adds little; long-term reach). Both change how existing settings sound, so under the beta
-rule they must arrive as a new option or mode with today's behaviour as the default. Then
-row 4 (a phase option) and F3 (sidechain).
+Row 1 is now the biggest gap: Amount 100% adds little, and drums and mix end further from
+the target at 100% than at 50%. A likely cause to test first: the gains are worked out from
+dB-averaged short-term levels, while the long-term spectrum is power-averaged, so loud
+moments dominate what the output's long-term balance becomes. Any fix changes how existing
+settings sound, so it must arrive as a new option or mode. Then row 4 (a phase option) and
+F3 (sidechain). Whether Steady should be on in new instances is Simon's call (the beta rule
+keeps it off for every existing session either way).
 
 ## History
 
 | Date | Change | Figures |
 |---|---|---|
-| 2026-12-04 | Scorecard and `tools/measure` harness added | Baseline above |
+| 2026-12-04 | Scorecard and `tools/measure` harness added | Baseline |
+| 2026-12-04 | **Steady** (`steadyLevel`, off by default): the power-keeping offset follows the signal over 1.5 s instead of every frame, so a loud moment in one region no longer lifts every other band | With Steady on: pumping Fast 7.22 → 0.62 dB p-p, Medium 2.44 → 0.33; drums movement Medium 2.10 → 0.83 dB, Fast 2.95 → 1.80; reach at 100% 28.9 → 27.3%, at 50% 27.9 → 27.4%; loudness independence, null and latency unchanged. Every figure with Steady off is identical to before |
