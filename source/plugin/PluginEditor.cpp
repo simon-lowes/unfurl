@@ -30,6 +30,10 @@ namespace unfurl
         addChoice (speed, speedLabel, ids::speed, "Speed", speedAttachment);
         addChoice (quality, qualityLabel, ids::quality, "Quality", qualityAttachment);
         addChoice (stereo, stereoLabel, ids::stereo, "Stereo", stereoAttachment);
+        addChoice (target, targetLabel, ids::targetProfile, "Target", targetAttachment);
+        targetLabel.setJustificationType (juce::Justification::centredRight);
+        target.setTooltip ("The balance Amount aims for. Universal: any source or a mix (as before). "
+                           "Vocal: no low rumble, a darker top. Bass: the top rolls away above the bass's range.");
         stereo.setTooltip ("Linked: one set of gains for both channels. Left/Right, Mid/Side: each shaped on its own. Mid or Side only: the other passes through.");
         knob (ids::focusLow)->slider.setTooltip ("Unfurl leaves everything below this alone.");
         knob (ids::focusHigh)->slider.setTooltip ("Unfurl leaves everything above this alone.");
@@ -312,6 +316,15 @@ namespace unfurl
         build.setBounds (area.removeFromBottom (16).withTrimmedRight (40));
         auto controls = area.removeFromBottom (juce::jlimit (140, 210, getHeight() / 4)).reduced (0, 4);
         area.removeFromBottom (4);
+
+        // The target choice on a strip above the display's right-hand end.
+        {
+            auto strip = area.removeFromTop (28).reduced (0, 2);
+            target.setBounds (strip.removeFromRight (110));
+            strip.removeFromRight (4);
+            targetLabel.setBounds (strip.removeFromRight (52));
+        }
+
         spectrum.setBounds (area.reduced (0, 2));
 
         // Choices and switches on the right, two columns.

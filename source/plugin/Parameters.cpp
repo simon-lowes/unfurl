@@ -134,6 +134,10 @@ namespace unfurl
         // Added after the first beta: off is how the plug-in played before it.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", false));
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, version }, "Long-term match", false));
+        // Universal is the one target every earlier session used. Append new profiles at the
+        // end only (TargetProfile's values are saved).
+        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::targetProfile, version }, "Target",
+                                              juce::StringArray { "Universal", "Vocal", "Bass" }, 0));
         return layout;
     }
 
@@ -157,7 +161,8 @@ namespace unfurl
           autoGain (state.getRawParameterValue (ids::autoGain)),
           delta (state.getRawParameterValue (ids::delta)),
           steadyLevel (state.getRawParameterValue (ids::steadyLevel)),
-          longTermMatch (state.getRawParameterValue (ids::longTermMatch))
+          longTermMatch (state.getRawParameterValue (ids::longTermMatch)),
+          targetProfile (state.getRawParameterValue (ids::targetProfile))
     {
     }
 
@@ -182,6 +187,7 @@ namespace unfurl
         p.delta = delta->load (std::memory_order_relaxed) > 0.5f;
         p.steadyLevel = steadyLevel->load (std::memory_order_relaxed) > 0.5f;
         p.longTermMatch = longTermMatch->load (std::memory_order_relaxed) > 0.5f;
+        p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
         return p;
     }
 } // namespace unfurl

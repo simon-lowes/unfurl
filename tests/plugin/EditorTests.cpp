@@ -129,6 +129,25 @@ TEST_CASE ("The Long-term switch drives its parameter and starts off", "[editor]
     REQUIRE_THAT (value (processor, unfurl::ids::longTermMatch), WithinAbs (1.0, 1.0e-6));
 }
 
+TEST_CASE ("The Target choice drives its parameter, starts at Universal and reaches the engine", "[editor][profile]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE (editor.targetBox().getSelectedItemIndex() == 0);
+    REQUIRE (editor.targetBox().getText() == "Universal");
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (0.0, 1.0e-6));
+
+    editor.targetBox().setSelectedItemIndex (2, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (2.0, 1.0e-6));
+
+    unfurl::ParameterReader reader (processor.state());
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::bass);
+
+    REQUIRE (editor.targetBox().isVisible());
+    REQUIRE (editor.targetBox().getWidth() > 0);
+}
+
 TEST_CASE ("Dragging a target handle sets its parameter and the handle follows", "[editor][handles]")
 {
     unfurl::UnfurlProcessor processor;

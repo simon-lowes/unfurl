@@ -1,0 +1,43 @@
+# Unfurl's Bass target: chosen with Target > Bass (the default, Universal, is
+# default.target). Same format and rules as default.target: "frequency-in-Hz level-in-dB"
+# per line, as power density, only the shape matters.
+#
+# Built from the Universal curve and the bass guitar's range (no other product's curve):
+# - Up to 400 Hz (fundamentals from 31 Hz, a five-string's low B, to about 400 Hz): the
+#   Universal curve unchanged.
+# - Above 400 Hz: 3 dB an octave steeper, as a plucked string's harmonics fall away above
+#   its fundamentals, and a 2nd-order low-pass shape at 2.5 kHz, above which a bass part
+#   holds little but string and amp noise that the Universal target would ask Unfurl to lift.
+# Generated once from those rules, not fitted to the test corpus; tune by listening.
+
+20      -5.5
+25      -3.6
+31.5    -2.1
+40      -1.0
+50      -0.4
+63      -0.0
+80      -1.0
+100     -2.0
+125     -3.0
+160     -4.1
+200     -5.0
+250     -6.0
+315     -7.0
+400     -8.0
+500     -10.0
+630     -12.0
+800     -14.0
+1000    -16.1
+1250    -18.2
+1600    -20.8
+2000    -23.5
+2500    -26.9
+3150    -31.4
+4000    -36.7
+5000    -42.2
+6300    -48.1
+8000    -54.2
+10000   -60.1
+12500   -66.2
+16000   -73.2
+20000   -80.6

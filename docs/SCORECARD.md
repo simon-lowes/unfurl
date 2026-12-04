@@ -8,13 +8,13 @@ running, inspecting or measuring another product (clean-room rules, `docs/PLAN.m
 
 "Not published" means no public figure was found; the target is then our own bar.
 
-Last refreshed: 2026-12-04 (Long-term match added; target scoring fixed; research checked the same day).
+Last refreshed: 2026-12-04 (Target profiles and the reachable floor added; research checked the same day).
 
 ## Measured qualities
 
 | # | Quality | Unfurl now | Best documented competitor | Target | Gap |
 |---|---|---|---|---|---|
-| 1 | Reaching the target: share of long-term shape error removed at Amount 100% (corpus mean; `target.mean.reduction100`) | Default: 33.8% (7.62 → 5.05 dB RMS); Amount 50% removes 32.0%, and on drums and mix 100% ends further from the target than 50% (drums 4.05 → 4.38, mix 1.80 → 2.04 dB). With **Long-term** on: **40.3%** at 100% and 33.6% at 50% (`*.longterm`); drums 3.02, mix 0.96 dB at 100%, and 100% is never further than 50% on any source. Both Steady and Long-term: 40.5%. What is left is mostly bass and vocal (11.9 and 6.2 dB), where one full-range target asks for more than the ±9/12 dB gain range gives (see F1) | Not published. smart:EQ 4 and Ozone 12 Stabilizer match long-term references and profiles ([smart:EQ 4 manual](https://sonible.com/wp-content/uploads/2024/02/manual-smEQ4_ES.pdf), [Stabilizer](https://www.izotope.com/en/products/ozone/features/stabilizer)) | ≥ 60% at Amount 100%, and Amount 100% never further than 50% | **Large** (the second part met with Long-term on) |
+| 1 | Reaching the target: share of long-term shape error removed at Amount 100% (corpus mean; `target.mean.reduction100`) | Default: 33.8% (7.62 → 5.05 dB RMS); Amount 50% removes 32.0%, and on drums and mix 100% ends further from the target than 50% (drums 4.05 → 4.38, mix 1.80 → 2.04 dB). With **Long-term** on: **40.3%** at 100% and 33.6% at 50% (`*.longterm`); drums 3.02, mix 0.96 dB at 100%, and 100% is never further than 50% on any source. Both Steady and Long-term: 40.5%. **Reachable floor** (`target.*.floor`: the least error any band gains within Unfurl's +9/-12 dB limits could leave, level free): vocal 3.34, drums 0.31, bass 7.09, mix 0.00, bumped noise 0.00; corpus mean 2.15 dB, so at most 72% is removable. Of the reachable part Unfurl removes **47.0%** at 100% (`target.mean.reachable100`), **56.0%** with Long-term. The gain range is not what holds it back: drums end 4.38 dB (3.02 Long-term) and mix 2.04 (0.96) against floors of 0.3 and 0 | Not published. smart:EQ 4 and Ozone 12 Stabilizer match long-term references and profiles ([smart:EQ 4 manual](https://sonible.com/wp-content/uploads/2024/02/manual-smEQ4_ES.pdf), [Stabilizer](https://www.izotope.com/en/products/ozone/features/stabilizer)) | ≥ 60% at Amount 100%, and Amount 100% never further than 50% | **Large** (the second part met with Long-term on); the shortfall is the engine's, not the range's |
 | 2 | Cross-band pumping: gain swing above 1 kHz caused by a kick under steady noise (`pump.*`) | With **Steady** on: Fast 0.62 dB p-p; Medium 0.33; Medium with Squash 6 dB 0.33 (`pump.*.steady`). Steady off (the default, as earlier betas): Fast 7.22; Medium 2.44; Squash 6 dB 2.44. With Long-term on: Fast 6.06, Medium 2.59; with Steady and Long-term: Medium 0.75 (`pump.*.longterm`): most of that is the trim settling over its first 10 s or so (the swing within each second is about 0.25 dB) | Not published | ≤ 1 dB at Fast, ≤ 0.5 dB at Medium | Met with Steady on; open while it is off by default |
 | 3 | Gain movement on drums, mean per-band SD (`movement.drums.*`) | With Steady on: Fast 1.80 dB; Medium 0.83 dB (`movement.drums.*.steady`). Off: Fast 2.95; Medium 2.10. With Long-term on: Fast 3.08; Medium 2.22 (`movement.drums.*.longterm`) | Not published | Medium ≤ 1.5 dB without losing row 1 | Met with Steady on, at a cost to row 1 of 1.6 points; Long-term adds a little movement (0.1 dB) |
 | 4 | Pre-ringing, Normal and High (`prering.*`) | -34.1 dB of the response before the click (Normal), -34.0 (High); Low latency none | Bloom's Normal and High are mixed-phase and its cuts always minimum-phase ([manual](https://oeksound.com/manuals/bloom)); Pro-Q 4 and Soothe 3 offer minimum or natural phase beside linear ([Pro-Q 4](https://www.fabfilter.com/help/pro-q/using/processingmode), [Soothe 3](https://oeksound.com/manuals/soothe3)) | A phase option for Normal and High with pre-ringing ≤ -60 dB | Medium |
@@ -29,12 +29,13 @@ Last refreshed: 2026-12-04 (Long-term match added; target scoring fixed; researc
 | 13 | CPU, stereo, Squash and Colour on (`cpu.*`) | Low latency 4.9%, Normal 3.9%, High 3.5% of one core (cloud container; compare like with like). Long-term on: no difference beyond run-to-run noise (about ±0.5 points here) | Not published as figures (Pro-Q 4 "very low"; Soothe 2's eco resolution "roughly halves CPU") | Low latency ≤ Normal | Small |
 | 14 | Perceptual score | Not measured (see `tools/measure/README.md`: ViSQOL is the only permissive metric found, and it scores against a reference, which a tone shaper doesn't have) | Not published | A meaningful metric, or a documented reason none applies | Open |
 | 15 | Real recordings in the corpus | Synthetic only | n/a | Add CC0 vocal, drums, bass and mix stems, licences in `NOTICE.md` | Open |
+| 16 | A target profile steers its source towards its own curve (`target.vocal.profile.*`, `target.bass.profile.*`) | Vocal against the Vocal curve: unprocessed 8.99 dB; Amount 100% through Universal 8.30, through **Vocal 7.30** (50%: 8.18 → 7.54); floor 3.62. Bass against the Bass curve: unprocessed 12.84; through Universal 10.03, through Bass 10.13 (no better: the synthetic bass is darker above 2 kHz than either curve and the engine won't lift near-empty bands); floor 5.04. Drums through each profile: 1 to 3 dB closer to that profile than through Universal | smart:EQ 4 profiles and Ozone Stabilizer targets steer towards their profiles (no figures published) | Each profile at least 1 dB closer to its curve than Universal, on its own source | Vocal met; bass open |
 
 ## Features
 
 | # | Feature | Unfurl | Best competitor (source) | Target |
 |---|---|---|---|---|
-| F1 | Target profiles per source (vocal, drums, bass, mix) | One universal target with four handles; nine factory presets | smart:EQ 4: universal plus instrument, vocal, dialogue and genre profiles ([manual](https://sonible.com/wp-content/uploads/2024/02/manual-smEQ4_ES.pdf)); Ozone 12 Stabilizer: 25 genre targets ([Stabilizer](https://www.izotope.com/en/products/ozone/features/stabilizer)) | Per-source targets as new options (the existing target stays as it is) |
+| F1 | Target profiles per source (vocal, drums, bass, mix) | **Target: Universal, Vocal, Bass** (new option; Universal, the default, is the one curve earlier betas had), each bent by the four handles; nine factory presets. Curves from published data, not from any product: Vocal from the ANSI S3.5-1997 speech spectrum, Bass from the instrument's range (`source/engine/targets/`) | smart:EQ 4: universal plus instrument, vocal, dialogue and genre profiles ([manual](https://sonible.com/wp-content/uploads/2024/02/manual-smEQ4_ES.pdf)); Ozone 12 Stabilizer: 25 genre targets ([Stabilizer](https://www.izotope.com/en/products/ozone/features/stabilizer)) | Drums and genre (mix) profiles; tune Vocal and Bass by listening (Simon) |
 | F2 | Learn a target from a reference track | No | smart:EQ 4 (about 6 s of reference), Ozone Track Referencing, Pro-Q 4 EQ Match | New option |
 | F3 | External sidechain for the analysis | No (stereo in, stereo out) | Bloom ([manual](https://oeksound.com/manuals/bloom)), Soothe 3, TDR Nova, Pro-Q 4 | Add |
 | F4 | Phase choice for the high-resolution modes | Linear phase only (Normal, High); minimum phase in Low latency | Pro-Q 4 zero latency / natural / linear; Soothe 3 minimum or linear | Add a minimum or mixed-phase option (row 4) |
@@ -57,13 +58,20 @@ Last refreshed: 2026-12-04 (Long-term match added; target scoring fixed; researc
 
 ## Next up
 
-Row 1 is still the biggest gap, and what is left of it is now mostly F1: a bass part or a
-vocal held to one full-range target asks for more lift or cut than the gain range allows
-(and should: those bands are meant to be quiet in that source). Per-source targets as new
-options (vocal, drums, bass, mix), with the scoring of each source against its own target
-added beside today's figures, is the next step. Then row 4 (a phase option) and F3
-(sidechain). Whether Steady or Long-term should be on in new instances is Simon's call (the
-beta rule keeps both off for every existing session either way).
+Row 1 is still the biggest gap, and the reachable floor (new this run) says where it is: on
+drums and mix the target is fully reachable within the gain limits (floor 0.3 and 0 dB) yet
+Unfurl ends 4.4 and 2.0 dB away (3.0 and 1.0 with Long-term). The shortfall is in how the
+engine turns deviation into gain, not in the ±dB range or the target's shape. Tried this run
+and not kept (an uncommitted experiment, quick figures, Amount 100%): dropping the clamp
+after the power-keeping offset took bass 11.6 → 9.4 dB but drums 4.3 → 4.9 and mix 2.0 →
+2.7, and lets gains pass their limits; dropping the cross-band smoothing changed little
+(mix 2.0 → 1.8, bumped noise 0.70 → 0.45, pumping Medium 2.40 → 2.72). Next: work out the
+gains against the long-term balance from the start (Long-term's trim already closes half the
+drums and mix gap), as a new option. Then row 4 (a phase option) and F3 (sidechain).
+
+Simon's calls: whether Steady and Long-term should be on in new instances (the beta rule
+keeps both off for existing sessions either way), and how the Vocal and Bass curves sound:
+they are first drafts from published data, never listened to.
 
 ## History
 
@@ -73,3 +81,4 @@ beta rule keeps both off for every existing session either way).
 | 2026-12-04 | **Steady** (`steadyLevel`, off by default): the power-keeping offset follows the signal over 1.5 s instead of every frame, so a loud moment in one region no longer lifts every other band | With Steady on: pumping Fast 7.22 → 0.62 dB p-p, Medium 2.44 → 0.33; drums movement Medium 2.10 → 0.83 dB, Fast 2.95 → 1.80; reach at 100% 28.9 → 27.3%, at 50% 27.9 → 27.4%; loudness independence, null and latency unchanged. Every figure with Steady off is identical to before |
 | 2026-12-04 | Target scoring fixed: bands more than 30 dB short are now chosen once per source from the unprocessed signal, not per render (processing that moved a band across the line changed which bands counted) | Same audio, rescored: reach at 100% 28.9 → 33.8%, at 50% 27.9 → 32.0%; Steady 27.3 → 32.2% (100%), 27.4 → 31.6% (50%) |
 | 2026-12-04 | **Long-term** (`longTermMatch`, off by default): a slow trim, from power averages over 6 s, so the balance over seconds lands where Amount aims; the short-term gains cut a band hardest exactly when it is loudest, so over a song they missed it | With Long-term on: reach at 100% 33.8 → 40.3%, at 50% 32.0 → 33.6%; drums 4.38 → 3.02 dB, mix 2.04 → 0.96 dB at 100%; pumping Fast 7.22 → 6.06, Medium 2.44 → 2.59 dB p-p; drums movement Medium 2.10 → 2.22 dB; loudness independence, null, latency and CPU unchanged. Every figure with it off is identical to before |
+| 2026-12-04 | **Target** (`targetProfile`: Universal, Vocal, Bass; Universal by default) and the **reachable floor** in `tools/measure` | Every earlier figure unchanged (Universal is the old curve; golden renders identical; CPU within run-to-run noise). New: vocal against the Vocal curve at Amount 100% 8.30 dB through Universal → 7.30 through Vocal; bass no change (10.03 → 10.13). Floors: corpus mean 2.15 dB; Unfurl removes 47.0% of the reachable error at 100% (56.0% with Long-term) |

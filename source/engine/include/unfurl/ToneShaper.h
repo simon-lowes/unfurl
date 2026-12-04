@@ -33,6 +33,7 @@ namespace unfurl
     {
         float amount = 0.5f;          // 0 to 1
         TargetHandles handles {};     // dB each
+        TargetProfile profile = TargetProfile::universal; // the base curve the handles bend
         Speed speed = Speed::medium;
         float speedFine = 0.0f;       // -1 (slower) to 1 (faster)
         float squashDb = 0.0f;        // Squash range, 0 (off) to 12 dB

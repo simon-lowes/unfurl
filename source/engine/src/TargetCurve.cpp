@@ -9,8 +9,10 @@ namespace unfurl
 {
     namespace targets
     {
-        // Generated from source/engine/targets/default.target (source/engine/CMakeLists.txt).
+        // Generated from source/engine/targets/*.target (source/engine/CMakeLists.txt).
         extern const char* const defaultTarget;
+        extern const char* const vocalTarget;
+        extern const char* const bassTarget;
     }
 
     namespace
@@ -148,6 +150,21 @@ namespace unfurl
         return base;
     }
 
+    const std::vector<TargetCurve::Point>& TargetCurve::profileBase (TargetProfile profile)
+    {
+        static const auto vocal = parse (targets::vocalTarget);
+        static const auto bass = parse (targets::bassTarget);
+
+        switch (profile)
+        {
+            case TargetProfile::vocal: return vocal;
+            case TargetProfile::bass: return bass;
+            case TargetProfile::universal: break;
+        }
+
+        return defaultBase();
+    }
+
     float TargetCurve::readBase (const std::vector<Point>& base, float hz) noexcept
     {
         if (hz <= base.front().hz)
@@ -164,15 +181,17 @@ namespace unfurl
 
     void TargetCurve::prepare (const BandLayout& layout, std::vector<Point> base)
     {
-        basePoints = std::move (base);
         centres = layout.centresHz();
         const auto bands = centres.size();
-
-        baseBands.resize (bands);
         target.resize (bands);
 
-        for (std::size_t b = 0; b < bands; ++b)
-            baseBands[b] = readBase (basePoints, centres[b]);
+        for (std::size_t p = 0; p < numTargetProfiles; ++p)
+        {
+            profilePoints[p] = p == 0 ? std::move (base) : profileBase (static_cast<TargetProfile> (p));
+            profileBands[p].resize (bands);
+            for (std::size_t b = 0; b < bands; ++b)
+                profileBands[p][b] = readBase (profilePoints[p], centres[b]);
+        }
 
         for (int h = 0; h < 4; ++h)
         {
@@ -195,6 +214,7 @@ namespace unfurl
             std::clamp (handles.air, -handleRangeDb, handleRangeDb)
         };
 
+        const auto& baseBands = baseBandsDb();
         for (std::size_t b = 0; b < target.size(); ++b)
         {
             auto t = baseBands[b];
@@ -204,10 +224,17 @@ namespace unfurl
         }
     }
 
+    void TargetCurve::setProfile (TargetProfile profile) noexcept
+    {
+        const auto index = static_cast<int> (profile);
+        currentProfile = index >= 0 && index < numTargetProfiles ? profile : TargetProfile::universal;
+        setHandles (current);
+    }
+
     float TargetCurve::at (float hz) const noexcept
     {
         const float amounts[] = { current.weight, current.body, current.presence, current.air };
-        auto t = readBase (basePoints, hz);
+        auto t = readBase (basePoints(), hz);
         for (int h = 0; h < 4; ++h)
             t += std::clamp (amounts[h], -handleRangeDb, handleRangeDb) * handleShape (h, hz);
         return t;

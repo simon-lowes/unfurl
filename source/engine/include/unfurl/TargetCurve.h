@@ -18,6 +18,19 @@ namespace unfurl
         float air = 0.0f;
     };
 
+    /** Which base curve the target starts from. Universal is the one curve every source used
+        before profiles existed (targets/default.target); the others are for a single source
+        (targets/vocal.target, targets/bass.target). The values are saved in sessions:
+        append new profiles, never reorder. */
+    enum class TargetProfile
+    {
+        universal = 0,
+        vocal = 1,
+        bass = 2
+    };
+
+    inline constexpr int numTargetProfiles = 3;
+
     /** The target tonal balance per band: a data-driven base curve (source/engine/targets)
         plus the handle offsets. */
     class TargetCurve
@@ -40,28 +53,41 @@ namespace unfurl
             anything else, or on fewer than two points or frequencies not rising. */
         static std::vector<Point> parse (std::string_view text);
 
-        /** The base curve built into the plugin (targets/default.target). */
+        /** The base curve built into the plugin (targets/default.target): the Universal profile. */
         static const std::vector<Point>& defaultBase();
+
+        /** The base curve of a profile (Universal is defaultBase()). */
+        static const std::vector<Point>& profileBase (TargetProfile profile);
 
         /** The base curve read at a frequency (log-frequency interpolation, held at the ends). */
         static float readBase (const std::vector<Point>& base, float hz) noexcept;
 
+        /** Reads every profile's base onto the bands. With a base given, that curve replaces
+            the Universal profile's (for tests and tools). */
         void prepare (const BandLayout& layout, std::vector<Point> base = defaultBase());
 
         /** Recomputes the target; real-time safe. */
         void setHandles (const TargetHandles& handles) noexcept;
 
+        /** Switches the base curve; real-time safe. Universal until set. */
+        void setProfile (TargetProfile profile) noexcept;
+        TargetProfile profile() const noexcept { return currentProfile; }
+
         const std::vector<float>& bandsDb() const noexcept { return target; }
-        const std::vector<float>& baseBandsDb() const noexcept { return baseBands; }
+        const std::vector<float>& baseBandsDb() const noexcept { return profileBands[static_cast<std::size_t> (currentProfile)]; }
         const TargetHandles& handles() const noexcept { return current; }
 
         /** The target at any frequency (for the display), base plus handles. */
         float at (float hz) const noexcept;
 
     private:
-        std::vector<Point> basePoints;
-        std::vector<float> baseBands, target, centres;
+        std::array<std::vector<Point>, numTargetProfiles> profilePoints;
+        std::array<std::vector<float>, numTargetProfiles> profileBands;
+        std::vector<float> target, centres;
         std::array<std::vector<float>, 4> shapes;
         TargetHandles current;
+        TargetProfile currentProfile = TargetProfile::universal;
+
+        const std::vector<Point>& basePoints() const noexcept { return profilePoints[static_cast<std::size_t> (currentProfile)]; }
     };
 } // namespace unfurl

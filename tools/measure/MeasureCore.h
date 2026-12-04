@@ -30,7 +30,7 @@ namespace unfurl::measure
 
     /** The band centres longTermBands() reports, and the engine's target read on them. */
     std::vector<float> bandCentres (double sampleRate);
-    std::vector<double> targetBands (double sampleRate, const TargetHandles& handles = {});
+    std::vector<double> targetBands (double sampleRate, const TargetHandles& handles = {}, TargetProfile profile = TargetProfile::universal);
 
     /** How far a long-term spectrum's shape is from the target: the RMS, over bands between
         40 Hz and 16 kHz, of target minus measured after taking out their median difference
@@ -43,6 +43,13 @@ namespace unfurl::measure
         which bands count. */
     double targetError (const std::vector<double>& bandsDb, const std::vector<double>& targetDb,
                         const std::vector<float>& centresHz, const std::vector<double>* scoredFromDb = nullptr);
+
+    /** The least target error any processor could leave if, like Unfurl, it may lift a band
+        by at most maxBoostDb and cut it by at most maxCutDb (relative to the others: level is
+        free). Scored as targetError() does, on the bands dryDb has. What is left above this
+        is the engine's own shortfall; what is left below it no band gain can remove. */
+    double reachableFloor (const std::vector<double>& dryDb, const std::vector<double>& targetDb,
+                           const std::vector<float>& centresHz, double maxBoostDb, double maxCutDb);
 
     /** THD+N of a steady sine at a known frequency, in dB relative to the fundamental: least-
         squares fit of the sine (and DC) over the signal, residual RMS over fitted RMS. */

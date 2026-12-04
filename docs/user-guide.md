@@ -57,6 +57,8 @@ Balances are drawn as shapes, tilted so that pink noise would look flat: only th
 
 The four dots on the target are its handles: **Weight** (low end), **Body** (low mids), **Presence** (upper mids) and **Air** (top). Drag one up or down (±6 dB on the target); its value shows while you drag. Double-click a dot to put it back to 0.
 
+**Target**, above the display on the right, picks the curve the handles bend. **Universal** suits any source and full mixes, and is the one curve earlier betas had. **Vocal** steps aside below the lowest sung notes (so rumble and plosives aren't lifted) and sits darker above 1 kHz, as voices do. **Bass** follows Universal through the bass's own range and rolls away above it, so string and amp noise up top isn't lifted towards a full-range balance. Sessions from earlier betas open on Universal and play exactly as before.
+
 ## Controls
 
 | Control | What it does | Range | Default |
@@ -86,7 +88,7 @@ Every control but Quality can be automated, and everything (including the A/B sl
 
 The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. **<** and **>** step through the factory presets; **Save** saves the current settings as a preset of your own (they live in `Documents/Unfurl/Presets`; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.
 
-A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady and Long-term. It leaves how you're working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.
+A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term and Target. It leaves how you're working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.
 
 **A** and **B** are two complete sets of settings: set one up, click **B**, change things, and flip between them to compare. **A > B** (or **B > A**) copies the one you're on to the other.
 
@@ -101,6 +103,7 @@ Drag the bottom-right corner to resize the window.
 - On drums, Squash at a firmer Character tames ringing hits in their own range without pumping the rest.
 - If cymbals or the top of a mix seem to lift with each kick or bass note, especially at Speed Fast, turn on Steady.
 - If Amount at 100 % seems to do no more than 50 % on drums or a full mix, turn on Long-term.
+- On a lone vocal or bass part, try Target Vocal or Bass: Universal is shaped for full-range material.
 - If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.
 - Use Low latency while recording, and switch to Normal or High for mixing.
 
