@@ -5,6 +5,7 @@ add_executable(unfurl_tests
     CompareTests.cpp
     FftTests.cpp
     GainComputerTests.cpp
+    LongTermMatchTests.cpp
     GoldenTests.cpp
     LowLatencyTests.cpp
     MeasureTests.cpp

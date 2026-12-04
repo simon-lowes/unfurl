@@ -116,6 +116,19 @@ TEST_CASE ("The Steady switch drives its parameter and starts off", "[editor][st
     REQUIRE_THAT (value (processor, unfurl::ids::steadyLevel), WithinAbs (1.0, 1.0e-6));
 }
 
+TEST_CASE ("The Long-term switch drives its parameter and starts off", "[editor][longterm]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.longTermButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::longTermMatch), WithinAbs (0.0, 1.0e-6));
+
+    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (editor.longTermButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::longTermMatch), WithinAbs (1.0, 1.0e-6));
+}
+
 TEST_CASE ("Dragging a target handle sets its parameter and the handle follows", "[editor][handles]")
 {
     unfurl::UnfurlProcessor processor;

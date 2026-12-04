@@ -20,6 +20,8 @@ namespace unfurl
         for (std::size_t b = 0; b < widths.size(); ++b)
             widths[b] = bands.bandwidthHz (b);
         gainComputer.prepare (widths);
+        longTerm.prepare (widths, framesPerSecond);
+        longTerm.setWindow (longTermSeconds);
 
         squash.prepare (widths, bands.binWidthHz(), sampleRate / static_cast<double> (fftSize / 4));
 
@@ -28,6 +30,7 @@ namespace unfurl
         setFocus (0.0f, 1.0e9f);
 
         frameDb.assign (bands.numBands(), -150.0f);
+        balanceDb.assign (bands.numBands(), 0.0f);
         combinedDb.assign (bands.numBands(), 0.0f);
         binGainsDb.assign (bands.numBins(), 0.0f);
         binGainsLinear.assign (bands.numBins(), 1.0f);
@@ -38,7 +41,9 @@ namespace unfurl
         follower.reset();
         gainComputer.reset();
         squash.reset();
+        longTerm.reset();
         std::fill (frameDb.begin(), frameDb.end(), -150.0f);
+        std::fill (balanceDb.begin(), balanceDb.end(), 0.0f);
         std::fill (combinedDb.begin(), combinedDb.end(), 0.0f);
         std::fill (binGainsDb.begin(), binGainsDb.end(), 0.0f);
         std::fill (binGainsLinear.begin(), binGainsLinear.end(), 1.0f);
@@ -54,6 +59,15 @@ namespace unfurl
     void AdaptiveCore::setSteadyLevel (bool steady) noexcept
     {
         gainComputer.setLevelSmoothing (steady ? onePoleCoefficient (steadyLevelSeconds, framesPerSecond) : 0.0f);
+    }
+
+    void AdaptiveCore::setLongTermMatch (bool on) noexcept
+    {
+        // Each time it is switched on it starts afresh, from what it hears next.
+        if (on && ! longTermOn)
+            longTerm.reset();
+
+        longTermOn = on;
     }
 
     void AdaptiveCore::setFocus (float lowHz, float highHz) noexcept
@@ -79,19 +93,37 @@ namespace unfurl
         }
 
         gainComputer.setFocusWeights (focus.data());
+        longTerm.setFocusWeights (focus.data());
     }
 
     void AdaptiveCore::update() noexcept
     {
         analysis.finish (frameDb.data());
-        follower.process (frameDb.data());
+        const auto analysed = follower.process (frameDb.data());
         squash.process (frameDb.data());
 
         // Until there is something to measure the balance gains stay at 0 dB.
         if (follower.hasLevels())
             gainComputer.process (follower.levels().data(), target.bandsDb().data());
 
-        const auto& balance = gainComputer.gainsDb();
+        const auto& raw = gainComputer.gainsDb();
+
+        if (longTermOn)
+        {
+            // Gated frames (silence, fades) don't count towards the long-term balance.
+            if (analysed && follower.hasLevels())
+                longTerm.process (frameDb.data(), raw.data(), target.bandsDb().data());
+
+            const auto& trim = longTerm.trimDb();
+            for (std::size_t b = 0; b < balanceDb.size(); ++b)
+                balanceDb[b] = std::clamp (raw[b] + trim[b] * focus[b], -GainComputer::maxCutDb, GainComputer::maxBoostDb);
+        }
+        else
+        {
+            std::copy (raw.begin(), raw.end(), balanceDb.begin());
+        }
+
+        const auto& balance = balanceDb;
         const auto& reduction = squash.reductionDb();
 
         for (std::size_t b = 0; b < combinedDb.size(); ++b)

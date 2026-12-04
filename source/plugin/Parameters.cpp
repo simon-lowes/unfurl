@@ -133,6 +133,7 @@ namespace unfurl
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::delta, version }, "Delta", false));
         // Added after the first beta: off is how the plug-in played before it.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, version }, "Long-term match", false));
         return layout;
     }
 
@@ -155,7 +156,8 @@ namespace unfurl
           output (state.getRawParameterValue (ids::output)),
           autoGain (state.getRawParameterValue (ids::autoGain)),
           delta (state.getRawParameterValue (ids::delta)),
-          steadyLevel (state.getRawParameterValue (ids::steadyLevel))
+          steadyLevel (state.getRawParameterValue (ids::steadyLevel)),
+          longTermMatch (state.getRawParameterValue (ids::longTermMatch))
     {
     }
 
@@ -179,6 +181,7 @@ namespace unfurl
         p.autoGain = autoGain->load (std::memory_order_relaxed) > 0.5f;
         p.delta = delta->load (std::memory_order_relaxed) > 0.5f;
         p.steadyLevel = steadyLevel->load (std::memory_order_relaxed) > 0.5f;
+        p.longTermMatch = longTermMatch->load (std::memory_order_relaxed) > 0.5f;
         return p;
     }
 } // namespace unfurl

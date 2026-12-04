@@ -37,7 +37,9 @@ namespace unfurl
         for (auto [button, id, tip] : { std::tuple { &autoGain, ids::autoGain, "Match the processed loudness to the input's, so you compare tone, not level." },
                                         std::tuple { &delta, ids::delta, "Hear only what Unfurl changes." },
                                         std::tuple { &steady, ids::steadyLevel, "Keep the overall level steady over a second or two rather than moment by moment, "
-                                                                                "so a kick or a bass note can't lift the top end with it. Off: as before." } })
+                                                                                "so a kick or a bass note can't lift the top end with it. Off: as before." },
+                                        std::tuple { &longTerm, ids::longTermMatch, "Aim at the balance over several seconds, not just the moment, so the mix as a whole "
+                                                                                    "ends up where Amount says. Takes a few seconds to settle. Off: as before." } })
         {
             button->setClickingTogglesState (true);
             button->setTooltip (tip);
@@ -47,6 +49,7 @@ namespace unfurl
         autoGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::autoGain, autoGain);
         deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
         steadyAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::steadyLevel, steady);
+        longTermAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::longTermMatch, longTerm);
         quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
                             "Changing it while playing leaves a short gap.");
 
@@ -312,7 +315,7 @@ namespace unfurl
         spectrum.setBounds (area.reduced (0, 2));
 
         // Choices and switches on the right, two columns.
-        auto choices = controls.removeFromRight (232);
+        auto choices = controls.removeFromRight (264);
         const auto rowHeight = choices.getHeight() / 2;
         auto topRow = choices.removeFromTop (rowHeight);
         auto bottomRow = choices;
@@ -328,13 +331,18 @@ namespace unfurl
         placeChoice (topRow, stereo, stereoLabel);
         placeChoice (bottomRow.removeFromLeft (116), speed, speedLabel);
 
+        // The switches two by two: what you hear with (Auto gain, Delta) above how it works
+        // (Steady, Long-term).
         auto switches = bottomRow.reduced (4, 4);
-        const auto buttonHeight = juce::jmin (26, (switches.getHeight() - 8) / 3);
-        autoGain.setBounds (switches.removeFromTop (buttonHeight));
+        const auto buttonHeight = juce::jmin (26, (switches.getHeight() - 4) / 2);
+        const auto buttonWidth = (switches.getWidth() - 4) / 2;
+        auto upper = switches.removeFromTop (buttonHeight);
         switches.removeFromTop (4);
-        delta.setBounds (switches.removeFromTop (buttonHeight));
-        switches.removeFromTop (4);
-        steady.setBounds (switches.removeFromTop (buttonHeight));
+        auto lower = switches.removeFromTop (buttonHeight);
+        autoGain.setBounds (upper.removeFromLeft (buttonWidth));
+        delta.setBounds (upper.removeFromRight (buttonWidth));
+        steady.setBounds (lower.removeFromLeft (buttonWidth));
+        longTerm.setBounds (lower.removeFromRight (buttonWidth));
 
         const auto amountWidth = juce::roundToInt (controls.getHeight() * 1.1f);
         const auto others = static_cast<int> (knobOrder.size()) - 1;

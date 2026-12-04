@@ -47,6 +47,7 @@ namespace unfurl
         bool autoGain = false;        // match the processed signal's loudness to the input's
         bool delta = false;           // hear only what Unfurl changes: output minus dry
         bool steadyLevel = false;     // keep the level over seconds, not frame by frame (no cross-band pumping)
+        bool longTermMatch = false;   // trim slowly so the balance over seconds lands where Amount says
     };
 
     /** The whole of Unfurl's processing for up to two channels: stereo encoding, the adaptive

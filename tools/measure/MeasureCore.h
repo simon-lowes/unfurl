@@ -35,9 +35,14 @@ namespace unfurl::measure
     /** How far a long-term spectrum's shape is from the target: the RMS, over bands between
         40 Hz and 16 kHz, of target minus measured after taking out their median difference
         (level doesn't count, only shape). Bands more than 30 dB short of the target are left
-        out, as the engine leaves them (they are essentially empty). In dB. */
+        out, as the engine leaves them (they are essentially empty). In dB.
+
+        Which bands are left out is decided on scoredFromDb when given (pass the unprocessed
+        source's spectrum), so every render of a source is scored on the same bands; otherwise
+        on bandsDb itself, where processing that moves a band across the 30 dB line changes
+        which bands count. */
     double targetError (const std::vector<double>& bandsDb, const std::vector<double>& targetDb,
-                        const std::vector<float>& centresHz);
+                        const std::vector<float>& centresHz, const std::vector<double>* scoredFromDb = nullptr);
 
     /** THD+N of a steady sine at a known frequency, in dB relative to the fundamental: least-
         squares fit of the sine (and DC) over the signal, residual RMS over fitted RMS. */
