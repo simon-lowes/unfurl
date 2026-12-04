@@ -91,6 +91,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     unfurl::UnfurlProcessor p;
     p.state().getParameter (unfurl::ids::delta)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::focusLow)->setValueNotifyingHost (0.7f);
+    p.state().getParameter (unfurl::ids::steadyLevel)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -100,6 +101,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::delta)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::focusLow)->load(), WithinAbs (20.0, 1.0e-3));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::stereo)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::steadyLevel)->load(), WithinAbs (0.0, 1.0e-6));
 }
 
 TEST_CASE ("Damaged or foreign state is ignored, not trusted", "[state]")
@@ -265,6 +267,8 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::speedFine, -0.4f }, { unfurl::ids::quality, 2.0f }, { unfurl::ids::stereo, 2.0f },
         { unfurl::ids::focusLow, 80.0f }, { unfurl::ids::focusHigh, 12000.0f }, { unfurl::ids::mix, 0.8f },
         { unfurl::ids::output, -2.0f }, { unfurl::ids::autoGain, 1.0f }, { unfurl::ids::delta, 0.0f },
+        // Added after the first beta: absent from its sessions, so it loads off (as they played).
+        { unfurl::ids::steadyLevel, 0.0f },
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -316,6 +320,7 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE_THAT (engineAfter (unfurl::ids::output, -6.0f).outputDb, WithinAbs (-6.0, 1.0e-4));
     REQUIRE (engineAfter (unfurl::ids::autoGain, 1.0f).autoGain);
     REQUIRE (engineAfter (unfurl::ids::delta, 1.0f).delta);
+    REQUIRE (engineAfter (unfurl::ids::steadyLevel, 1.0f).steadyLevel);
 
     // Focus high stays at least half an octave above Focus low.
     engineAfter (unfurl::ids::focusHigh, 600.0f);

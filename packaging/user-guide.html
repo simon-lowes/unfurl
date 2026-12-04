@@ -217,13 +217,19 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <td>On, off</td>
 <td>Off</td>
 </tr>
+<tr class="odd">
+<td>Steady</td>
+<td>Unfurl keeps your overall level where it was while it rebalances. With Steady off it does that moment by moment, so a loud kick or bass note that it turns down also nudges every other band up for that moment. With Steady on it keeps the level over a second or two instead, so the top end stays put under a kick. Called <em>Steady level</em> in your host. Off plays exactly as earlier betas did.</td>
+<td>On, off</td>
+<td>Off</td>
+</tr>
 </tbody>
 </table>
 <p>Double-click a knob to put it back to its default, or click its value and type a new one.</p>
 <p>Every control but Quality can be automated, and everything (including the A/B slots, the preset’s name and the window size) is saved with your session. Bypassing Unfurl in your host keeps it in time with everything else.</p>
 <h1 id="presets-ab-and-undo">Presets, A/B and undo</h1>
 <p>The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. <strong>&lt;</strong> and <strong>&gt;</strong> step through the factory presets; <strong>Save</strong> saves the current settings as a preset of your own (they live in <code>Documents/Unfurl/Presets</code>; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.</p>
-<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus and Mix. It leaves how you’re working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
+<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix and Steady. It leaves how you’re working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
 <p><strong>A</strong> and <strong>B</strong> are two complete sets of settings: set one up, click <strong>B</strong>, change things, and flip between them to compare. <strong>A &gt; B</strong> (or <strong>B &gt; A</strong>) copies the one you’re on to the other.</p>
 <p><strong>Undo</strong> and <strong>Redo</strong> step through the changes you make in Unfurl’s window (each knob move, preset and A/B flip is one step); your host’s automation is never part of it. Cmd-Z and Cmd-Shift-Z (Ctrl-Z and Ctrl-Y on Windows) do the same while Unfurl’s window has keyboard focus, but many hosts keep those keys for their own undo, so the buttons are the sure way.</p>
 <p>Drag the bottom-right corner to resize the window.</p>
@@ -232,6 +238,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <li>On a mix bus, start with Amount around 30–40 %, Speed Slow and Stereo Linked.</li>
 <li>On a vocal, try a little Presence and Squash with Character around the middle to calm harsh syllables.</li>
 <li>On drums, Squash at a firmer Character tames ringing hits in their own range without pumping the rest.</li>
+<li>If cymbals or the top of a mix seem to lift with each kick or bass note, especially at Speed Fast, turn on Steady.</li>
 <li>If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.</li>
 <li>Use Low latency while recording, and switch to Normal or High for mixing.</li>
 </ul>

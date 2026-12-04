@@ -35,7 +35,9 @@ namespace unfurl
         knob (ids::focusHigh)->slider.setTooltip ("Unfurl leaves everything above this alone.");
 
         for (auto [button, id, tip] : { std::tuple { &autoGain, ids::autoGain, "Match the processed loudness to the input's, so you compare tone, not level." },
-                                        std::tuple { &delta, ids::delta, "Hear only what Unfurl changes." } })
+                                        std::tuple { &delta, ids::delta, "Hear only what Unfurl changes." },
+                                        std::tuple { &steady, ids::steadyLevel, "Keep the overall level steady over a second or two rather than moment by moment, "
+                                                                                "so a kick or a bass note can't lift the top end with it. Off: as before." } })
         {
             button->setClickingTogglesState (true);
             button->setTooltip (tip);
@@ -44,6 +46,7 @@ namespace unfurl
 
         autoGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::autoGain, autoGain);
         deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
+        steadyAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::steadyLevel, steady);
         quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
                             "Changing it while playing leaves a short gap.");
 
@@ -326,10 +329,12 @@ namespace unfurl
         placeChoice (bottomRow.removeFromLeft (116), speed, speedLabel);
 
         auto switches = bottomRow.reduced (4, 4);
-        const auto buttonHeight = juce::jmin (26, (switches.getHeight() - 4) / 2);
+        const auto buttonHeight = juce::jmin (26, (switches.getHeight() - 8) / 3);
         autoGain.setBounds (switches.removeFromTop (buttonHeight));
         switches.removeFromTop (4);
         delta.setBounds (switches.removeFromTop (buttonHeight));
+        switches.removeFromTop (4);
+        steady.setBounds (switches.removeFromTop (buttonHeight));
 
         const auto amountWidth = juce::roundToInt (controls.getHeight() * 1.1f);
         const auto others = static_cast<int> (knobOrder.size()) - 1;

@@ -103,6 +103,19 @@ TEST_CASE ("Every knob drives its parameter", "[editor]")
     }
 }
 
+TEST_CASE ("The Steady switch drives its parameter and starts off", "[editor][steady]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.steadyButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::steadyLevel), WithinAbs (0.0, 1.0e-6));
+
+    editor.steadyButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (editor.steadyButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::steadyLevel), WithinAbs (1.0, 1.0e-6));
+}
+
 TEST_CASE ("Dragging a target handle sets its parameter and the handle follows", "[editor][handles]")
 {
     unfurl::UnfurlProcessor processor;

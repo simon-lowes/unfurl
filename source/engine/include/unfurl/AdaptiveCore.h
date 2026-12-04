@@ -29,6 +29,11 @@ namespace unfurl
         void setFocus (float lowHz, float highHz) noexcept;
         const std::vector<float>& focusWeights() const noexcept { return focus; }
         void setAmount (float amount) noexcept { gainComputer.setAmount (amount); }
+
+        /** Steady level: the power-keeping offset follows the signal over steadyLevelSeconds
+            rather than frame by frame (GainComputer). Off by default, as before. */
+        static constexpr float steadyLevelSeconds = 1.5f;
+        void setSteadyLevel (bool steady) noexcept;
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
 
         void beginFrame() noexcept { analysis.clear(); }
@@ -60,5 +65,6 @@ namespace unfurl
 
         std::vector<float> frameDb, combinedDb, binGainsDb, binGainsLinear, focus;
         float focusLow = 0.0f, focusHigh = 0.0f;
+        double framesPerSecond = 100.0;
     };
 } // namespace unfurl

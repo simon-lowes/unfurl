@@ -29,6 +29,7 @@ namespace unfurl
         inline constexpr auto output = "output";
         inline constexpr auto autoGain = "autoGain";
         inline constexpr auto delta = "delta";
+        inline constexpr auto steadyLevel = "steadyLevel";   // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -69,5 +70,6 @@ namespace unfurl
         std::atomic<float>* output;
         std::atomic<float>* autoGain;
         std::atomic<float>* delta;
+        std::atomic<float>* steadyLevel;
     };
 } // namespace unfurl

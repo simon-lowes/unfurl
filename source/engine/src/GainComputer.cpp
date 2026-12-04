@@ -13,12 +13,16 @@ namespace unfurl
         gains.assign (numBands, 0.0f);
         deviation.assign (numBands, 0.0f);
         scratch.assign (numBands, 0.0f);
+        heldMakeUp = 0.0;
+        makeUpPrimed = false;
     }
 
     void GainComputer::reset() noexcept
     {
         std::fill (gains.begin(), gains.end(), 0.0f);
         std::fill (deviation.begin(), deviation.end(), 0.0f);
+        heldMakeUp = 0.0;
+        makeUpPrimed = false;
     }
 
     void GainComputer::setFocusWeights (const float* weights) noexcept
@@ -100,6 +104,20 @@ namespace unfurl
                     break;
 
                 makeUp -= f / slope;
+            }
+
+            // Steady level: the offset follows the power over seconds, not frame by frame.
+            // The first offset after a reset is taken as it is.
+            if (levelSmoothing > 0.0f)
+            {
+                heldMakeUp = makeUpPrimed ? makeUp + static_cast<double> (levelSmoothing) * (heldMakeUp - makeUp) : makeUp;
+                makeUpPrimed = true;
+                makeUp = heldMakeUp;
+            }
+            else
+            {
+                heldMakeUp = makeUp;
+                makeUpPrimed = true;
             }
 
             for (std::size_t b = 0; b < bands; ++b)

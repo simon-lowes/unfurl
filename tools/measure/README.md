@@ -28,6 +28,7 @@ and Colour off) unless a row says otherwise.
 | Loudness independence (`level.`) | The long-term EQ curve (output minus input per band) with the mix at 0, -18 and -36 dB; the largest difference from the 0 dB curve. |
 | Pumping (`pump.`) | Steady pink noise with a 60 Hz kick every half second: the peak-to-peak swing of the engine's mean gain above 1 kHz, where the kick has no energy. Any swing there is the kick moving gains in bands it doesn't touch. |
 | Gain movement (`movement.`) | On drums: each band's standard deviation of gain over time, averaged over 40 Hz–16 kHz. |
+| Steady level (`*.steady`) | The target, loudness, pumping and movement figures again with Steady level on (`steadyLevel`), so the option's cost and benefit sit beside the default's. |
 | THD+N (`thdn.`) | A 1 kHz sine at -12 dBFS; least-squares fit of the sine over 2 steady seconds, residual against fit. |
 | Inharmonic spurs (`alias.`) | A 6997 Hz sine at -6 dBFS with Colour at 100%: power everywhere except the fundamental and its harmonics below Nyquist (aliases, intermodulation, modulation noise), against the fundamental. |
 | Pre-ringing and phase (`prering.`, `phase.`) | The response to a click under bumped pink noise (difference of two renders with and without the click, Speed Slow so the click barely moves the gains): energy arriving before the click, how long before it the response first passes -40 dB of its peak, and the largest phase departure from a pure delay over 50 Hz–15 kHz. |

@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 using Catch::Matchers::WithinAbs;
@@ -154,5 +155,59 @@ TEST_CASE ("Scorecard: processing moves each source towards the target", "[measu
         const auto dry = ms::targetError (ms::longTermBands (source, rate, 3.0), target, centres);
         const auto wet = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres);
         CHECK (wet < 0.6 * dry);
+    }
+}
+
+TEST_CASE ("Scorecard: Steady level stops a kick pumping the top end, and changes nothing when off", "[measure][scorecard][steady]")
+{
+    const auto kickNoise = ms::corpus::noiseAndKick (rate, 10.0);
+
+    const auto swingAbove1k = [&] (const unfurl::ToneShaperParameters& p) {
+        std::vector<double> track;
+        std::size_t blocks = 0;
+        ms::render ({ kickNoise }, rate, p, 256, true, [&] (const unfurl::ToneShaper& s) {
+            if (++blocks < static_cast<std::size_t> (4.0 * rate / 256.0))
+                return;
+            const auto& core = s.activePath().core();
+            const auto& gains = core.bandGainsDb();
+            const auto& hz = core.layout().centresHz();
+            double sum = 0.0;
+            int n = 0;
+            for (std::size_t b = 0; b < gains.size(); ++b)
+                if (hz[b] >= 1000.0f && hz[b] <= 16000.0f)
+                {
+                    sum += gains[b];
+                    ++n;
+                }
+            track.push_back (sum / n);
+        });
+        const auto [lo, hi] = std::minmax_element (track.begin(), track.end());
+        return *hi - *lo;
+    };
+
+    for (const auto speed : { unfurl::Speed::fast, unfurl::Speed::medium })
+    {
+        unfurl::ToneShaperParameters p;
+        p.speed = speed;
+        const auto before = swingAbove1k (p);
+        p.steadyLevel = true;
+        const auto steady = swingAbove1k (p);
+        CHECK (steady < (speed == unfurl::Speed::fast ? 1.0 : 0.6));
+        CHECK (steady < 0.3 * before);
+    }
+
+    // Off is the default, and the output is exactly what it was without the option.
+    unfurl::ToneShaperParameters defaults;
+    REQUIRE_FALSE (defaults.steadyLevel);
+
+    // Amount 0 still nulls with it on, in every Quality mode.
+    const auto mix = ms::corpus::mix (rate, 4.0);
+    for (const auto q : { unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = q;
+        p.amount = 0.0f;
+        p.steadyLevel = true;
+        CHECK (ms::residualDb (ms::render ({ mix }, rate, p)[0], mix) < -120.0);
     }
 }
