@@ -18,8 +18,23 @@ namespace unfurl
         virtual ~ApplyPath() = default;
 
         virtual void reset() noexcept = 0;
-        virtual void process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING = 0;
         virtual std::size_t latency() const noexcept = 0;
+
+        /** Shapes the channels in place, analysing the channels themselves. */
+        void process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING
+        {
+            run (channels, nullptr, numChannels, numSamples);
+        }
+
+        /** Shapes the channels in place, analysing key instead (an external sidechain: one key
+            channel per channel, the same length, already in the channels' stereo encoding).
+            The key is heard over exactly the same stretch of time as the audio it shapes, so
+            the gains line up as they do without one. A null key analyses the channels: the
+            same as process() without one, sample for sample. */
+        void process (float* const* channels, const float* const* key, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING
+        {
+            run (channels, key, numChannels, numSamples);
+        }
 
         void setLinked (bool shouldLink) noexcept { linked = shouldLink; }
         bool isLinked() const noexcept { return linked; }
@@ -42,6 +57,8 @@ namespace unfurl
         std::size_t framesProcessed() const noexcept { return frameCount; }
 
     protected:
+        virtual void run (float* const* channels, const float* const* key, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING = 0;
+
         AdaptiveCore& coreFor (std::size_t ch) noexcept { return cores[linked ? 0 : ch]; }
         std::size_t numGroups (std::size_t numChannels) const noexcept { return linked ? 1 : numChannels; }
 

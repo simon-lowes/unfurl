@@ -63,7 +63,10 @@ namespace unfurl
                                         std::tuple { &captured, ids::useCaptured, "Aim at the balance you captured (Capture) instead of the Target choice. "
                                                                                   "Turns on by itself when a capture finishes. Off: the Target choice, as before." },
                                         std::tuple { &fullReach, ids::fullReach, "With Long-term on: let the long-term balance use the whole boost and cut range, so "
-                                                                                 "Amount 100% gets much closer to the target. Does nothing while Long-term is off. Off: as before." } })
+                                                                                 "Amount 100% gets much closer to the target. Does nothing while Long-term is off. Off: as before." },
+                                        std::tuple { &sidechain, ids::sidechain, "Listen to the sidechain input instead: another track's balance sets the EQ this one gets, "
+                                                                                 "and Capture learns from it, so a reference can be captured without routing it through. "
+                                                                                 "Route a track to Unfurl's sidechain in your DAW; with nothing routed, Unfurl hears its own input. Off: as before." } })
         {
             button->setClickingTogglesState (true);
             button->setTooltip (tip);
@@ -76,6 +79,7 @@ namespace unfurl
         longTermAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::longTermMatch, longTerm);
         capturedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::useCaptured, captured);
         fullReachAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::fullReach, fullReach);
+        sidechainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::sidechain, sidechain);
         // Full reach refines Long-term match: dim it while that is off (it can still be set).
         longTerm.onStateChange = [this] { fullReach.setAlpha (longTerm.getToggleState() ? 1.0f : 0.5f); };
         longTerm.onStateChange();
@@ -367,6 +371,8 @@ namespace unfurl
             phaseLabel.setBounds (strip.removeFromRight (48));
             strip.removeFromRight (12);
             fullReach.setBounds (strip.removeFromRight (84));
+            strip.removeFromRight (8);
+            sidechain.setBounds (strip.removeFromRight (84));
         }
 
         spectrum.setBounds (area.reduced (0, 2));

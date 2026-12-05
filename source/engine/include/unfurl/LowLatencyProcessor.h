@@ -20,14 +20,13 @@ namespace unfurl
         void prepare (double sampleRate, std::size_t fftSize, const BandLayout::Config& bands = {});
         void reset() noexcept override;
 
-        void process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING override;
-
         std::size_t latency() const noexcept override { return 0; }
 
         const FilterBankDesign& filterDesign() const noexcept { return design; }
         const FilterBankChannel& filters (std::size_t ch) const noexcept { return banks[ch]; }
 
     private:
+        void run (float* const* channels, const float* const* key, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING override;
         void analyseFrame (std::size_t numChannels) noexcept;
 
         std::unique_ptr<Fft> fft;

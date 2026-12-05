@@ -61,6 +61,7 @@ namespace unfurl
         bool fullReach = false;       // with longTermMatch: its trim may use the whole boost/cut range
         Phase phase = Phase::linear;  // Normal and High only
         bool capturing = false;       // listen to the input and learn the Captured target from it (see ToneShaper)
+        bool sidechain = false;       // analyse (and capture from) the key given to process(), not the input
     };
 
     /** The whole of Unfurl's processing for up to two channels: stereo encoding, the adaptive
@@ -92,7 +93,18 @@ namespace unfurl
         void setParameters (const ToneShaperParameters& parameters) noexcept;
         const ToneShaperParameters& parameters() const noexcept { return params; }
 
-        void process (float* const* channels, int numChannels, int numSamples) noexcept UNFURL_NONBLOCKING;
+        /** Processes the channels in place. key, when given with keyChannels above 0 and
+            parameters().sidechain on, is an external sidechain: the analysis (and Capture)
+            hears it instead of the input, and the gains it sets shape the input. One key
+            channel feeds both of a stereo input; a stereo key is averaged for a mono one. The
+            key goes through the same stereo encoding as the input (M/S modes analyse its mid
+            and side). With the switch off, or no key, the key is ignored and the output is
+            sample for sample what it is without one. */
+        void process (float* const* channels, int numChannels, int numSamples,
+                      const float* const* key = nullptr, int keyChannels = 0) noexcept UNFURL_NONBLOCKING;
+
+        /** Whether the last process() call analysed a key (the switch on and a key given). */
+        bool isKeyed() const noexcept { return keyedNow; }
 
         /** The latency of the current quality, in samples. */
         int latencySamples() const noexcept;
@@ -126,11 +138,16 @@ namespace unfurl
         std::size_t capturedCount = 0, captureSerial = 0;
         bool wasCapturing = false;
         std::vector<float> captureMono;
-        void listen (float* const* block, std::size_t chans, int n) noexcept;
+        void listen (const float* const* block, std::size_t chans, int n) noexcept;
+
+        // The sidechain, copied into the input's channel layout and stereo encoding.
+        std::array<std::vector<float>, maxChannels> keyCopy;
+        bool keyedNow = false;
+        void prepareKey (const float* const* key, std::size_t keyChans, int offset, std::size_t chans, int n, float** into) noexcept;
 
         void encode (float* const* block, std::size_t chans, int n) noexcept;
         void decode (float* const* block, std::size_t chans, int n) noexcept;
-        void applyPath (float* const* block, std::size_t chans, int n) noexcept;
+        void applyPath (float* const* block, const float* const* key, std::size_t chans, int n) noexcept;
         void configurePaths() noexcept;
         void applyStructure() noexcept;
         bool structureMatches() const noexcept { return params.quality == activeQuality && params.stereo == stereo; }

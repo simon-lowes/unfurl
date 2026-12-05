@@ -48,6 +48,7 @@ TEST_CASE ("The plugin accepts mono and stereo, matched in and out", "[plugin]")
     juce::AudioProcessor::BusesLayout layout;
 
     layout.inputBuses.add (juce::AudioChannelSet::stereo());
+    layout.inputBuses.add (juce::AudioChannelSet::disabled());   // the sidechain, off
     layout.outputBuses.add (juce::AudioChannelSet::stereo());
     REQUIRE (processor.checkBusesLayoutSupported (layout));
 
@@ -57,6 +58,71 @@ TEST_CASE ("The plugin accepts mono and stereo, matched in and out", "[plugin]")
 
     layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
     REQUIRE_FALSE (processor.checkBusesLayoutSupported (layout));
+}
+
+TEST_CASE ("The sidechain input is off by default and may be mono or stereo", "[plugin][sidechain]")
+{
+    unfurl::UnfurlProcessor processor;
+    REQUIRE (processor.getBusCount (true) == 2);
+    REQUIRE_FALSE (processor.getBus (true, 1)->isEnabled());
+    REQUIRE (processor.getTotalNumInputChannels() == 2);
+
+    juce::AudioProcessor::BusesLayout layout;
+    layout.inputBuses.add (juce::AudioChannelSet::stereo());
+    layout.inputBuses.add (juce::AudioChannelSet::stereo());
+    layout.outputBuses.add (juce::AudioChannelSet::stereo());
+    REQUIRE (processor.checkBusesLayoutSupported (layout));
+
+    layout.inputBuses.getReference (1) = juce::AudioChannelSet::mono();
+    REQUIRE (processor.checkBusesLayoutSupported (layout));
+
+    layout.inputBuses.getReference (0) = juce::AudioChannelSet::mono();
+    layout.outputBuses.getReference (0) = juce::AudioChannelSet::mono();
+    layout.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+    REQUIRE (processor.checkBusesLayoutSupported (layout));
+
+    layout.inputBuses.getReference (1) = juce::AudioChannelSet::create5point1();
+    REQUIRE_FALSE (processor.checkBusesLayoutSupported (layout));
+}
+
+TEST_CASE ("The sidechain is heard only with the Sidechain switch on", "[plugin][sidechain][audio]")
+{
+    // Main (pink) on channels 0-1, sidechain (white) on 2-3, as a host lays them out.
+    const auto render = [] (bool busOn, bool switchOn)
+    {
+        unfurl::UnfurlProcessor processor;
+        if (busOn)
+        {
+            juce::AudioProcessor::BusesLayout layout;
+            layout.inputBuses.add (juce::AudioChannelSet::stereo());
+            layout.inputBuses.add (juce::AudioChannelSet::stereo());
+            layout.outputBuses.add (juce::AudioChannelSet::stereo());
+            REQUIRE (processor.setBusesLayout (layout));
+        }
+
+        setParameter (processor, unfurl::ids::amount, 1.0f);
+        setParameter (processor, unfurl::ids::sidechain, switchOn ? 1.0f : 0.0f);
+        processor.setRateAndBufferSizeDetails (48000.0, 512);
+        processor.prepareToPlay (48000.0, 512);
+
+        const auto samples = 48000;
+        auto buffer = noiseBuffer (busOn ? 4 : 2, samples, 21);
+        if (busOn)
+            for (int ch = 2; ch < 4; ++ch)
+            {
+                const auto white = testing::whiteNoise (static_cast<std::size_t> (samples), 40u + static_cast<unsigned> (ch), 0.2f);
+                buffer.copyFrom (ch, 0, white.data(), samples);
+            }
+
+        processInBlocks (processor, buffer, 512);
+        std::vector<float> left (buffer.getReadPointer (0), buffer.getReadPointer (0) + samples);
+        return left;
+    };
+
+    const auto noBus = render (false, false);
+    REQUIRE (render (true, false) == noBus);   // routed but switched off: as before
+    REQUIRE (render (false, true) == noBus);   // switched on, nothing routed: its own input
+    REQUIRE (render (true, true) != noBus);    // both: the key sets the gains
 }
 
 TEST_CASE ("Every parameter but Quality is automatable and has a sensible default", "[plugin][parameters]")

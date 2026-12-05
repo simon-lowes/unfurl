@@ -35,6 +35,7 @@ namespace unfurl
         inline constexpr auto phase = "phase";                 // added after the first beta
         inline constexpr auto fullReach = "fullReach";         // added after the first beta
         inline constexpr auto useCaptured = "useCaptured";     // added after the first beta
+        inline constexpr auto sidechain = "sidechain";         // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -81,5 +82,6 @@ namespace unfurl
         std::atomic<float>* phase;
         std::atomic<float>* fullReach;
         std::atomic<float>* useCaptured;
+        std::atomic<float>* sidechain;
     };
 } // namespace unfurl

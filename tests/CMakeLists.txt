@@ -13,6 +13,7 @@ add_executable(unfurl_tests
     OversamplerTests.cpp
     PhaseTests.cpp
     ProgrammeTests.cpp
+    SidechainTests.cpp
     SpectralProcessorTests.cpp
     SquashTests.cpp
     StabilityTests.cpp

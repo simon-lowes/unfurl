@@ -6,7 +6,10 @@ namespace unfurl
     UnfurlProcessor::UnfurlProcessor()
         : AudioProcessor (BusesProperties()
                               .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                              .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                              .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                              // Off until the host or the user turns it on: a session from
+                              // before it existed loads with the same layout it had.
+                              .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
           // No undo manager here: the history records only the interface's own changes,
           // never the host's automation (UndoHistory).
           parameters (*this, nullptr, "Unfurl", createParameterLayout()),
@@ -148,15 +151,29 @@ namespace unfurl
         if (in != out)
             return false;
 
-        return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
+        if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
+            return false;
+
+        // The sidechain: off, mono or stereo, whatever the main layout.
+        if (layouts.inputBuses.size() > 1)
+        {
+            const auto& key = layouts.getChannelSet (true, 1);
+            return key.isDisabled() || key == juce::AudioChannelSet::mono() || key == juce::AudioChannelSet::stereo();
+        }
+
+        return true;
     }
 
-    void UnfurlProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+    void UnfurlProcessor::processBlock (juce::AudioBuffer<float>& whole, juce::MidiBuffer&)
     {
         juce::ScopedNoDenormals noDenormals;
 
         for (auto ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-            buffer.clear (ch, 0, buffer.getNumSamples());
+            whole.clear (ch, 0, whole.getNumSamples());
+
+        // The main bus is shaped; the sidechain bus (when the host has it on) is only heard.
+        auto buffer = getBusBuffer (whole, true, 0);
+        const auto key = sidechainBuffer (whole);
 
         applyParameters();
 
@@ -174,17 +191,29 @@ namespace unfurl
         }
 
         exchangeCapturedTarget();
-        shaper.process (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
+        shaper.process (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples(),
+                        key.getArrayOfReadPointers(), key.getNumChannels());
         exchangeCapturedTarget();
         publishDisplay();
     }
 
-    void UnfurlProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+    juce::AudioBuffer<float> UnfurlProcessor::sidechainBuffer (juce::AudioBuffer<float>& whole)
+    {
+        if (getBusCount (true) < 2 || ! getBus (true, 1)->isEnabled())
+            return {};
+
+        return getBusBuffer (whole, true, 1);
+    }
+
+    void UnfurlProcessor::processBlockBypassed (juce::AudioBuffer<float>& whole, juce::MidiBuffer&)
     {
         juce::ScopedNoDenormals noDenormals;
 
         for (auto ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-            buffer.clear (ch, 0, buffer.getNumSamples());
+            whole.clear (ch, 0, whole.getNumSamples());
+
+        auto buffer = getBusBuffer (whole, true, 0);
+        const auto key = sidechainBuffer (whole);
 
         applyParameters();
         const auto channels = juce::jmin (buffer.getNumChannels(), bypassScratch.getNumChannels());
@@ -211,8 +240,12 @@ namespace unfurl
 
             // The engine hears the input too (its output unused), so its analysis and delays
             // are current when the bypass ends.
+            const float* keyBlock[2] {};
+            for (int ch = 0; ch < juce::jmin (2, key.getNumChannels()); ++ch)
+                keyBlock[ch] = key.getReadPointer (ch, start);
+
             exchangeCapturedTarget();
-            shaper.process (scratch, channels, n);
+            shaper.process (scratch, channels, n, keyBlock, juce::jmin (2, key.getNumChannels()));
             exchangeCapturedTarget();
         }
 

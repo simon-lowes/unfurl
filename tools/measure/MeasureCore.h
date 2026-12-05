@@ -21,10 +21,12 @@ namespace unfurl::measure
     /** Renders channels through a ToneShaper with these parameters, in blocks, and returns the
         output with the reported latency taken out (so it lines up with the input). If
         compensate is false the raw output is returned instead, as long as the input. A
-        captured target, if given, is set as a session load would (ToneShaper::setCapturedTarget). */
+        captured target, if given, is set as a session load would (ToneShaper::setCapturedTarget).
+        A key, if given, goes to the sidechain input (heard only with parameters.sidechain on);
+        it is padded with silence or cut to the input's length. */
     Channels render (const Channels& input, double sampleRate, const ToneShaperParameters& parameters,
                      int blockSize = 256, bool compensate = true, const BlockProbe& probe = {},
-                     const std::vector<TargetCurve::Point>& capturedTarget = {});
+                     const std::vector<TargetCurve::Point>& capturedTarget = {}, const Channels* key = nullptr);
 
     /** Long-term band levels (dB density, the engine's 32 ERB bands at a 4096-point analysis),
         power averaged over every frame after skipSeconds. */
@@ -35,8 +37,10 @@ namespace unfurl::measure
     std::vector<double> targetBands (double sampleRate, const TargetHandles& handles = {}, TargetProfile profile = TargetProfile::universal);
 
     /** The curve the plug-in's Capture learns from a reference: the reference played through a
-        ToneShaper with capturing on, then capturing turned off. Empty if it was too short. */
-    std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate);
+        ToneShaper with capturing on, then capturing turned off. Empty if it was too short.
+        With a source, the source is the input and the reference reaches Unfurl through the
+        sidechain (Sidechain on), as a reference on another track would. */
+    std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate, const Signal* source = nullptr);
 
     /** How far a long-term spectrum's shape is from the target: the RMS, over bands between
         40 Hz and 16 kHz, of target minus measured after taking out their median difference

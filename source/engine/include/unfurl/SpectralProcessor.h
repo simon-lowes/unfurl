@@ -29,8 +29,6 @@ namespace unfurl
         void prepare (double sampleRate, std::size_t fftSize, const BandLayout::Config& bands = {});
         void reset() noexcept override;
 
-        void process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING override;
-
         std::size_t latency() const noexcept override { return size; }
 
         void setMinimumPhase (bool shouldUseMinimumPhase) noexcept { minimumPhase = shouldUseMinimumPhase; }
@@ -38,13 +36,15 @@ namespace unfurl
         std::size_t fftSize() const noexcept { return size; }
 
     private:
+        void run (float* const* channels, const float* const* key, std::size_t numChannels, std::size_t numSamples) noexcept UNFURL_NONBLOCKING override;
         void processFrame (std::size_t numChannels) noexcept;
         void makeMinimumPhase (const std::vector<float>& gainsDb, std::vector<float>& complexGains) noexcept;
 
         std::unique_ptr<Fft> fft;
 
-        std::vector<float> hann, sqrtHann, raw, windowed;
-        std::array<std::vector<float>, maxChannels> inRing, outRing, spectrum;
+        std::vector<float> hann, sqrtHann, raw, rawKey, windowed;
+        // keyRing holds what is analysed: the input itself, or the key when there is one.
+        std::array<std::vector<float>, maxChannels> inRing, keyRing, outRing, spectrum;
         std::vector<float> analysisSpectrum;
 
         // Minimum phase: the cepstrum's work buffers and each group's complex gains.
