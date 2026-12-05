@@ -145,6 +145,18 @@ TEST_CASE ("The Full reach switch drives its parameter, starts off and is dimmed
     REQUIRE (editor.fullReachButton().getAlpha() > 0.99f);
 }
 
+TEST_CASE ("The Sidechain switch drives its parameter and starts off", "[editor][sidechain]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.sidechainButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::sidechain), WithinAbs (0.0, 1.0e-6));
+
+    editor.sidechainButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::sidechain), WithinAbs (1.0, 1.0e-6));
+}
+
 TEST_CASE ("The Target choice drives its parameter, starts at Universal and reaches the engine", "[editor][profile]")
 {
     unfurl::UnfurlProcessor processor;

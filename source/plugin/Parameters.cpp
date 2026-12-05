@@ -158,6 +158,9 @@ namespace unfurl
         // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
         // the Target parameter's steps (and any automation of it) stay as they were.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::useCaptured, version }, "Captured target", false));
+        // Off analyses the input, as before; on with nothing routed to the sidechain input
+        // (or the host offering none) analyses the input too.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::sidechain, version }, "Sidechain", false));
         return layout;
     }
 
@@ -185,7 +188,8 @@ namespace unfurl
           targetProfile (state.getRawParameterValue (ids::targetProfile)),
           phase (state.getRawParameterValue (ids::phase)),
           fullReach (state.getRawParameterValue (ids::fullReach)),
-          useCaptured (state.getRawParameterValue (ids::useCaptured))
+          useCaptured (state.getRawParameterValue (ids::useCaptured)),
+          sidechain (state.getRawParameterValue (ids::sidechain))
     {
     }
 
@@ -213,6 +217,7 @@ namespace unfurl
         p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
         p.phase = phase->load (std::memory_order_relaxed) > 0.5f ? Phase::minimum : Phase::linear;
         p.fullReach = fullReach->load (std::memory_order_relaxed) > 0.5f;
+        p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
         if (useCaptured->load (std::memory_order_relaxed) > 0.5f)
             p.profile = TargetProfile::captured;
         return p;

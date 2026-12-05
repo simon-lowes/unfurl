@@ -35,6 +35,7 @@ namespace unfurl
             dryDelay[ch].prepare (high.latency());
             passDelay[ch].prepare (high.latency());
             dry[ch].assign (static_cast<std::size_t> (maxBlock), 0.0f);
+            keyCopy[ch].assign (static_cast<std::size_t> (maxBlock), 0.0f);
 
             for (auto* k : { &dryWeighting[ch], &wetWeighting[ch] })
             {
@@ -169,7 +170,7 @@ namespace unfurl
         deltaBlend.setTarget (p.delta ? 1.0f : 0.0f);
     }
 
-    void ToneShaper::listen (float* const* block, std::size_t chans, int n) noexcept
+    void ToneShaper::listen (const float* const* block, std::size_t chans, int n) noexcept
     {
         if (params.capturing && ! wasCapturing)
             capture.start();
@@ -226,6 +227,25 @@ namespace unfurl
         return count;
     }
 
+    void ToneShaper::prepareKey (const float* const* key, std::size_t keyChans, int offset, std::size_t chans, int n, float** into) noexcept
+    {
+        // Channel for channel; a mono key feeds both channels; a stereo key for a mono input
+        // is averaged. Non-finite samples become silence, as the input's do.
+        for (std::size_t ch = 0; ch < chans; ++ch)
+        {
+            auto* out = keyCopy[ch].data();
+            into[ch] = out;
+
+            for (int i = 0; i < n; ++i)
+            {
+                const auto j = offset + i;
+                const auto x = keyChans >= chans ? (chans == 1 && keyChans == 2 ? 0.5f * (key[0][j] + key[1][j]) : key[ch][j])
+                                                 : key[0][j];
+                out[i] = std::isfinite (x) ? x : 0.0f;
+            }
+        }
+    }
+
     void ToneShaper::encode (float* const* block, std::size_t chans, int n) noexcept
     {
         if (chans < 2 || stereo == StereoMode::linked || stereo == StereoMode::leftRight)
@@ -252,13 +272,13 @@ namespace unfurl
         }
     }
 
-    void ToneShaper::applyPath (float* const* block, std::size_t chans, int n) noexcept
+    void ToneShaper::applyPath (float* const* block, const float* const* key, std::size_t chans, int n) noexcept
     {
         const auto samples = static_cast<std::size_t> (n);
 
         if (chans < 2 || (stereo != StereoMode::midOnly && stereo != StereoMode::sideOnly))
         {
-            active->process (block, chans, samples);
+            active->process (block, key, chans, samples);
             return;
         }
 
@@ -266,7 +286,8 @@ namespace unfurl
         const auto shaped = stereo == StereoMode::midOnly ? 0u : 1u;
         const auto passed = 1u - shaped;
         float* one[] = { block[shaped] };
-        active->process (one, 1, samples);
+        const float* oneKey[] = { key != nullptr ? key[shaped] : nullptr };
+        active->process (one, key != nullptr ? oneKey : nullptr, 1, samples);
 
         for (std::size_t i = 0; i < samples; ++i)
             block[passed][i] = passDelay[passed].process (block[passed][i]);
@@ -305,9 +326,11 @@ namespace unfurl
         return 1.0f;
     }
 
-    void ToneShaper::process (float* const* channels, int numChannels, int numSamples) noexcept
+    void ToneShaper::process (float* const* channels, int numChannels, int numSamples, const float* const* key, int keyChannels) noexcept
     {
         const auto chans = std::min (static_cast<std::size_t> (std::max (numChannels, 0)), maxChannels);
+        const auto keyChans = std::min (static_cast<std::size_t> (std::max (keyChannels, 0)), maxChannels);
+        keyedNow = params.sidechain && key != nullptr && keyChans > 0 && chans > 0;
         auto done = 0;
 
         if (numSamples > 0)
@@ -348,9 +371,18 @@ namespace unfurl
                     d[static_cast<std::size_t> (i)] = dryDelay[ch].process (block[ch][i]);
             }
 
-            listen (block, chans, n);
+            float* keyBlock[maxChannels] {};
+            if (keyedNow)
+                prepareKey (key, keyChans, done, chans, n, keyBlock);
+
+            // Capture hears what the analysis hears: the key when there is one.
+            listen (keyedNow ? keyBlock : block, chans, n);
             encode (block, chans, n);
-            applyPath (block, chans, n);
+
+            if (keyedNow)
+                encode (keyBlock, chans, n);
+
+            applyPath (block, keyedNow ? keyBlock : nullptr, chans, n);
             decode (block, chans, n);
 
             float* dryBlock[maxChannels] {};

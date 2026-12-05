@@ -104,7 +104,7 @@ namespace unfurl::measure
 
     Channels render (const Channels& input, double sampleRate, const ToneShaperParameters& parameters,
                      int blockSize, bool compensate, const BlockProbe& probe,
-                     const std::vector<TargetCurve::Point>& capturedTarget)
+                     const std::vector<TargetCurve::Point>& capturedTarget, const Channels* key)
     {
         const auto chans = input.size();
         const auto length = chans > 0 ? input[0].size() : 0;
@@ -121,14 +121,26 @@ namespace unfurl::measure
         for (std::size_t c = 0; c < chans; ++c)
             std::copy (input[c].begin(), input[c].end(), out[c].begin());
 
+        Channels keyed;
+        if (key != nullptr)
+            for (const auto& k : *key)
+            {
+                keyed.emplace_back (total, 0.0f);
+                std::copy_n (k.begin(), std::min (k.size(), total), keyed.back().begin());
+            }
+
         std::vector<float*> pointers (chans);
+        std::vector<const float*> keyPointers (keyed.size());
         for (std::size_t start = 0; start < total; start += static_cast<std::size_t> (blockSize))
         {
             const auto n = std::min (static_cast<std::size_t> (blockSize), total - start);
             for (std::size_t c = 0; c < chans; ++c)
                 pointers[c] = out[c].data() + start;
+            for (std::size_t c = 0; c < keyed.size(); ++c)
+                keyPointers[c] = keyed[c].data() + start;
 
-            shaper.process (pointers.data(), static_cast<int> (chans), static_cast<int> (n));
+            shaper.process (pointers.data(), static_cast<int> (chans), static_cast<int> (n),
+                            keyed.empty() ? nullptr : keyPointers.data(), static_cast<int> (keyed.size()));
 
             if (probe)
                 probe (shaper);
@@ -189,22 +201,35 @@ namespace unfurl::measure
         return { target.bandsDb().begin(), target.bandsDb().end() };
     }
 
-    std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate)
+    std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate, const Signal* source)
     {
         constexpr int block = 512;
         ToneShaper shaper;
         shaper.prepare (sampleRate, block, 1);
         ToneShaperParameters p;
         p.capturing = true;
+        p.sidechain = source != nullptr;
         shaper.setParameters (p);
 
         Signal buffer (block);
         for (std::size_t i = 0; i < reference.size(); i += block)
         {
             const auto n = std::min<std::size_t> (block, reference.size() - i);
-            std::copy_n (reference.begin() + static_cast<std::ptrdiff_t> (i), n, buffer.begin());
+            const float* key[] { reference.data() + i };
+            if (source != nullptr)
+            {
+                // The source plays through; the reference arrives on the sidechain.
+                std::fill (buffer.begin(), buffer.end(), 0.0f);
+                if (i < source->size())
+                    std::copy_n (source->begin() + static_cast<std::ptrdiff_t> (i), std::min (n, source->size() - i), buffer.begin());
+            }
+            else
+            {
+                std::copy_n (reference.begin() + static_cast<std::ptrdiff_t> (i), n, buffer.begin());
+            }
+
             float* io[] { buffer.data() };
-            shaper.process (io, 1, static_cast<int> (n));
+            shaper.process (io, 1, static_cast<int> (n), source != nullptr ? key : nullptr, source != nullptr ? 1 : 0);
         }
 
         p.capturing = false;
@@ -703,6 +728,64 @@ namespace unfurl::measure
             add ("capture.mean.reduction100", "Share of the error against the reference removed by the Captured target at Amount 100% (mean of the pairs)", 100.0 * (1.0 - fullMean / dryMean), "%");
             add ("capture.mean.reduction100.longterm.fullreach", "Share of the error against the reference removed at Amount 100%, Long-term match and Full reach (mean of the pairs)", 100.0 * (1.0 - reachMean / dryMean), "%");
             add ("capture.mean.reachable100.longterm.fullreach", "Share of the reachable error against the reference removed at Amount 100%, Long-term match and Full reach (mean of the pairs)", 100.0 * (dryMean - reachMean) / (dryMean - floorMean), "%");
+
+            // The same, the reference captured from the sidechain while the source plays
+            // (no routing the reference through Unfurl's input).
+            double keyedFullMean = 0.0, keyedReachMean = 0.0, curveDiff = 0.0;
+            for (auto& pr : pairs)
+            {
+                const auto inlineCurve = captureCurve (pr.reference, rate);
+                const auto curve = captureCurve (pr.reference, rate, &pr.source);
+                for (std::size_t i = 0; i < std::min (curve.size(), inlineCurve.size()); ++i)
+                    curveDiff = std::max (curveDiff, static_cast<double> (std::abs (curve[i].db - inlineCurve[i].db)));
+                if (curve.size() != inlineCurve.size())
+                    curveDiff = 999.0;
+
+                const auto referenceBands = longTermBands (pr.reference, rate, settle);
+                const auto dryBands = longTermBands (pr.source, rate, settle);
+                auto p = defaults();
+                p.amount = 1.0f;
+                p.profile = TargetProfile::captured;
+                keyedFullMean += targetError (longTermBands (render ({ pr.source }, rate, p, 256, true, {}, curve)[0], rate, settle), referenceBands, centres, &dryBands);
+                p.longTermMatch = true;
+                p.fullReach = true;
+                keyedReachMean += targetError (longTermBands (render ({ pr.source }, rate, p, 256, true, {}, curve)[0], rate, settle), referenceBands, centres, &dryBands);
+            }
+
+            add ("capture.mean.reduction100.sidechain", "Share of the error against the reference removed at Amount 100%, reference captured from the sidechain while the source plays (mean of the pairs)", 100.0 * (1.0 - keyedFullMean / dryMean), "%");
+            add ("capture.mean.reduction100.longterm.fullreach.sidechain", "Share of the error against the reference removed at Amount 100%, Long-term match and Full reach, reference captured from the sidechain (mean of the pairs)", 100.0 * (1.0 - keyedReachMean / dryMean), "%");
+            add ("capture.sidechain.curvediff", "Largest difference between a curve captured from the sidechain and the same reference captured as the input", curveDiff, "dB");
+        }
+
+        // 1c. Sidechain: with a key, the gains are the key's (as if it were the input), the
+        // audio shaped is the input, and a key with the switch off changes nothing.
+        {
+            const auto mainSignal = corpus::mix (rate, quick ? 4.0 : 8.0);
+            const Channels key { corpus::vocal (rate, quick ? 4.0 : 8.0) };
+
+            for (const auto q : { Quality::lowLatency, Quality::normal, Quality::high })
+            {
+                const std::string name = q == Quality::lowLatency ? "lowlat" : q == Quality::normal ? "normal" : "high";
+                const std::string label = q == Quality::lowLatency ? "Low latency" : q == Quality::normal ? "Normal" : "High";
+                auto p = defaults (q);
+                p.amount = 1.0f;
+
+                std::vector<std::vector<float>> asInput, keyed;
+                render (key, rate, p, 256, true, [&] (const ToneShaper& s) { asInput.push_back (s.activePath().core (0).bandGainsDb()); });
+                p.sidechain = true;
+                render ({ mainSignal }, rate, p, 256, true, [&] (const ToneShaper& s) { keyed.push_back (s.activePath().core (0).bandGainsDb()); }, {}, &key);
+
+                double worst = asInput.size() == keyed.size() ? 0.0 : 999.0;
+                for (std::size_t f = 0; f < std::min (asInput.size(), keyed.size()); ++f)
+                    for (std::size_t b = 0; b < asInput[f].size(); ++b)
+                        worst = std::max (worst, static_cast<double> (std::abs (asInput[f][b] - keyed[f][b])));
+                add ("sidechain.gains.maxdiff." + name, "Largest band-gain difference between a keyed engine and the key heard as the input, " + label, worst, "dB");
+
+                p.sidechain = false;
+                const auto plain = render ({ mainSignal }, rate, p)[0];
+                add ("sidechain.null.off." + name, "Null of a key routed with Sidechain off against no key, " + label,
+                     residualDb (render ({ mainSignal }, rate, p, 256, true, {}, {}, &key)[0], plain), "dB");
+            }
         }
 
         // 2. Loudness independence: the long-term change at three input levels.
@@ -960,6 +1043,14 @@ namespace unfurl::measure
             render (stereo, rate, p, 512);
             const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
             add ("cpu.normal.capturing", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, while Capture listens", 100.0 * elapsed / cpuSeconds, "%");
+
+            // With a stereo key on the sidechain, Normal.
+            p.capturing = false;
+            p.sidechain = true;
+            const auto keyedStart = std::chrono::steady_clock::now();
+            render (stereo, rate, p, 512, true, {}, {}, &stereo);
+            const auto keyedElapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - keyedStart).count();
+            add ("cpu.normal.sidechain", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, with a stereo sidechain", 100.0 * keyedElapsed / cpuSeconds, "%");
         }
 
         return out;

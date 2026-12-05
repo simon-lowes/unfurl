@@ -52,21 +52,23 @@ namespace unfurl
         sinceHop = 0;
     }
 
-    void LowLatencyProcessor::process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept
+    void LowLatencyProcessor::run (float* const* channels, const float* const* key, std::size_t numChannels, std::size_t numSamples) noexcept
     {
         numChannels = std::min (numChannels, maxChannels);
         std::size_t done = 0;
 
         while (done < numSamples)
         {
-            // Up to the next frame: feed the analysis ring, then filter that stretch.
+            // Up to the next frame: feed the analysis ring (the key when there is one), then
+            // filter that stretch.
             const auto n = std::min (numSamples - done, hop - sinceHop);
 
             for (std::size_t ch = 0; ch < numChannels; ++ch)
             {
                 auto& r = ring[ch];
+                const auto* heard = key != nullptr ? key[ch] : channels[ch];
                 for (std::size_t i = 0; i < n; ++i)
-                    r[(pos + i) % size] = channels[ch][done + i];
+                    r[(pos + i) % size] = heard[done + i];
 
                 banks[ch].process (channels[ch] + done, n);
             }

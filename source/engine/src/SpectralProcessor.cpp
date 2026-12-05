@@ -31,6 +31,7 @@ namespace unfurl
             c.prepare (sampleRate, size, bands, hann.data());
 
         raw.assign (size, 0.0f);
+        rawKey.assign (size, 0.0f);
         windowed.assign (size, 0.0f);
         analysisSpectrum.assign (size + 2, 0.0f);
         logMagnitude.assign (size + 2, 0.0f);
@@ -39,6 +40,7 @@ namespace unfurl
         for (std::size_t ch = 0; ch < maxChannels; ++ch)
         {
             inRing[ch].assign (size, 0.0f);
+            keyRing[ch].assign (size, 0.0f);
             outRing[ch].assign (size, 0.0f);
             spectrum[ch].assign (size + 2, 0.0f);
             complexGains[ch].assign (size + 2, 0.0f);
@@ -55,6 +57,7 @@ namespace unfurl
         for (std::size_t ch = 0; ch < maxChannels; ++ch)
         {
             std::fill (inRing[ch].begin(), inRing[ch].end(), 0.0f);
+            std::fill (keyRing[ch].begin(), keyRing[ch].end(), 0.0f);
             std::fill (outRing[ch].begin(), outRing[ch].end(), 0.0f);
         }
 
@@ -62,7 +65,7 @@ namespace unfurl
         sinceHop = 0;
     }
 
-    void SpectralProcessor::process (float* const* channels, std::size_t numChannels, std::size_t numSamples) noexcept
+    void SpectralProcessor::run (float* const* channels, const float* const* key, std::size_t numChannels, std::size_t numSamples) noexcept
     {
         numChannels = std::min (numChannels, maxChannels);
 
@@ -74,6 +77,7 @@ namespace unfurl
                 auto& in = inRing[ch];
                 auto& out = outRing[ch];
                 in[pos] = channels[ch][i];
+                keyRing[ch][pos] = key != nullptr ? key[ch][i] : in[pos];
                 channels[ch][i] = out[pos];
                 out[pos] = 0.0f;
             }
@@ -99,14 +103,20 @@ namespace unfurl
 
         for (std::size_t ch = 0; ch < numChannels; ++ch)
         {
-            // Unwrap the ring: the oldest sample is at pos.
-            const auto& in = inRing[ch];
-            const auto first = size - pos;
-            std::copy (in.begin() + static_cast<std::ptrdiff_t> (pos), in.end(), raw.begin());
-            std::copy (in.begin(), in.begin() + static_cast<std::ptrdiff_t> (pos), raw.begin() + static_cast<std::ptrdiff_t> (first));
+            // Unwrap the rings: the oldest sample is at pos. The analysis hears the key ring
+            // (the input itself without a key), over the same stretch as the audio shaped.
+            const auto unwrap = [this] (const std::vector<float>& ring, std::vector<float>& into)
+            {
+                const auto first = size - pos;
+                std::copy (ring.begin() + static_cast<std::ptrdiff_t> (pos), ring.end(), into.begin());
+                std::copy (ring.begin(), ring.begin() + static_cast<std::ptrdiff_t> (pos), into.begin() + static_cast<std::ptrdiff_t> (first));
+            };
+
+            unwrap (inRing[ch], raw);
+            unwrap (keyRing[ch], rawKey);
 
             for (std::size_t i = 0; i < size; ++i)
-                windowed[i] = raw[i] * hann[i];
+                windowed[i] = rawKey[i] * hann[i];
 
             fft->forward (windowed.data(), analysisSpectrum.data());
             coreFor (ch).addSpectrum (analysisSpectrum.data(), analysisWeight);

@@ -102,6 +102,8 @@ namespace unfurl
         void timerCallback() override { updateLatency(); syncCapturedTarget(); }
         void applyParameters() noexcept;
         void publishDisplay() noexcept;
+        /** The sidechain bus's channels, or none when the host has it off. */
+        juce::AudioBuffer<float> sidechainBuffer (juce::AudioBuffer<float>& whole);
 
         juce::AudioProcessorValueTreeState parameters;
         UndoHistory history { *this };
