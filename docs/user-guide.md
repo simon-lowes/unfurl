@@ -74,6 +74,7 @@ The four dots on the target are its handles: **Weight** (low end), **Body** (low
 | Mix | Blend of the processed and the original signal. | 0–100 % | 100 % |
 | Output | Output level. | ±24 dB | 0 dB |
 | Quality | Low latency: no delay at all, filters do the work (for tracking and live use). Normal: spectral processing, a little latency (about 43 ms at 48 kHz). High: finer resolution, twice the latency. Your host compensates the latency automatically. Changing Quality while playing leaves a short gap while the new setting fills, and some hosts only take the new latency after you stop and start playback. Quality can't be automated. | Low latency, Normal, High | Normal |
+| Phase | How Normal and High apply their EQ. Linear: no phase shift at all, but a correction rings faintly for a moment just before a sharp hit as well as after it. Minimum: the same EQ curve with no ringing before a hit, and a small phase shift instead (like an analogue or ordinary digital EQ). Same latency either way. Low latency always works like Minimum, whatever this says. It sits above the display, left of Target. Linear plays exactly as earlier betas did. | Linear, Minimum | Linear |
 | Stereo | Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched. Changing it while playing leaves a short gap. | | Linked |
 | Auto gain | Matches the processed loudness to the input's, so A/B comparisons are about tone. | On, off | Off |
 | Delta | Plays only what Unfurl changes (the output minus the original). Add the original back and you get the output exactly. | On, off | Off |
@@ -88,7 +89,7 @@ Every control but Quality can be automated, and everything (including the A/B sl
 
 The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. **<** and **>** step through the factory presets; **Save** saves the current settings as a preset of your own (they live in `Documents/Unfurl/Presets`; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.
 
-A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term and Target. It leaves how you're working as it is: Quality (and so the latency), Stereo, Output, Auto gain and Delta. Your own presets restore everything.
+A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term and Target. It leaves how you're working as it is: Quality (and so the latency), Phase, Stereo, Output, Auto gain and Delta. Your own presets restore everything.
 
 **A** and **B** are two complete sets of settings: set one up, click **B**, change things, and flip between them to compare. **A > B** (or **B > A**) copies the one you're on to the other.
 
@@ -106,6 +107,7 @@ Drag the bottom-right corner to resize the window.
 - On a lone vocal or bass part, try Target Vocal or Bass: Universal is shaped for full-range material.
 - If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.
 - Use Low latency while recording, and switch to Normal or High for mixing.
+- On drums or plucked parts in Normal or High, try Phase Minimum if you want nothing ahead of each hit.
 
 ## What to try
 

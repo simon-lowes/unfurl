@@ -78,6 +78,22 @@ namespace unfurl::measure
 
         constexpr Quality allQualities[] { Quality::lowLatency, Quality::normal, Quality::high };
 
+        // The artefact and CPU figures per Quality mode, and again for the phase option where
+        // it applies (Low latency is minimum phase whatever Phase says).
+        struct Variant { Quality quality; Phase phase; };
+        constexpr Variant allVariants[] { { Quality::lowLatency, Phase::linear }, { Quality::normal, Phase::linear }, { Quality::high, Phase::linear },
+                                          { Quality::normal, Phase::minimum }, { Quality::high, Phase::minimum } };
+
+        std::string variantName (Variant v)
+        {
+            return std::string (qualityName (v.quality)) + (v.phase == Phase::minimum ? ".minphase" : "");
+        }
+
+        std::string variantLabel (Variant v)
+        {
+            return std::string (qualityLabel (v.quality)) + (v.phase == Phase::minimum ? ", minimum phase" : "");
+        }
+
         ToneShaperParameters defaults (Quality q = Quality::normal)
         {
             ToneShaperParameters p;
@@ -733,13 +749,21 @@ namespace unfurl::measure
             auto clicked = noise;
             const auto clickAt = static_cast<std::size_t> (6.0 * rate);
             clicked[clickAt] += 1.0f;
+            // A click 20 dB down barely moves the analysis, so what arrives before it is the
+            // filter's own ringing rather than the gains reacting to the click (a frame's
+            // gains reach back over the whole frame, which is look-ahead in any mode that
+            // waits for the frame).
+            auto clickedSmall = noise;
+            clickedSmall[clickAt] += 0.1f;
 
             const auto mixDry = corpus::mix (rate, seconds);
 
-            for (const auto q : allQualities)
+            for (const auto& variant : allVariants)
             {
-                const std::string name = qualityName (q);
-                const std::string label = qualityLabel (q);
+                const auto q = variant.quality;
+                const auto defaults = [&] (Quality) { auto d = measure::defaults (q); d.phase = variant.phase; return d; };
+                const std::string name = variantName (variant);
+                const std::string label = variantLabel (variant);
 
                 auto p = defaults (q);
                 add ("thdn." + name, "THD+N, 1 kHz at -12 dBFS, " + label, thdPlusNoiseDb (lastPart (render ({ sine1k }, rate, p)[0]), 1000.0, rate), "dB");
@@ -761,6 +785,12 @@ namespace unfurl::measure
                 add ("prering.energy." + name, "Pre-ringing energy (share arriving before the click), " + label, imp.preRingEnergyDb, "dB");
                 add ("prering.ms." + name, "Pre-ringing length above -40 dB, " + label, imp.preRingMs, "ms");
                 add ("phase.max." + name, "Largest phase shift from a pure delay, 50 Hz-15 kHz, correcting a +6 dB bump, " + label, imp.maxPhaseDeg, "deg");
+
+                const auto c = render ({ clickedSmall }, rate, slow)[0];
+                for (std::size_t i = from; i < to; ++i)
+                    h[i - from] = c[i] - a[i];
+                add ("prering.filter." + name, "Pre-ringing energy of the filter alone (a click 20 dB down, which barely moves the gains), " + label,
+                     impulseFigures (h, clickAt - from, rate).preRingEnergyDb, "dB");
 
                 auto zero = defaults (q);
                 zero.amount = 0.0f;
@@ -789,15 +819,16 @@ namespace unfurl::measure
         {
             const auto cpuSeconds = quick ? 5.0 : 20.0;
             const Channels stereo { corpus::mix (rate, cpuSeconds), corpus::mix (rate, cpuSeconds) };
-            for (const auto q : allQualities)
+            for (const auto& variant : allVariants)
             {
-                auto p = defaults (q);
+                auto p = defaults (variant.quality);
+                p.phase = variant.phase;
                 p.squashDb = 6.0f;
                 p.colour = 0.3f;
                 const auto start = std::chrono::steady_clock::now();
                 render (stereo, rate, p, 512);
                 const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
-                add (std::string ("cpu.") + qualityName (q), std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), ") + qualityLabel (q),
+                add (std::string ("cpu.") + variantName (variant), std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), ") + variantLabel (variant),
                      100.0 * elapsed / cpuSeconds, "%");
             }
         }

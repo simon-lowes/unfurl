@@ -150,6 +150,9 @@ namespace unfurl
         // end only (TargetProfile's values are saved).
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::targetProfile, version }, "Target",
                                               juce::StringArray { "Universal", "Vocal", "Bass" }, 0));
+        // Linear is how Normal and High played before; Low latency ignores it.
+        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::phase, version }, "Phase",
+                                              juce::StringArray { "Linear", "Minimum" }, 0));
         return layout;
     }
 
@@ -174,7 +177,8 @@ namespace unfurl
           delta (state.getRawParameterValue (ids::delta)),
           steadyLevel (state.getRawParameterValue (ids::steadyLevel)),
           longTermMatch (state.getRawParameterValue (ids::longTermMatch)),
-          targetProfile (state.getRawParameterValue (ids::targetProfile))
+          targetProfile (state.getRawParameterValue (ids::targetProfile)),
+          phase (state.getRawParameterValue (ids::phase))
     {
     }
 
@@ -200,6 +204,7 @@ namespace unfurl
         p.steadyLevel = steadyLevel->load (std::memory_order_relaxed) > 0.5f;
         p.longTermMatch = longTermMatch->load (std::memory_order_relaxed) > 0.5f;
         p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
+        p.phase = phase->load (std::memory_order_relaxed) > 0.5f ? Phase::minimum : Phase::linear;
         return p;
     }
 } // namespace unfurl

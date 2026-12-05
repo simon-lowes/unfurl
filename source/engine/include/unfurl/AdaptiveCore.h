@@ -63,6 +63,7 @@ namespace unfurl
 
         /** Per-bin linear gains from the latest band gains. */
         const std::vector<float>& binGains() const noexcept { return binGainsLinear; }
+        const std::vector<float>& binGainsInDb() const noexcept { return binGainsDb; }
 
     private:
         BandLayout bands;

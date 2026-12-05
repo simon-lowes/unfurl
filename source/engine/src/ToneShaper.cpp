@@ -155,6 +155,9 @@ namespace unfurl
             sp->setLongTermMatch (p.longTermMatch);
         }
 
+        normal.setMinimumPhase (p.phase == Phase::minimum);
+        high.setMinimumPhase (p.phase == Phase::minimum);
+
         colour.setAmount (p.colour);
         mix.setTarget (std::clamp (p.mix, 0.0f, 1.0f));
         output.setTarget (dbToGain (p.outputDb));

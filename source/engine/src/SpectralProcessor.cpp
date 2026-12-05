@@ -33,12 +33,15 @@ namespace unfurl
         raw.assign (size, 0.0f);
         windowed.assign (size, 0.0f);
         analysisSpectrum.assign (size + 2, 0.0f);
+        logMagnitude.assign (size + 2, 0.0f);
+        cepstrum.assign (size, 0.0f);
 
         for (std::size_t ch = 0; ch < maxChannels; ++ch)
         {
             inRing[ch].assign (size, 0.0f);
             outRing[ch].assign (size, 0.0f);
             spectrum[ch].assign (size + 2, 0.0f);
+            complexGains[ch].assign (size + 2, 0.0f);
         }
 
         reset();
@@ -115,20 +118,40 @@ namespace unfurl
         }
 
         for (std::size_t g = 0; g < groups; ++g)
+        {
             cores[g].update();
+
+            if (minimumPhase)
+                makeMinimumPhase (cores[g].binGainsInDb(), complexGains[g]);
+        }
 
         // Square-root Hann twice is Hann, which overlap-adds to 2 at this hop.
         constexpr float overlapGain = 0.5f;
 
         for (std::size_t ch = 0; ch < numChannels; ++ch)
         {
-            const auto& gains = coreFor (ch).binGains();
             auto& s = spectrum[ch];
 
-            for (std::size_t k = 0; k < gains.size(); ++k)
+            if (minimumPhase)
             {
-                s[2 * k] *= gains[k];
-                s[2 * k + 1] *= gains[k];
+                const auto& g = complexGains[linked ? 0 : ch];
+
+                for (std::size_t k = 0; k <= size / 2; ++k)
+                {
+                    const auto re = s[2 * k], im = s[2 * k + 1];
+                    s[2 * k] = re * g[2 * k] - im * g[2 * k + 1];
+                    s[2 * k + 1] = re * g[2 * k + 1] + im * g[2 * k];
+                }
+            }
+            else
+            {
+                const auto& gains = coreFor (ch).binGains();
+
+                for (std::size_t k = 0; k < gains.size(); ++k)
+                {
+                    s[2 * k] *= gains[k];
+                    s[2 * k + 1] *= gains[k];
+                }
             }
 
             fft->inverse (s.data(), windowed.data());
@@ -144,5 +167,36 @@ namespace unfurl
         }
 
         ++frameCount;
+    }
+
+    void SpectralProcessor::makeMinimumPhase (const std::vector<float>& gainsDb, std::vector<float>& out) noexcept
+    {
+        // The real cepstrum of the log magnitude, folded onto positive quefrencies, is the
+        // log spectrum of the minimum-phase filter with that magnitude (Oppenheim and Schafer,
+        // "Discrete-Time Signal Processing", the homomorphic method).
+        constexpr float dbToNeper = 0.11512925464970229f; // ln (10) / 20
+        const auto bins = size / 2 + 1;
+
+        for (std::size_t k = 0; k < bins; ++k)
+        {
+            logMagnitude[2 * k] = gainsDb[k] * dbToNeper;
+            logMagnitude[2 * k + 1] = 0.0f;
+        }
+
+        fft->inverse (logMagnitude.data(), cepstrum.data());
+
+        for (std::size_t n = 1; n < size / 2; ++n)
+            cepstrum[n] *= 2.0f;
+        std::fill (cepstrum.begin() + static_cast<std::ptrdiff_t> (size / 2 + 1), cepstrum.end(), 0.0f);
+
+        fft->forward (cepstrum.data(), logMagnitude.data());
+
+        for (std::size_t k = 0; k < bins; ++k)
+        {
+            const auto magnitude = std::exp (logMagnitude[2 * k]);
+            const auto phase = logMagnitude[2 * k + 1];
+            out[2 * k] = magnitude * std::cos (phase);
+            out[2 * k + 1] = magnitude * std::sin (phase);
+        }
     }
 } // namespace unfurl

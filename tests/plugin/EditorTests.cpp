@@ -148,6 +148,26 @@ TEST_CASE ("The Target choice drives its parameter, starts at Universal and reac
     REQUIRE (editor.targetBox().getWidth() > 0);
 }
 
+TEST_CASE ("The Phase choice drives its parameter, starts at Linear and reaches the engine", "[editor][phase]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE (editor.phaseBox().getSelectedItemIndex() == 0);
+    REQUIRE (editor.phaseBox().getText() == "Linear");
+    REQUIRE_THAT (value (processor, unfurl::ids::phase), WithinAbs (0.0, 1.0e-6));
+
+    editor.phaseBox().setSelectedItemIndex (1, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::phase), WithinAbs (1.0, 1.0e-6));
+
+    unfurl::ParameterReader reader (processor.state());
+    REQUIRE (reader.read().phase == unfurl::Phase::minimum);
+
+    REQUIRE (editor.phaseBox().isVisible());
+    REQUIRE (editor.phaseBox().getWidth() > 0);
+    REQUIRE_FALSE (editor.phaseBox().getBounds().intersects (editor.targetBox().getBounds()));
+}
+
 TEST_CASE ("Dragging a target handle sets its parameter and the handle follows", "[editor][handles]")
 {
     unfurl::UnfurlProcessor processor;
@@ -203,6 +223,7 @@ TEST_CASE ("Factory presets load their values, reset the rest, and keep how you'
     set (processor, unfurl::ids::output, 5.0f);
     set (processor, unfurl::ids::quality, 0.0f);
     set (processor, unfurl::ids::stereo, 2.0f);
+    set (processor, unfurl::ids::phase, 1.0f);
     set (processor, unfurl::ids::mix, 0.4f);
     const auto& factory = unfurl::PresetManager::factoryPresets();
     REQUIRE (factory.size() >= 8);
@@ -217,11 +238,12 @@ TEST_CASE ("Factory presets load their values, reset the rest, and keep how you'
         for (const auto& [id, v] : factory[static_cast<std::size_t> (i)].values)
             REQUIRE_THAT (value (processor, id), WithinAbs (v, 1.0e-3));
 
-        // Mix isn't in any preset, so it went back to 100 %; Output, Quality and Stereo stay.
+        // Mix isn't in any preset, so it went back to 100 %; Output, Quality, Phase and Stereo stay.
         REQUIRE_THAT (value (processor, unfurl::ids::mix), WithinAbs (1.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::output), WithinAbs (5.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::quality), WithinAbs (0.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::stereo), WithinAbs (2.0, 1.0e-3));
+        REQUIRE_THAT (value (processor, unfurl::ids::phase), WithinAbs (1.0, 1.0e-3));
     }
 }
 
