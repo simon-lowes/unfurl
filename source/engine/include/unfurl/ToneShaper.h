@@ -57,6 +57,7 @@ namespace unfurl
         bool delta = false;           // hear only what Unfurl changes: output minus dry
         bool steadyLevel = false;     // keep the level over seconds, not frame by frame (no cross-band pumping)
         bool longTermMatch = false;   // trim slowly so the balance over seconds lands where Amount says
+        bool fullReach = false;       // with longTermMatch: its trim may use the whole boost/cut range
         Phase phase = Phase::linear;  // Normal and High only
     };
 

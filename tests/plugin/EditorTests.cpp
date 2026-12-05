@@ -129,6 +129,22 @@ TEST_CASE ("The Long-term switch drives its parameter and starts off", "[editor]
     REQUIRE_THAT (value (processor, unfurl::ids::longTermMatch), WithinAbs (1.0, 1.0e-6));
 }
 
+TEST_CASE ("The Full reach switch drives its parameter, starts off and is dimmed while Long-term is off", "[editor][fullreach]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.fullReachButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::fullReach), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (editor.fullReachButton().getAlpha() < 1.0f);
+
+    editor.fullReachButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::fullReach), WithinAbs (1.0, 1.0e-6));
+
+    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (editor.fullReachButton().getAlpha() > 0.99f);
+}
+
 TEST_CASE ("The Target choice drives its parameter, starts at Universal and reaches the engine", "[editor][profile]")
 {
     unfurl::UnfurlProcessor processor;

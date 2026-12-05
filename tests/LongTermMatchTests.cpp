@@ -189,3 +189,35 @@ TEST_CASE ("Long-term match ignores non-finite frames and doesn't allocate", "[l
     for (auto t : m.trimDb())
         REQUIRE (std::isfinite (t));
 }
+
+TEST_CASE ("Long-term match with full reach may trim beyond maxTrimDb, within the guard", "[longterm][fullreach]")
+{
+    // Half the bands 20 dB louder than the other half against a flat target, and gains that
+    // did nothing: the aim cuts the loud half and lifts the quiet half, and the power-keeping
+    // offset puts the quiet half's change well past maxTrimDb. Only full reach may follow it.
+    const std::vector<float> target (numBands, -60.0f);
+    std::vector<float> levels (numBands, -60.0f);
+    for (std::size_t b = 0; b < numBands / 2; ++b)
+        levels[b] = -40.0f;
+    const std::vector<float> none (numBands, 0.0f);
+
+    const auto widestTrim = [&] (bool reach)
+    {
+        auto m = prepared (1.0f);
+        m.setFullReach (reach);
+        for (std::size_t i = 0; i < warmUpFrames() + 500; ++i)
+            m.process (levels.data(), none.data(), target.data());
+
+        auto widest = 0.0f;
+        for (auto t : m.trimDb())
+        {
+            REQUIRE (t <= unfurl::GainComputer::fullReachGuardDb);
+            REQUIRE (t >= -unfurl::GainComputer::fullReachGuardDb);
+            widest = std::max (widest, std::abs (t));
+        }
+        return widest;
+    };
+
+    CHECK (widestTrim (false) <= unfurl::LongTermMatch::maxTrimDb);
+    CHECK (widestTrim (true) > unfurl::LongTermMatch::maxTrimDb + 3.0f);
+}

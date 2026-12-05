@@ -74,7 +74,8 @@ namespace unfurl
             }
 
             const auto made = 10.0 * std::log10 (output[b] / input[b]);
-            trim[b] = std::clamp (static_cast<float> (wanted[b] - made), -maxTrimDb, maxTrimDb);
+            const auto limit = fullReach ? GainComputer::fullReachGuardDb : maxTrimDb;
+            trim[b] = std::clamp (static_cast<float> (wanted[b] - made), -limit, limit);
         }
     }
 } // namespace unfurl

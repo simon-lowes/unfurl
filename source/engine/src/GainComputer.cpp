@@ -12,6 +12,7 @@ namespace unfurl
         focus.assign (numBands, 1.0f);
         gains.assign (numBands, 0.0f);
         deviation.assign (numBands, 0.0f);
+        allowed.assign (numBands, 0.0f);
         scratch.assign (numBands, 0.0f);
         heldMakeUp = 0.0;
         makeUpPrimed = false;
@@ -63,9 +64,15 @@ namespace unfurl
 
             // Full boost up to 30 dB short of the target, none from 45 dB short: such a band
             // is essentially empty, and lifting it would only lift noise.
-            const auto allowedBoost = maxBoostDb * std::clamp ((45.0f - deviation[b]) / 15.0f, 0.0f, 1.0f);
-            gains[b] = std::clamp (amountValue * deviation[b], -maxCutDb, allowedBoost) * focus[b];
+            allowed[b] = maxBoostDb * std::clamp ((45.0f - deviation[b]) / 15.0f, 0.0f, 1.0f);
         }
+
+        // Full reach: the limits bound the shape, not the median-centred curve, so slide them
+        // to where the curve loses least to them (see slideLimits()).
+        const auto shift = fullReach ? slideLimits() : 0.0f;
+
+        for (std::size_t b = 0; b < bands; ++b)
+            gains[b] = std::clamp (amountValue * (deviation[b] - shift), -maxCutDb, allowed[b]) * focus[b];
 
         smoothAcrossBands();
 
@@ -120,9 +127,54 @@ namespace unfurl
                 makeUpPrimed = true;
             }
 
+            // The offset is level, not shape. By default the limits apply again after it (as
+            // earlier betas), which can take a whole side of the curve away: when the loud
+            // bands are cut the offset lifts everything, and the boosts hit the ceiling. With
+            // full reach the shape keeps its limits and only a wide guard applies.
+            const auto lowest = fullReach ? -fullReachGuardDb : -maxCutDb;
+            const auto highest = fullReach ? fullReachGuardDb : maxBoostDb;
+
             for (std::size_t b = 0; b < bands; ++b)
-                gains[b] = std::clamp (gains[b] + static_cast<float> (makeUp) * focus[b], -maxCutDb, maxBoostDb);
+                gains[b] = std::clamp (gains[b] + static_cast<float> (makeUp) * focus[b], lowest, highest);
         }
+    }
+
+    float GainComputer::slideLimits() const noexcept
+    {
+        // Choose the shift c that minimises, over the bands that aren't essentially empty,
+        // how far Amount x (deviation - c) falls outside [-maxCut, allowed], plus a small pull
+        // towards c = 0. When nothing would be clipped the answer is 0, exactly the median-
+        // centred curve; the cost is convex in c, so a bracketing search finds the minimum.
+        const auto bands = gains.size();
+        const auto a = std::max (amountValue, 1.0e-3f);
+
+        const auto cost = [&] (float c)
+        {
+            double total = 1.0e-3 * static_cast<double> (c) * static_cast<double> (c);
+            for (std::size_t b = 0; b < bands; ++b)
+            {
+                if (deviation[b] >= 30.0f || focus[b] <= 0.0f)
+                    continue;
+
+                const auto g = a * (deviation[b] - c);
+                const auto over = g > allowed[b] ? g - allowed[b] : g < -maxCutDb ? -maxCutDb - g : 0.0f;
+                total += static_cast<double> (focus[b]) * static_cast<double> (over) * static_cast<double> (over);
+            }
+            return total;
+        };
+
+        auto low = -(maxCutDb + maxBoostDb) / a, high = (maxCutDb + maxBoostDb) / a;
+
+        for (int i = 0; i < 60; ++i)
+        {
+            const auto m1 = low + (high - low) / 3.0f, m2 = high - (high - low) / 3.0f;
+            if (cost (m1) < cost (m2))
+                high = m2;
+            else
+                low = m1;
+        }
+
+        return 0.5f * (low + high);
     }
 
     void GainComputer::smoothAcrossBands() noexcept

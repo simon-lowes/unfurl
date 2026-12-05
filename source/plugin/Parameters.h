@@ -33,6 +33,7 @@ namespace unfurl
         inline constexpr auto longTermMatch = "longTermMatch"; // added after the first beta
         inline constexpr auto targetProfile = "targetProfile"; // added after the first beta
         inline constexpr auto phase = "phase";                 // added after the first beta
+        inline constexpr auto fullReach = "fullReach";         // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -77,5 +78,6 @@ namespace unfurl
         std::atomic<float>* longTermMatch;
         std::atomic<float>* targetProfile;
         std::atomic<float>* phase;
+        std::atomic<float>* fullReach;
     };
 } // namespace unfurl

@@ -246,3 +246,80 @@ TEST_CASE ("Level smoothing starts afresh after a reset", "[gain][steady]")
     for (std::size_t b = 0; b < 32; ++b)
         REQUIRE_THAT (smoothed.gainsDb()[b], WithinAbs (plain.gainsDb()[b], 1.0e-5));
 }
+
+TEST_CASE ("Full reach keeps the boost range when the loud bands are the ones cut", "[gain][fullreach]")
+{
+    // Eleven loud bands 10 dB above the target's shape, four quiet ones 8 dB below, the rest
+    // on it. The loud ones are cut, so the power-keeping offset lifts the whole curve; by
+    // default the limits then apply again and the quiet bands' boost hits the ceiling. With
+    // full reach the shape keeps its whole 18 dB and only the level moves.
+    const std::vector<float> target (32, 0.0f);
+    std::vector<float> measured (32, 0.0f);
+    for (std::size_t b = 0; b < 11; ++b)
+        measured[b] = 10.0f;
+    for (std::size_t b = 22; b < 26; ++b)
+        measured[b] = -8.0f;
+
+    const auto spanOf = [&] (bool reach)
+    {
+        unfurl::GainComputer gc;
+        prepare (gc);
+        gc.setAmount (1.0f);
+        gc.setFullReach (reach);
+        gc.process (measured.data(), target.data());
+        const auto [lo, hi] = std::minmax_element (gc.gainsDb().begin(), gc.gainsDb().end());
+        REQUIRE (*lo >= -unfurl::GainComputer::fullReachGuardDb);
+        REQUIRE (*hi <= unfurl::GainComputer::fullReachGuardDb);
+        if (reach) // the default clips after the offset, so only full reach keeps the power exactly
+            REQUIRE_THAT (powerChangeDb (measured, gc.gainsDb()), WithinAbs (0.0, 0.01));
+        return *hi - *lo;
+    };
+
+    const auto standard = spanOf (false), full = spanOf (true);
+    CHECK (full > standard + 3.0f);
+    CHECK (full <= unfurl::GainComputer::maxCutDb + unfurl::GainComputer::maxBoostDb + 1.0e-3f);
+}
+
+TEST_CASE ("Full reach changes nothing when no band reaches a limit", "[gain][fullreach]")
+{
+    const auto target = slope (32, -10.0f, -0.7f);
+    auto measured = target;
+    for (std::size_t b = 0; b < measured.size(); ++b)
+        measured[b] += 3.0f * std::sin (0.4f * static_cast<float> (b));
+
+    unfurl::GainComputer standard, full;
+    for (auto* gc : { &standard, &full })
+    {
+        prepare (*gc);
+        gc->setAmount (0.7f);
+    }
+    full.setFullReach (true);
+    standard.process (measured.data(), target.data());
+    full.process (measured.data(), target.data());
+
+    for (std::size_t b = 0; b < 32; ++b)
+        REQUIRE_THAT (full.gainsDb()[b], WithinAbs (standard.gainsDb()[b], 1.0e-3));
+}
+
+TEST_CASE ("Full reach slides the limits towards the side that needs them", "[gain][fullreach]")
+{
+    // Every band but four needs a cut of up to 20 dB below the median; four need a small lift.
+    // Centred on the median the cuts stop at 12 dB; slid, the curve uses the boost headroom
+    // the lifts don't need, so the deepest cut, relative to the lifted bands, goes further.
+    const std::vector<float> target (32, 0.0f);
+    std::vector<float> measured (32, 0.0f);
+    for (std::size_t b = 0; b < 32; ++b)
+        measured[b] = b < 12 ? 20.0f : b < 28 ? 0.0f : -2.0f;
+
+    const auto depthOf = [&] (bool reach)
+    {
+        unfurl::GainComputer gc;
+        prepare (gc);
+        gc.setAmount (1.0f);
+        gc.setFullReach (reach);
+        gc.process (measured.data(), target.data());
+        return gc.gainsDb()[30] - gc.gainsDb()[4];
+    };
+
+    CHECK (depthOf (true) > depthOf (false) + 3.0f);
+}

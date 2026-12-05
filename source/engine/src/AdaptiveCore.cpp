@@ -70,6 +70,15 @@ namespace unfurl
         longTermOn = on;
     }
 
+    void AdaptiveCore::setFullReach (bool on) noexcept
+    {
+        // Only the long-term trim gets the full range: the short-term gains keep theirs, so
+        // they move no more than before (given it too, they nearly doubled their movement on
+        // drums for no gain in the long-term balance).
+        fullReachOn = on;
+        longTerm.setFullReach (on);
+    }
+
     void AdaptiveCore::setFocus (float lowHz, float highHz) noexcept
     {
         if (lowHz == focusLow && highHz == focusHigh)
@@ -114,9 +123,13 @@ namespace unfurl
             if (analysed && follower.hasLevels())
                 longTerm.process (frameDb.data(), raw.data(), target.bandsDb().data());
 
+            // With full reach the gains already carry a power-keeping offset beyond the
+            // limits, so only the wide guard applies here too.
+            const auto lowest = fullReachOn ? -GainComputer::fullReachGuardDb : -GainComputer::maxCutDb;
+            const auto highest = fullReachOn ? GainComputer::fullReachGuardDb : GainComputer::maxBoostDb;
             const auto& trim = longTerm.trimDb();
             for (std::size_t b = 0; b < balanceDb.size(); ++b)
-                balanceDb[b] = std::clamp (raw[b] + trim[b] * focus[b], -GainComputer::maxCutDb, GainComputer::maxBoostDb);
+                balanceDb[b] = std::clamp (raw[b] + trim[b] * focus[b], lowest, highest);
         }
         else
         {

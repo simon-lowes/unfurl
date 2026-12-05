@@ -40,6 +40,12 @@ namespace unfurl
             where Amount says (LongTermMatch). Off by default, as before. */
         static constexpr double longTermSeconds = 6.0;
         void setLongTermMatch (bool on) noexcept;
+
+        /** Full reach, a refinement of Long-term match (it does nothing without it): the
+            long-term trim may use the whole boost and cut range, the limits bounding the
+            curve's shape (slid to where they clip least) rather than the curve after its
+            power-keeping offset (GainComputer::setFullReach()). Off by default, as before. */
+        void setFullReach (bool on) noexcept;
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
         void setProfile (TargetProfile profile) noexcept { if (profile != target.profile()) target.setProfile (profile); }
 
@@ -73,6 +79,7 @@ namespace unfurl
         GainComputer gainComputer;
         Squash squash;
         LongTermMatch longTerm;
+        bool fullReachOn = false;
         bool longTermOn = false;
 
         std::vector<float> frameDb, balanceDb, combinedDb, binGainsDb, binGainsLinear, focus;

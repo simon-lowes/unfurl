@@ -153,6 +153,7 @@ namespace unfurl
             sp->setFocus (p.focusLowHz, p.focusHighHz);
             sp->setSteadyLevel (p.steadyLevel);
             sp->setLongTermMatch (p.longTermMatch);
+            sp->setFullReach (p.fullReach);
         }
 
         normal.setMinimumPhase (p.phase == Phase::minimum);

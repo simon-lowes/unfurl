@@ -79,6 +79,7 @@ The four dots on the target are its handles: **Weight** (low end), **Body** (low
 | Auto gain | Matches the processed loudness to the input's, so A/B comparisons are about tone. | On, off | Off |
 | Delta | Plays only what Unfurl changes (the output minus the original). Add the original back and you get the output exactly. | On, off | Off |
 | Steady | Unfurl keeps your overall level where it was while it rebalances. With Steady off it does that moment by moment, so a loud kick or bass note that it turns down also nudges every other band up for that moment. With Steady on it keeps the level over a second or two instead, so the top end stays put under a kick. Called *Steady level* in your host. Off plays exactly as earlier betas did. | On, off | Off |
+| Full reach | Works with Long-term (it does nothing while Long-term is off). Unfurl lifts a band at most 9 dB and cuts one at most 12 dB against the others, and it keeps your overall level. Normally those limits are measured after the level is kept, so when Unfurl turns the loud bands down and lifts everything to make up for it, the quiet bands can't rise as far as they should. With Full reach on, Long-term may use the whole range however the level falls, so Amount 100 % gets much closer to the target. At Fast, a kick can move the top end a little more with it on; turn on Steady too if you hear that. Off plays exactly as earlier betas did. | On, off | Off |
 | Long-term | Unfurl works out its gains from the last moments of your audio, and it turns a band down hardest exactly when that band is loudest, so over a whole song the balance can end up short of (or past) where Amount aims. With Long-term on it also keeps track of your audio's balance over several seconds and trims its gains slowly so that, taken as a whole, the result lands where Amount says. It takes a few seconds to settle after you start playback. Called *Long-term match* in your host. Off plays exactly as earlier betas did. | On, off | Off |
 
 Double-click a knob to put it back to its default, or click its value and type a new one.
@@ -89,7 +90,7 @@ Every control but Quality can be automated, and everything (including the A/B sl
 
 The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. **<** and **>** step through the factory presets; **Save** saves the current settings as a preset of your own (they live in `Documents/Unfurl/Presets`; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.
 
-A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term and Target. It leaves how you're working as it is: Quality (and so the latency), Phase, Stereo, Output, Auto gain and Delta. Your own presets restore everything.
+A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term, Full reach and Target. It leaves how you're working as it is: Quality (and so the latency), Phase, Stereo, Output, Auto gain and Delta. Your own presets restore everything.
 
 **A** and **B** are two complete sets of settings: set one up, click **B**, change things, and flip between them to compare. **A > B** (or **B > A**) copies the one you're on to the other.
 
@@ -103,7 +104,7 @@ Drag the bottom-right corner to resize the window.
 - On a vocal, try a little Presence and Squash with Character around the middle to calm harsh syllables.
 - On drums, Squash at a firmer Character tames ringing hits in their own range without pumping the rest.
 - If cymbals or the top of a mix seem to lift with each kick or bass note, especially at Speed Fast, turn on Steady.
-- If Amount at 100 % seems to do no more than 50 % on drums or a full mix, turn on Long-term.
+- If Amount at 100 % seems to do no more than 50 % on drums or a full mix, turn on Long-term, and Full reach with it to go further.
 - On a lone vocal or bass part, try Target Vocal or Bass: Universal is shaped for full-range material.
 - If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.
 - Use Low latency while recording, and switch to Normal or High for mixing.

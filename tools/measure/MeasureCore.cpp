@@ -504,6 +504,7 @@ namespace unfurl::measure
             double longHalfMean = 0.0, longFullMean = 0.0, bothFullMean = 0.0;
             double profileDryMean = 0.0, profileHalfMean = 0.0, profileFullMean = 0.0, profileLongFullMean = 0.0;
             double floorMean = 0.0;
+            double reachBothFullMean = 0.0, reachLongHalfMean = 0.0, reachLongFullMean = 0.0, profileReachLongFullMean = 0.0;
             const auto floorOf = [&] (const std::vector<double>& dry, const std::vector<double>& aim)
             { return reachableFloor (dry, aim, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb); };
             for (auto& s : sources)
@@ -538,6 +539,22 @@ namespace unfurl::measure
                 longFullMean += longFull;
                 bothFullMean += bothFull;
 
+                // With Long-term match and Full reach (which refines Long-term match and does
+                // nothing without it).
+                p.longTermMatch = true;
+                p.fullReach = true;
+                const auto reachLongHalf = score (p);
+                p.amount = 1.0f;
+                const auto reachLongFull = score (p);
+                p.steadyLevel = true;
+                const auto reachBothFull = score (p);
+                p.steadyLevel = false;
+                p.fullReach = false;
+                p.longTermMatch = false;
+                reachLongHalfMean += reachLongHalf; reachLongFullMean += reachLongFull; reachBothFullMean += reachBothFull;
+                add (std::string ("target.") + s.id + ".amount50.longterm.fullreach", std::string ("Target error, ") + s.name + ", Amount 50%, Long-term match and Full reach", reachLongHalf, "dB RMS");
+                add (std::string ("target.") + s.id + ".amount100.longterm.fullreach", std::string ("Target error, ") + s.name + ", Amount 100%, Long-term match and Full reach", reachLongFull, "dB RMS");
+
                 add (std::string ("target.") + s.id + ".dry", std::string ("Target error, ") + s.name + ", unprocessed", dry, "dB RMS");
                 add (std::string ("target.") + s.id + ".amount50", std::string ("Target error, ") + s.name + ", Amount 50%", half, "dB RMS");
                 add (std::string ("target.") + s.id + ".amount100", std::string ("Target error, ") + s.name + ", Amount 100%", full, "dB RMS");
@@ -553,6 +570,7 @@ namespace unfurl::measure
                 if (s.profile == TargetProfile::universal)
                 {
                     profileDryMean += dry; profileHalfMean += half; profileFullMean += full; profileLongFullMean += longFull;
+                    profileReachLongFullMean += reachLongFull;
                     continue;
                 }
 
@@ -567,6 +585,9 @@ namespace unfurl::measure
                 const auto ownFull = scoreOwn (q);
                 q.longTermMatch = true;
                 const auto ownLongFull = scoreOwn (q);
+                q.fullReach = true;
+                const auto ownReachLongFull = scoreOwn (q);
+                profileReachLongFullMean += ownReachLongFull;
                 profileDryMean += ownDry; profileHalfMean += ownHalf; profileFullMean += ownFull; profileLongFullMean += ownLongFull;
 
                 add (std::string ("target.") + s.id + ".profile.floor", std::string ("Least error against its own profile any band gains within Unfurl's limits could leave, ") + s.name, floorOf (dryBands, own), "dB RMS");
@@ -574,6 +595,7 @@ namespace unfurl::measure
                 add (std::string ("target.") + s.id + ".profile.amount50", std::string ("Target error against its own profile, ") + s.name + ", Amount 50%", ownHalf, "dB RMS");
                 add (std::string ("target.") + s.id + ".profile.amount100", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%", ownFull, "dB RMS");
                 add (std::string ("target.") + s.id + ".profile.amount100.longterm", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match", ownLongFull, "dB RMS");
+                add (std::string ("target.") + s.id + ".profile.amount100.longterm.fullreach", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match and Full reach", ownReachLongFull, "dB RMS");
             }
 
             const auto n = static_cast<double> (sources.size());
@@ -593,18 +615,24 @@ namespace unfurl::measure
             add ("target.mean.reduction100.profile", "Share of the target error removed at Amount 100%, each source with its own profile (corpus mean)", 100.0 * (1.0 - profileFullMean / profileDryMean), "%");
             add ("target.mean.reduction50.profile", "Share of the target error removed at Amount 50%, each source with its own profile (corpus mean)", 100.0 * (1.0 - profileHalfMean / profileDryMean), "%");
             add ("target.mean.reduction100.profile.longterm", "Share of the target error removed at Amount 100%, each source with its own profile, Long-term match (corpus mean)", 100.0 * (1.0 - profileLongFullMean / profileDryMean), "%");
+            add ("target.mean.reduction50.longterm.fullreach", "Share of the target error removed at Amount 50%, Long-term match and Full reach (corpus mean)", 100.0 * (1.0 - reachLongHalfMean / dryMean), "%");
+            add ("target.mean.reduction100.longterm.fullreach", "Share of the target error removed at Amount 100%, Long-term match and Full reach (corpus mean)", 100.0 * (1.0 - reachLongFullMean / dryMean), "%");
+            add ("target.mean.reduction100.steady.longterm.fullreach", "Share of the target error removed at Amount 100%, Steady level, Long-term match and Full reach (corpus mean)", 100.0 * (1.0 - reachBothFullMean / dryMean), "%");
+            add ("target.mean.reachable100.longterm.fullreach", "Share of the reachable target error removed at Amount 100%, Long-term match and Full reach (corpus mean)", 100.0 * (dryMean - reachLongFullMean) / (dryMean - floorMean), "%");
+            add ("target.mean.reduction100.profile.longterm.fullreach", "Share of the target error removed at Amount 100%, each source with its own profile, Long-term match and Full reach (corpus mean)", 100.0 * (1.0 - profileReachLongFullMean / profileDryMean), "%");
             add ("target.mean.reduction100.steady.longterm", "Share of the target error removed at Amount 100%, Steady level and Long-term match (corpus mean)", 100.0 * (1.0 - bothFullMean / dryMean), "%");
         }
 
         // 2. Loudness independence: the long-term change at three input levels.
         {
             const auto mix = corpus::mix (rate, seconds);
-            struct LevelCase { const char* id; const char* suffix; float squash; bool steady; bool longTerm; };
+            struct LevelCase { const char* id; const char* suffix; float squash; bool steady; bool longTerm; bool reach = false; };
             const LevelCase levelCases[] {
                 { "level.default", "", 0.0f, false, false },
                 { "level.squash6", ", Squash 6 dB", 6.0f, false, false },
                 { "level.steady", ", Steady level", 0.0f, true, false },
                 { "level.longterm", ", Long-term match", 0.0f, false, true },
+                { "level.longterm.fullreach", ", Long-term match and Full reach", 0.0f, false, true, true },
             };
             for (const auto& lc : levelCases)
             {
@@ -613,6 +641,7 @@ namespace unfurl::measure
                 p.squashDb = squash;
                 p.steadyLevel = lc.steady;
                 p.longTermMatch = lc.longTerm;
+                p.fullReach = lc.reach;
                 std::vector<std::vector<double>> changes;
                 for (const auto levelDb : { 0.0f, -18.0f, -36.0f })
                 {
@@ -641,7 +670,7 @@ namespace unfurl::measure
         //    noise (pumping), and gain movement on drums.
         {
             const auto kickNoise = corpus::noiseAndKick (rate, seconds);
-            struct Case { const char* id; const char* what; Speed speed; float squash; bool steady; bool longTerm = false; };
+            struct Case { const char* id; const char* what; Speed speed; float squash; bool steady; bool longTerm = false; bool reach = false; };
             const Case cases[] {
                 { "pump.medium", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium)", Speed::medium, 0.0f, false },
                 { "pump.fast", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast)", Speed::fast, 0.0f, false },
@@ -652,6 +681,9 @@ namespace unfurl::measure
                 { "pump.medium.longterm", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Long-term match)", Speed::medium, 0.0f, false, true },
                 { "pump.fast.longterm", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast, Long-term match)", Speed::fast, 0.0f, false, true },
                 { "pump.medium.steady.longterm", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Steady level and Long-term match)", Speed::medium, 0.0f, true, true },
+                { "pump.medium.longterm.fullreach", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Long-term match and Full reach)", Speed::medium, 0.0f, false, true, true },
+                { "pump.fast.longterm.fullreach", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast, Long-term match and Full reach)", Speed::fast, 0.0f, false, true, true },
+                { "pump.medium.steady.longterm.fullreach", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Steady level, Long-term match and Full reach)", Speed::medium, 0.0f, true, true, true },
             };
 
             for (const auto& c : cases)
@@ -661,6 +693,7 @@ namespace unfurl::measure
                 p.squashDb = c.squash;
                 p.steadyLevel = c.steady;
                 p.longTermMatch = c.longTerm;
+                p.fullReach = c.reach;
                 std::vector<double> track;
                 std::size_t blocks = 0;
                 const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
@@ -688,8 +721,9 @@ namespace unfurl::measure
 
             const auto drums = corpus::drums (rate, seconds);
             // Default, Steady level, Long-term match.
-            struct Option { const char* suffix; const char* label; bool steady; bool longTerm; };
-            const Option options[] { { "", "", false, false }, { ".steady", ", Steady level", true, false }, { ".longterm", ", Long-term match", false, true } };
+            struct Option { const char* suffix; const char* label; bool steady; bool longTerm; bool reach = false; };
+            const Option options[] { { "", "", false, false }, { ".steady", ", Steady level", true, false }, { ".longterm", ", Long-term match", false, true },
+                                     { ".longterm.fullreach", ", Long-term match and Full reach", false, true, true } };
 
             for (const auto& option : options)
             for (const auto speed : { Speed::fast, Speed::medium })
@@ -698,6 +732,7 @@ namespace unfurl::measure
                 p.speed = speed;
                 p.steadyLevel = option.steady;
                 p.longTermMatch = option.longTerm;
+                p.fullReach = option.reach;
                 std::vector<std::vector<double>> history;
                 std::size_t blocks = 0;
                 const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
@@ -797,6 +832,8 @@ namespace unfurl::measure
                 add ("null.amount0." + name, "Null against the input at Amount 0, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
                 zero.longTermMatch = true;
                 add ("null.amount0.longterm." + name, "Null against the input at Amount 0, Long-term match, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
+                zero.fullReach = true;
+                add ("null.amount0.longterm.fullreach." + name, "Null against the input at Amount 0, Long-term match and Full reach, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
 
                 // Latency: the measured delay of the raw output against the input, less the
                 // reported latency, at three rates (the worst error).
