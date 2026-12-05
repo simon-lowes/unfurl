@@ -42,6 +42,11 @@ namespace unfurl
         void setWindow (double seconds) noexcept;
         void setAmount (float amount) noexcept { aim.setAmount (amount); }
         void setFocusWeights (const float* weights) noexcept { aim.setFocusWeights (weights); }
+        /** Full reach (off by default, as before): the aim uses the gain computer's full reach
+            and the trim may go as far as GainComputer::fullReachGuardDb either way, rather
+            than maxTrimDb, so the long-term balance can use the whole boost and cut range
+            however the power-keeping offset falls. */
+        void setFullReach (bool on) noexcept { aim.setFullReach (on); fullReach = on; }
 
         /** One analysed (not gated) frame: its band levels and the balance gains it is given,
             both dB, and the target. Updates trimDb(). */
@@ -57,5 +62,6 @@ namespace unfurl
         double windowFrames = 600.0;
         double frames = 0.0;
         double warmUpFrames = 200.0, warmedUp = 0.0;
+        bool fullReach = false;
     };
 } // namespace unfurl

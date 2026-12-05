@@ -42,6 +42,14 @@ namespace unfurl
             frame (see onePoleCoefficient()). */
         void setLevelSmoothing (float coefficient) noexcept { levelSmoothing = coefficient; }
 
+        /** Full reach (off by default, as earlier betas): the boost and cut limits bound the
+            curve's shape, slid to where they clip least, and the power-keeping offset is left
+            whole (only a guard of +/-fullReachGuardDb applies). Off, the limits are centred on
+            the median and apply again after the offset, which loses up to one side's range
+            when the loud bands are the ones being cut. */
+        void setFullReach (bool on) noexcept { fullReach = on; }
+        static constexpr float fullReachGuardDb = maxCutDb + maxBoostDb;
+
         /** Updates the gains from one frame of measured levels and the target, both in dB. */
         void process (const float* measuredDb, const float* targetDb) noexcept;
 
@@ -50,10 +58,12 @@ namespace unfurl
 
     private:
         void smoothAcrossBands() noexcept;
+        float slideLimits() const noexcept;
 
-        std::vector<float> gains, deviation, scratch, bandwidths, focus;
+        std::vector<float> gains, deviation, allowed, scratch, bandwidths, focus;
         float amountValue = 0.5f;
         float levelSmoothing = 0.0f;
+        bool fullReach = false;
         double heldMakeUp = 0.0;
         bool makeUpPrimed = false;
     };

@@ -153,6 +153,8 @@ namespace unfurl
         // Linear is how Normal and High played before; Low latency ignores it.
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::phase, version }, "Phase",
                                               juce::StringArray { "Linear", "Minimum" }, 0));
+        // Off is how Long-term match played before; it does nothing without Long-term match.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::fullReach, version }, "Full reach", false));
         return layout;
     }
 
@@ -178,7 +180,8 @@ namespace unfurl
           steadyLevel (state.getRawParameterValue (ids::steadyLevel)),
           longTermMatch (state.getRawParameterValue (ids::longTermMatch)),
           targetProfile (state.getRawParameterValue (ids::targetProfile)),
-          phase (state.getRawParameterValue (ids::phase))
+          phase (state.getRawParameterValue (ids::phase)),
+          fullReach (state.getRawParameterValue (ids::fullReach))
     {
     }
 
@@ -205,6 +208,7 @@ namespace unfurl
         p.longTermMatch = longTermMatch->load (std::memory_order_relaxed) > 0.5f;
         p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
         p.phase = phase->load (std::memory_order_relaxed) > 0.5f ? Phase::minimum : Phase::linear;
+        p.fullReach = fullReach->load (std::memory_order_relaxed) > 0.5f;
         return p;
     }
 } // namespace unfurl

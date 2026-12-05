@@ -48,7 +48,9 @@ namespace unfurl
                                         std::tuple { &steady, ids::steadyLevel, "Keep the overall level steady over a second or two rather than moment by moment, "
                                                                                 "so a kick or a bass note can't lift the top end with it. Off: as before." },
                                         std::tuple { &longTerm, ids::longTermMatch, "Aim at the balance over several seconds, not just the moment, so the mix as a whole "
-                                                                                    "ends up where Amount says. Takes a few seconds to settle. Off: as before." } })
+                                                                                    "ends up where Amount says. Takes a few seconds to settle. Off: as before." },
+                                        std::tuple { &fullReach, ids::fullReach, "With Long-term on: let the long-term balance use the whole boost and cut range, so "
+                                                                                 "Amount 100% gets much closer to the target. Does nothing while Long-term is off. Off: as before." } })
         {
             button->setClickingTogglesState (true);
             button->setTooltip (tip);
@@ -59,6 +61,10 @@ namespace unfurl
         deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
         steadyAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::steadyLevel, steady);
         longTermAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::longTermMatch, longTerm);
+        fullReachAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::fullReach, fullReach);
+        // Full reach refines Long-term match: dim it while that is off (it can still be set).
+        longTerm.onStateChange = [this] { fullReach.setAlpha (longTerm.getToggleState() ? 1.0f : 0.5f); };
+        longTerm.onStateChange();
         quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
                             "Changing it while playing leaves a short gap.");
 
@@ -332,6 +338,8 @@ namespace unfurl
             phase.setBounds (strip.removeFromRight (96));
             strip.removeFromRight (4);
             phaseLabel.setBounds (strip.removeFromRight (48));
+            strip.removeFromRight (12);
+            fullReach.setBounds (strip.removeFromRight (84));
         }
 
         spectrum.setBounds (area.reduced (0, 2));
