@@ -6,6 +6,7 @@
 #include <unfurl/Ramp.h>
 #include <unfurl/Realtime.h>
 #include <unfurl/SpectralProcessor.h>
+#include <unfurl/TargetCapture.h>
 
 #include <array>
 #include <vector>
@@ -59,6 +60,7 @@ namespace unfurl
         bool longTermMatch = false;   // trim slowly so the balance over seconds lands where Amount says
         bool fullReach = false;       // with longTermMatch: its trim may use the whole boost/cut range
         Phase phase = Phase::linear;  // Normal and High only
+        bool capturing = false;       // listen to the input and learn the Captured target from it (see ToneShaper)
     };
 
     /** The whole of Unfurl's processing for up to two channels: stereo encoding, the adaptive
@@ -95,6 +97,18 @@ namespace unfurl
         /** The latency of the current quality, in samples. */
         int latencySamples() const noexcept;
 
+        /** Capture: while parameters().capturing is on, the input's long-term balance is
+            learned (TargetCapture; it doesn't change what is heard). When it goes off, a curve
+            from at least TargetCapture::minimumSeconds of audio becomes the Captured target
+            profile and capturedSerial() counts up; less than that leaves the curve as it was.
+            The plug-in reads the curve back with capturedTarget() to keep it in the session,
+            and sets it again with setCapturedTarget() when a session loads (count 0 clears it:
+            Captured is then the Universal curve). Both real-time safe. */
+        void setCapturedTarget (const TargetCurve::Point* points, std::size_t count) noexcept;
+        std::size_t capturedTarget (TargetCurve::Point* points, std::size_t maxCount) const noexcept;
+        std::size_t capturedSerial() const noexcept { return captureSerial; }
+        double secondsCaptured() const noexcept { return capture.secondsHeard(); }
+
         /** The apply path running now (its cores hold the latest analysis and gains). */
         const ApplyPath& activePath() const noexcept { return *active; }
 
@@ -106,6 +120,13 @@ namespace unfurl
         SpectralProcessor normal, high;
         ApplyPath* active = &normal;
         Colour colour;
+
+        TargetCapture capture;
+        std::array<TargetCurve::Point, TargetCurve::maxCapturedPoints> capturedPoints {};
+        std::size_t capturedCount = 0, captureSerial = 0;
+        bool wasCapturing = false;
+        std::vector<float> captureMono;
+        void listen (float* const* block, std::size_t chans, int n) noexcept;
 
         void encode (float* const* block, std::size_t chans, int n) noexcept;
         void decode (float* const* block, std::size_t chans, int n) noexcept;

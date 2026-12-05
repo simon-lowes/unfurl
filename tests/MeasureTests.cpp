@@ -445,3 +445,32 @@ TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; U
     REQUIRE (defaults.profile == unfurl::TargetProfile::universal);
     REQUIRE (ms::targetBands (rate) == ms::targetBands (rate, {}, unfurl::TargetProfile::universal));
 }
+
+TEST_CASE ("Scorecard: a captured reference pulls another source towards it; Captured without a curve is Universal", "[measure][scorecard][capture]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto reference = ms::corpus::mix (rate, 8.0);
+    const auto source = ms::corpus::drums (rate, 8.0);
+    const auto curve = ms::captureCurve (reference, rate);
+    REQUIRE (curve.size() == 32);
+
+    const auto referenceBands = ms::longTermBands (reference, rate, 3.0);
+    const auto dry = ms::longTermBands (source, rate, 3.0);
+    const auto before = ms::targetError (dry, referenceBands, centres, &dry);
+    const auto score = [&] (const unfurl::ToneShaperParameters& p)
+    { return ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p, 256, true, {}, curve)[0], rate, 3.0), referenceBands, centres, &dry); };
+
+    unfurl::ToneShaperParameters p;
+    p.amount = 1.0f;
+    p.profile = unfurl::TargetProfile::captured;
+    CHECK (score (p) < 0.8 * before);
+    p.longTermMatch = true;
+    p.fullReach = true;
+    CHECK (score (p) < 0.4 * before);
+
+    // No curve captured: the Captured profile plays exactly as Universal.
+    unfurl::ToneShaperParameters universal;
+    auto captured = universal;
+    captured.profile = unfurl::TargetProfile::captured;
+    CHECK (ms::render ({ source }, rate, universal) == ms::render ({ source }, rate, captured));
+}

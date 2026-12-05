@@ -28,6 +28,7 @@ namespace unfurl
         void setAmount (float amount) noexcept { for (auto& c : cores) c.setAmount (amount); }
         void setHandles (const TargetHandles& handles) noexcept { for (auto& c : cores) c.setHandles (handles); }
         void setProfile (TargetProfile profile) noexcept { for (auto& c : cores) c.setProfile (profile); }
+        void setCapturedBase (const TargetCurve::Point* points, std::size_t count) noexcept { for (auto& c : cores) c.setCapturedBase (points, count); }
         void setSquash (float rangeDb, float character) noexcept { for (auto& c : cores) c.setSquash (rangeDb, character); }
         void setFocus (float lowHz, float highHz) noexcept { for (auto& c : cores) c.setFocus (lowHz, highHz); }
         void setSteadyLevel (bool steady) noexcept { for (auto& c : cores) c.setSteadyLevel (steady); }

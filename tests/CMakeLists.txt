@@ -1,6 +1,7 @@
 add_executable(unfurl_tests
     AllocationCounter.cpp
     AnalysisTests.cpp
+    CaptureTests.cpp
     ColourTests.cpp
     CompareTests.cpp
     FftTests.cpp

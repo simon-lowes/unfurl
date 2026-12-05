@@ -43,6 +43,8 @@ namespace unfurl
         juce::TextButton& longTermButton() noexcept { return longTerm; }
         juce::TextButton& fullReachButton() noexcept { return fullReach; }
         juce::TextButton& deltaButton() noexcept { return delta; }
+        juce::TextButton& captureButton() noexcept { return capture; }
+        juce::TextButton& capturedButton() noexcept { return captured; }
         juce::ComboBox& stereoBox() noexcept { return stereo; }
         juce::ComboBox& qualityBox() noexcept { return quality; }
         juce::ComboBox& targetBox() noexcept { return target; }
@@ -75,8 +77,10 @@ namespace unfurl
         juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel, phaseLabel;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, targetAttachment, phaseAttachment;
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" };
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment;
+        juce::TextButton capture { "Capture" }, captured { "Captured" };   // before the attachments, which must go first
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, capturedAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
+        void updateCaptureButton();
         juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };
         juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
         std::unique_ptr<juce::FileChooser> chooser;

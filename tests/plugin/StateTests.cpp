@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <array>
 #include <random>
 
 using Catch::Matchers::WithinAbs;
@@ -96,6 +97,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     p.state().getParameter (unfurl::ids::targetProfile)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::phase)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::fullReach)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::useCaptured)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -110,6 +112,8 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::targetProfile)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::phase)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::fullReach)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::useCaptured)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_FALSE (p.hasCapturedTarget());
 }
 
 TEST_CASE ("Damaged or foreign state is ignored, not trusted", "[state]")
@@ -281,6 +285,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::targetProfile, 0.0f },   // Universal: the one target the first beta had
         { unfurl::ids::phase, 0.0f },           // Linear: how Normal and High played in the first beta
         { unfurl::ids::fullReach, 0.0f },       // off: how Long-term match played before it
+        { unfurl::ids::useCaptured, 0.0f },     // off: the Target choice, as the first beta had
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -339,10 +344,115 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE (engineAfter (unfurl::ids::fullReach, 1.0f).fullReach);
     REQUIRE (engineAfter (unfurl::ids::phase, 0.0f).phase == unfurl::Phase::linear);
     REQUIRE (engineAfter (unfurl::ids::phase, 1.0f).phase == unfurl::Phase::minimum);
+    REQUIRE (engineAfter (unfurl::ids::targetProfile, 1.0f).profile == unfurl::TargetProfile::vocal);
+    REQUIRE (engineAfter (unfurl::ids::useCaptured, 1.0f).profile == unfurl::TargetProfile::captured);
+    REQUIRE (engineAfter (unfurl::ids::useCaptured, 0.0f).profile == unfurl::TargetProfile::vocal);
 
     // Focus high stays at least half an octave above Focus low.
     engineAfter (unfurl::ids::focusHigh, 600.0f);
     const auto focus = engineAfter (unfurl::ids::focusLow, 1000.0f);
     REQUIRE_THAT (focus.focusLowHz, WithinAbs (1000.0, 0.5));
     REQUIRE_THAT (focus.focusHighHz, WithinAbs (1500.0, 0.5));
+}
+
+namespace
+{
+    void play (unfurl::UnfurlProcessor& p, const std::vector<float>& signal)
+    {
+        juce::AudioBuffer<float> buffer (2, 512);
+        juce::MidiBuffer midi;
+        for (std::size_t i = 0; i + 512 <= signal.size(); i += 512)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                buffer.copyFrom (ch, 0, signal.data() + i, 512);
+            p.processBlock (buffer, midi);
+        }
+    }
+}
+
+TEST_CASE ("Capture learns a target, turns it on, and the session keeps it", "[state][capture]")
+{
+    unfurl::UnfurlProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+
+    REQUIRE_FALSE (p.hasCapturedTarget());
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::useCaptured)->load(), WithinAbs (0.0, 1.0e-6));
+
+    // Too short: nothing changes.
+    p.setCapturing (true);
+    play (p, testing::pinkNoise (24000, 3, 0.3f));
+    p.setCapturing (false);
+    play (p, std::vector<float> (1024, 0.0f));
+    p.syncCapturedTarget();
+    REQUIRE_FALSE (p.hasCapturedTarget());
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::useCaptured)->load(), WithinAbs (0.0, 1.0e-6));
+
+    // Three seconds of a bright reference (white noise: density flat, so far brighter than pink).
+    p.setCapturing (true);
+    play (p, testing::whiteNoise (144000, 4, 0.3f));
+    REQUIRE (p.secondsCaptured() > 2.5f);
+    p.setCapturing (false);
+    play (p, std::vector<float> (1024, 0.0f));
+    p.syncCapturedTarget();
+
+    REQUIRE (p.hasCapturedTarget());
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::useCaptured)->load(), WithinAbs (1.0, 1.0e-6));
+    play (p, std::vector<float> (512, 0.0f));
+    REQUIRE (p.engine().parameters().profile == unfurl::TargetProfile::captured);
+
+    const auto curve = unfurl::UnfurlProcessor::parseCapturedTarget (p.state().state.getProperty (unfurl::UnfurlProcessor::capturedTargetProperty).toString());
+    REQUIRE (curve.size() == 32);
+    REQUIRE (std::abs (unfurl::TargetCurve::readBase (curve, 10000.0f) - unfurl::TargetCurve::readBase (curve, 100.0f)) < 2.0f);
+
+    // Saved and loaded into a new instance: the curve reaches its engine.
+    const auto session = save (p);
+    unfurl::UnfurlProcessor q;
+    q.setPlayConfigDetails (2, 2, 48000.0, 512);
+    q.prepareToPlay (48000.0, 512);
+    load (q, session);
+    REQUIRE (q.hasCapturedTarget());
+    play (q, std::vector<float> (1024, 0.0f));
+
+    std::array<unfurl::TargetCurve::Point, unfurl::TargetCurve::maxCapturedPoints> inEngine {};
+    const auto count = q.engine().capturedTarget (inEngine.data(), inEngine.size());
+    REQUIRE (count == curve.size());
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        REQUIRE_THAT (inEngine[i].hz, WithinAbs (curve[i].hz, 0.01));
+        REQUIRE_THAT (inEngine[i].db, WithinAbs (curve[i].db, 0.001));
+    }
+    REQUIRE (q.engine().parameters().profile == unfurl::TargetProfile::captured);
+
+    // A session without a curve clears it.
+    load (q, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/></Unfurl>)"));
+    REQUIRE_FALSE (q.hasCapturedTarget());
+    play (q, std::vector<float> (1024, 0.0f));
+    REQUIRE (q.engine().capturedTarget (inEngine.data(), inEngine.size()) == 0);
+}
+
+TEST_CASE ("Captured curves in a session are read with care", "[state][capture]")
+{
+    using P = unfurl::UnfurlProcessor;
+    REQUIRE (P::parseCapturedTarget ("").empty());
+    REQUIRE (P::parseCapturedTarget ("100:1").empty());                    // one point
+    REQUIRE (P::parseCapturedTarget ("100:1 50:2").empty());               // not rising
+    REQUIRE (P::parseCapturedTarget ("100:1 200:x").empty());              // not a number
+    REQUIRE (P::parseCapturedTarget ("100:1 200:1e9").empty());            // absurd
+    REQUIRE (P::parseCapturedTarget ("-100:1 200:1").empty());             // negative frequency
+    REQUIRE (P::parseCapturedTarget ("100 1 200 2").empty());              // wrong shape
+
+    const unfurl::TargetCurve::Point points[] { { 20.5f, -3.25f }, { 1000.0f, 0.0f }, { 20000.0f, 1.5f } };
+    const auto back = P::parseCapturedTarget (P::formatCapturedTarget (points, 3));
+    REQUIRE (back.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        REQUIRE_THAT (back[i].hz, WithinAbs (points[i].hz, 0.01));
+        REQUIRE_THAT (back[i].db, WithinAbs (points[i].db, 0.001));
+    }
+
+    juce::String tooMany;
+    for (int i = 1; i <= 65; ++i)
+        tooMany << i * 100 << ":0 ";
+    REQUIRE (P::parseCapturedTarget (tooMany).empty());
 }

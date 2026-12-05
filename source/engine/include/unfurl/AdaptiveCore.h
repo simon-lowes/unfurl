@@ -48,6 +48,7 @@ namespace unfurl
         void setFullReach (bool on) noexcept;
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
         void setProfile (TargetProfile profile) noexcept { if (profile != target.profile()) target.setProfile (profile); }
+        void setCapturedBase (const TargetCurve::Point* points, std::size_t count) noexcept { target.setCapturedBase (points, count); }
 
         void beginFrame() noexcept { analysis.clear(); }
         void addSpectrum (const float* spectrum, float weight) noexcept { analysis.addSpectrum (spectrum, weight); }

@@ -164,6 +164,30 @@ TEST_CASE ("The Target choice drives its parameter, starts at Universal and reac
     REQUIRE (editor.targetBox().getWidth() > 0);
 }
 
+TEST_CASE ("The Captured switch drives its parameter and starts off; Capture listens until clicked again", "[editor][capture]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.capturedButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::useCaptured), WithinAbs (0.0, 1.0e-6));
+    editor.capturedButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::useCaptured), WithinAbs (1.0, 1.0e-6));
+
+    REQUIRE_FALSE (processor.isCapturing());
+    editor.captureButton().onClick();
+    REQUIRE (processor.isCapturing());
+    REQUIRE (editor.captureButton().getToggleState());
+    editor.captureButton().onClick();
+    REQUIRE_FALSE (processor.isCapturing());
+
+    for (auto* b : { &editor.captureButton(), &editor.capturedButton() })
+    {
+        REQUIRE (b->isVisible());
+        REQUIRE (b->getWidth() > 0);
+    }
+}
+
 TEST_CASE ("The Phase choice drives its parameter, starts at Linear and reaches the engine", "[editor][phase]")
 {
     unfurl::UnfurlProcessor processor;

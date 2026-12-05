@@ -77,8 +77,29 @@ namespace unfurl
         /** The newest display frame, if there is one since the last call (interface thread only). */
         bool readDisplay (DisplayFrame& out);
 
+        /** Capture (message thread): while on, the engine learns the input's long-term balance
+            (it hears no difference). Turning it off with at least
+            TargetCapture::minimumSeconds heard makes that balance the Captured target and
+            turns the Captured target switch on (ids::useCaptured); with less, nothing changes. The curve is kept in the session, on the
+            parameter tree (capturedTargetProperty), one per instance: presets and A/B leave
+            it alone. */
+        void setCapturing (bool shouldCapture) noexcept { capturing.store (shouldCapture, std::memory_order_relaxed); }
+        bool isCapturing() const noexcept { return capturing.load (std::memory_order_relaxed); }
+        float secondsCaptured() const noexcept { return capturedSeconds.load (std::memory_order_relaxed); }
+        bool hasCapturedTarget() const;
+        static constexpr const char* capturedTargetProperty = "capturedTarget";
+
+        /** The curve as kept in the session: "hz:dB" pairs separated by spaces, and back
+            (malformed or empty text gives no points). */
+        static juce::String formatCapturedTarget (const TargetCurve::Point* points, std::size_t count);
+        static std::vector<TargetCurve::Point> parseCapturedTarget (const juce::String& text);
+
+        /** Hands a finished capture to the session and a loaded session's curve to the engine.
+            The editor doesn't need to be open: a timer calls it. */
+        void syncCapturedTarget();
+
     private:
-        void timerCallback() override { updateLatency(); }
+        void timerCallback() override { updateLatency(); syncCapturedTarget(); }
         void applyParameters() noexcept;
         void publishDisplay() noexcept;
 
@@ -89,6 +110,19 @@ namespace unfurl
         std::size_t lastDisplayedFrame = 0;
         ParameterReader reader;
         ToneShaper shaper;
+
+        // Capture: curves to and from the engine without locks (see setCapturing()).
+        struct CapturedCurve
+        {
+            std::array<TargetCurve::Point, TargetCurve::maxCapturedPoints> points {};
+            std::size_t count = 0;
+        };
+        TripleBuffer<CapturedCurve> curveFromEngine, curveToEngine;
+        std::size_t lastCaptureSerial = 0;
+        juce::String lastCurveSent;
+        std::atomic<bool> capturing { false };
+        std::atomic<float> capturedSeconds { 0.0f };
+        void exchangeCapturedTarget() noexcept;
 
         double sampleRate = 48000.0;
         std::array<DelayLine, 2> bypassDelay;

@@ -46,7 +46,94 @@ namespace unfurl
 
     void UnfurlProcessor::applyParameters() noexcept
     {
-        shaper.setParameters (reader.read());
+        auto p = reader.read();
+        p.capturing = capturing.load (std::memory_order_relaxed);
+        shaper.setParameters (p);
+    }
+
+    void UnfurlProcessor::exchangeCapturedTarget() noexcept
+    {
+        // A session's curve in; a finished capture out.
+        if (curveToEngine.update())
+            shaper.setCapturedTarget (curveToEngine.front().points.data(), curveToEngine.front().count);
+
+        capturedSeconds.store (static_cast<float> (shaper.secondsCaptured()), std::memory_order_relaxed);
+
+        if (shaper.capturedSerial() != lastCaptureSerial)
+        {
+            lastCaptureSerial = shaper.capturedSerial();
+            auto& out = curveFromEngine.back();
+            out.count = shaper.capturedTarget (out.points.data(), out.points.size());
+            curveFromEngine.publish();
+        }
+    }
+
+    bool UnfurlProcessor::hasCapturedTarget() const
+    {
+        return ! parseCapturedTarget (parameters.state.getProperty (capturedTargetProperty).toString()).empty();
+    }
+
+    juce::String UnfurlProcessor::formatCapturedTarget (const TargetCurve::Point* points, std::size_t count)
+    {
+        juce::StringArray pairs;
+        for (std::size_t i = 0; i < count; ++i)
+            pairs.add (juce::String (points[i].hz, 2) + ":" + juce::String (points[i].db, 3));
+        return pairs.joinIntoString (" ");
+    }
+
+    std::vector<TargetCurve::Point> UnfurlProcessor::parseCapturedTarget (const juce::String& text)
+    {
+        std::vector<TargetCurve::Point> points;
+        for (const auto& pair : juce::StringArray::fromTokens (text, " ", ""))
+        {
+            if (pair.isEmpty())
+                continue;
+
+            const auto hz = pair.upToFirstOccurrenceOf (":", false, false).trim();
+            const auto db = pair.fromFirstOccurrenceOf (":", false, false).trim();
+            if (! pair.containsChar (':') || ! hz.containsOnly ("0123456789.eE+-") || ! db.containsOnly ("0123456789.eE+-")
+                || hz.isEmpty() || db.isEmpty() || points.size() == TargetCurve::maxCapturedPoints)
+                return {};
+
+            const TargetCurve::Point p { hz.getFloatValue(), db.getFloatValue() };
+            if (! std::isfinite (p.hz) || ! std::isfinite (p.db) || p.hz <= 0.0f || std::abs (p.db) > 200.0f
+                || (! points.empty() && p.hz <= points.back().hz))
+                return {};
+
+            points.push_back (p);
+        }
+
+        return points.size() >= 2 ? points : std::vector<TargetCurve::Point> {};
+    }
+
+    void UnfurlProcessor::syncCapturedTarget()
+    {
+        // A capture finished: keep it in the session and select it.
+        if (curveFromEngine.update() && curveFromEngine.front().count > 0)
+        {
+            const auto& curve = curveFromEngine.front();
+            lastCurveSent = formatCapturedTarget (curve.points.data(), curve.count);
+            parameters.state.setProperty (capturedTargetProperty, lastCurveSent, nullptr);
+
+            if (auto* use = parameters.getParameter (ids::useCaptured); use != nullptr && use->getValue() < 0.5f)
+            {
+                use->beginChangeGesture();
+                use->setValueNotifyingHost (1.0f);
+                use->endChangeGesture();
+            }
+        }
+
+        // The session's curve changed (a session loaded, or the curve cleared): to the engine.
+        const auto text = parameters.state.getProperty (capturedTargetProperty).toString();
+        if (text != lastCurveSent)
+        {
+            lastCurveSent = text;
+            const auto points = parseCapturedTarget (text);
+            auto& out = curveToEngine.back();
+            out.count = points.size();
+            std::copy (points.begin(), points.end(), out.points.begin());
+            curveToEngine.publish();
+        }
     }
 
     void UnfurlProcessor::releaseResources()
@@ -86,7 +173,9 @@ namespace unfurl
                 d.process (in[i]);
         }
 
+        exchangeCapturedTarget();
         shaper.process (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
+        exchangeCapturedTarget();
         publishDisplay();
     }
 
@@ -122,7 +211,9 @@ namespace unfurl
 
             // The engine hears the input too (its output unused), so its analysis and delays
             // are current when the bypass ends.
+            exchangeCapturedTarget();
             shaper.process (scratch, channels, n);
+            exchangeCapturedTarget();
         }
 
         publishDisplay();
@@ -261,6 +352,7 @@ namespace unfurl
         history.clear();
         presets.noteExternalChange();
         updateLatency();
+        syncCapturedTarget();
     }
 } // namespace unfurl
 

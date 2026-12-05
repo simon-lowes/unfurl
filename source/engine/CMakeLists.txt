@@ -28,6 +28,7 @@ add_library(unfurl_engine STATIC
     src/SpectralAnalyser.cpp
     src/SpectralProcessor.cpp
     src/Squash.cpp
+    src/TargetCapture.cpp
     src/TargetCurve.cpp
     src/ToneShaper.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/DefaultTarget.cpp")
