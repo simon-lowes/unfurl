@@ -28,6 +28,14 @@ namespace unfurl
         sideOnly = 4    // only the side is shaped; the mid passes through
     };
 
+    /** How the Normal and High paths apply their gains. Low latency is minimum phase
+        whatever this says (its filters are). */
+    enum class Phase
+    {
+        linear = 0,  // no phase shift; a correction rings a little before a transient too (as earlier betas)
+        minimum = 1  // the same magnitude, minimum phase: ringing only after a transient
+    };
+
     /** Every control the engine takes, in its natural units. */
     struct ToneShaperParameters
     {
@@ -49,6 +57,7 @@ namespace unfurl
         bool delta = false;           // hear only what Unfurl changes: output minus dry
         bool steadyLevel = false;     // keep the level over seconds, not frame by frame (no cross-band pumping)
         bool longTermMatch = false;   // trim slowly so the balance over seconds lands where Amount says
+        Phase phase = Phase::linear;  // Normal and High only
     };
 
     /** The whole of Unfurl's processing for up to two channels: stereo encoding, the adaptive

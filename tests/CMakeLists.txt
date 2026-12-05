@@ -10,6 +10,7 @@ add_executable(unfurl_tests
     LowLatencyTests.cpp
     MeasureTests.cpp
     OversamplerTests.cpp
+    PhaseTests.cpp
     ProgrammeTests.cpp
     SpectralProcessorTests.cpp
     SquashTests.cpp

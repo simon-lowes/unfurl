@@ -34,6 +34,11 @@ namespace unfurl
         targetLabel.setJustificationType (juce::Justification::centredRight);
         target.setTooltip ("The balance Amount aims for. Universal: any source or a mix (as before). "
                            "Vocal: no low rumble, a darker top. Bass: the top rolls away above the bass's range.");
+        addChoice (phase, phaseLabel, ids::phase, "Phase", phaseAttachment);
+        phaseLabel.setJustificationType (juce::Justification::centredRight);
+        phase.setTooltip ("How Normal and High apply their EQ. Linear: no phase shift, but a little ringing just before "
+                          "a sharp hit (as before). Minimum: no ringing before a hit, a small phase shift instead. "
+                          "Low latency is always minimum phase.");
         stereo.setTooltip ("Linked: one set of gains for both channels. Left/Right, Mid/Side: each shaped on its own. Mid or Side only: the other passes through.");
         knob (ids::focusLow)->slider.setTooltip ("Unfurl leaves everything below this alone.");
         knob (ids::focusHigh)->slider.setTooltip ("Unfurl leaves everything above this alone.");
@@ -323,6 +328,10 @@ namespace unfurl
             target.setBounds (strip.removeFromRight (110));
             strip.removeFromRight (4);
             targetLabel.setBounds (strip.removeFromRight (52));
+            strip.removeFromRight (12);
+            phase.setBounds (strip.removeFromRight (96));
+            strip.removeFromRight (4);
+            phaseLabel.setBounds (strip.removeFromRight (48));
         }
 
         spectrum.setBounds (area.reduced (0, 2));

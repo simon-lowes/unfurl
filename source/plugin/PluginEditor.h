@@ -45,6 +45,7 @@ namespace unfurl
         juce::ComboBox& stereoBox() noexcept { return stereo; }
         juce::ComboBox& qualityBox() noexcept { return quality; }
         juce::ComboBox& targetBox() noexcept { return target; }
+        juce::ComboBox& phaseBox() noexcept { return phase; }
         const juce::Label& buildLabel() const noexcept { return build; }
         void refreshPresetBox();
 
@@ -69,9 +70,9 @@ namespace unfurl
         std::map<juce::String, std::unique_ptr<Knob>> knobs;
         std::vector<juce::String> knobOrder;
 
-        juce::ComboBox presets, speed, quality, stereo, target;
-        juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, targetAttachment;
+        juce::ComboBox presets, speed, quality, stereo, target, phase;
+        juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel, phaseLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, targetAttachment, phaseAttachment;
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" };
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };

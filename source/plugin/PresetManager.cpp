@@ -10,7 +10,7 @@ namespace unfurl
 
     bool PresetManager::keepsSetting (const juce::String& id)
     {
-        return id == ids::quality || id == ids::stereo || id == ids::output || id == ids::autoGain || id == ids::delta;
+        return id == ids::quality || id == ids::phase || id == ids::stereo || id == ids::output || id == ids::autoGain || id == ids::delta;
     }
 
     void PresetManager::set (juce::RangedAudioParameter& parameter, float normalised)

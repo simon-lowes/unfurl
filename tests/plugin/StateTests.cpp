@@ -94,6 +94,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     p.state().getParameter (unfurl::ids::steadyLevel)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::longTermMatch)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::targetProfile)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::phase)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -106,6 +107,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::steadyLevel)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::longTermMatch)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::targetProfile)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::phase)->load(), WithinAbs (0.0, 1.0e-6));
 }
 
 TEST_CASE ("Damaged or foreign state is ignored, not trusted", "[state]")
@@ -275,6 +277,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::steadyLevel, 0.0f },
         { unfurl::ids::longTermMatch, 0.0f },
         { unfurl::ids::targetProfile, 0.0f },   // Universal: the one target the first beta had
+        { unfurl::ids::phase, 0.0f },           // Linear: how Normal and High played in the first beta
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -289,6 +292,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
     REQUIRE (p.state().getParameter (unfurl::ids::quality)->getCurrentValueAsText() == "High");
     REQUIRE (p.state().getParameter (unfurl::ids::stereo)->getCurrentValueAsText() == "Mid/Side");
     REQUIRE (p.state().getParameter (unfurl::ids::targetProfile)->getCurrentValueAsText() == "Universal");
+    REQUIRE (p.state().getParameter (unfurl::ids::phase)->getCurrentValueAsText() == "Linear");
 
     REQUIRE (p.presetManager().activeSlot() == unfurl::PresetManager::Slot::b);
     REQUIRE (p.presetManager().currentName() == "Vocal presence");
@@ -329,6 +333,8 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE (engineAfter (unfurl::ids::delta, 1.0f).delta);
     REQUIRE (engineAfter (unfurl::ids::steadyLevel, 1.0f).steadyLevel);
     REQUIRE (engineAfter (unfurl::ids::longTermMatch, 1.0f).longTermMatch);
+    REQUIRE (engineAfter (unfurl::ids::phase, 0.0f).phase == unfurl::Phase::linear);
+    REQUIRE (engineAfter (unfurl::ids::phase, 1.0f).phase == unfurl::Phase::minimum);
 
     // Focus high stays at least half an octave above Focus low.
     engineAfter (unfurl::ids::focusHigh, 600.0f);
