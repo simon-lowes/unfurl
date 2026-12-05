@@ -123,6 +123,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <p>Balances are drawn as shapes, tilted so that pink noise would look flat: only the shape matters, never the level. Shaded areas at the edges are outside <strong>Focus</strong>, where Unfurl does nothing.</p>
 <p>The four dots on the target are its handles: <strong>Weight</strong> (low end), <strong>Body</strong> (low mids), <strong>Presence</strong> (upper mids) and <strong>Air</strong> (top). Drag one up or down (±6 dB on the target); its value shows while you drag. Double-click a dot to put it back to 0.</p>
 <p><strong>Target</strong>, above the display on the right, picks the curve the handles bend. <strong>Universal</strong> suits any source and full mixes, and is the one curve earlier betas had. <strong>Vocal</strong> steps aside below the lowest sung notes (so rumble and plosives aren’t lifted) and sits darker above 1 kHz, as voices do. <strong>Bass</strong> follows Universal through the bass’s own range and rolls away above it, so string and amp noise up top isn’t lifted towards a full-range balance. Sessions from earlier betas open on Universal and play exactly as before.</p>
+<p><strong>Capture</strong> learns a target from a reference: click it, play a track (or a part) whose balance you’d like, then click it again (it shows how many seconds it has heard; it needs at least one, and 10–30 seconds of the loudest part works best). You hear the reference unchanged while it listens. When you stop, its long-term balance becomes the <strong>Captured</strong> target and the <strong>Captured</strong> switch beside it turns on; then play the audio you want to move towards that balance. The handles bend the captured curve as they bend the others, and Amount sets how far towards it you go (Long-term and Full reach take it furthest). Turn <strong>Captured</strong> off to go back to the Target choice; the curve stays, and is saved with the session. Each instance keeps one captured curve: presets and A/B change the switch, not the curve. To capture from another track, route it into Unfurl’s input (or put Unfurl on that track to capture, then copy the instance).</p>
 <h1 id="controls">Controls</h1>
 <table>
 <thead>
@@ -237,6 +238,12 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <td>Off</td>
 </tr>
 <tr class="even">
+<td>Captured</td>
+<td>Aim at the balance you captured with Capture (above the display, on the right) instead of the Target choice. Turns on by itself when a capture finishes. Until you capture something it is the Universal curve. Off plays exactly as earlier betas did.</td>
+<td>On, off</td>
+<td>Off</td>
+</tr>
+<tr class="odd">
 <td>Long-term</td>
 <td>Unfurl works out its gains from the last moments of your audio, and it turns a band down hardest exactly when that band is loudest, so over a whole song the balance can end up short of (or past) where Amount aims. With Long-term on it also keeps track of your audio’s balance over several seconds and trims its gains slowly so that, taken as a whole, the result lands where Amount says. It takes a few seconds to settle after you start playback. Called <em>Long-term match</em> in your host. Off plays exactly as earlier betas did.</td>
 <td>On, off</td>
@@ -248,7 +255,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <p>Every control but Quality can be automated, and everything (including the A/B slots, the preset’s name and the window size) is saved with your session. Bypassing Unfurl in your host keeps it in time with everything else.</p>
 <h1 id="presets-ab-and-undo">Presets, A/B and undo</h1>
 <p>The menu at the top left holds the factory presets, starting points for common jobs, and your own presets. <strong>&lt;</strong> and <strong>&gt;</strong> step through the factory presets; <strong>Save</strong> saves the current settings as a preset of your own (they live in <code>Documents/Unfurl/Presets</code>; keep them in that folder to see them in the menu). To rename or delete one of your presets, rename or delete its file there.</p>
-<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term, Full reach and Target. It leaves how you’re working as it is: Quality (and so the latency), Phase, Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
+<p>A factory preset sets the sound: Amount, the target handles, Squash, Colour, Speed, Focus, Mix, Steady, Long-term, Full reach, Target and the Captured switch (not the captured curve). It leaves how you’re working as it is: Quality (and so the latency), Phase, Stereo, Output, Auto gain and Delta. Your own presets restore everything.</p>
 <p><strong>A</strong> and <strong>B</strong> are two complete sets of settings: set one up, click <strong>B</strong>, change things, and flip between them to compare. <strong>A &gt; B</strong> (or <strong>B &gt; A</strong>) copies the one you’re on to the other.</p>
 <p><strong>Undo</strong> and <strong>Redo</strong> step through the changes you make in Unfurl’s window (each knob move, preset and A/B flip is one step); your host’s automation is never part of it. Cmd-Z and Cmd-Shift-Z (Ctrl-Z and Ctrl-Y on Windows) do the same while Unfurl’s window has keyboard focus, but many hosts keep those keys for their own undo, so the buttons are the sure way.</p>
 <p>Drag the bottom-right corner to resize the window.</p>
@@ -260,6 +267,7 @@ th, td, h1 { border-color: #3a3e43; } a { color: #8cb8ec; }
 <li>If cymbals or the top of a mix seem to lift with each kick or bass note, especially at Speed Fast, turn on Steady.</li>
 <li>If Amount at 100 % seems to do no more than 50 % on drums or a full mix, turn on Long-term, and Full reach with it to go further.</li>
 <li>On a lone vocal or bass part, try Target Vocal or Bass: Universal is shaped for full-range material.</li>
+<li>To match a mix to a reference you like, Capture the reference, then play your mix with Amount at 100 %, Long-term and Full reach on, and bring Amount back until it’s enough.</li>
 <li>If Unfurl pulls the low end of a bass-heavy part more than you want, bring Focus low up, or add Weight.</li>
 <li>Use Low latency while recording, and switch to Normal or High for mixing.</li>
 <li>On drums or plucked parts in Normal or High, try Phase Minimum if you want nothing ahead of each hit.</li>

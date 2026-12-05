@@ -1,0 +1,60 @@
+#pragma once
+
+#include <unfurl/Realtime.h>
+#include <unfurl/SpectralAnalyser.h>
+#include <unfurl/TargetCurve.h>
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace unfurl
+{
+    /** Learns a target from audio: the long-term balance of whatever plays while it listens
+        (a reference track, or a part that already sounds right), as a curve the Captured
+        target profile can use.
+
+        Each analysed frame's band powers are averaged in power, as an analyser over a whole
+        song would, so loud passages count for more and silence (frames below silenceDb)
+        counts for nothing. finish() turns the averages into one point per band, power
+        density in dB like the built-in curves, with bands far below the rest (more than
+        floorBelowMedianDb under the median) raised to that floor: the reference had next to
+        nothing there, and a curve that asked for a 60 dB hole would only drive the cuts to
+        their limit.
+
+        The analysis is fixed (4096 points at 44.1 and 48 kHz, scaled with the rate), so a
+        captured curve doesn't depend on the Quality mode that was running.
+
+        prepare() allocates; everything else is real-time safe. */
+    class TargetCapture
+    {
+    public:
+        static constexpr std::size_t maxPoints = TargetCurve::maxCapturedPoints;
+        static constexpr float silenceDb = -100.0f;
+        static constexpr float floorBelowMedianDb = 30.0f;
+        /** The least audio, in seconds of non-silent frames, that makes a curve. */
+        static constexpr double minimumSeconds = 1.0;
+
+        void prepare (double sampleRate);
+
+        /** Forgets what was heard and starts listening again. */
+        void start() noexcept;
+
+        /** Listens to one block (several channels are averaged to mono first by the caller). */
+        void push (const float* mono, std::size_t numSamples) noexcept UNFURL_NONBLOCKING;
+
+        /** Seconds of non-silent audio heard since start(). */
+        double secondsHeard() const noexcept;
+
+        /** Writes the curve heard since start() into points (one per band, rising in
+            frequency) and returns how many; 0 if less than minimumSeconds was heard. */
+        std::size_t finish (TargetCurve::Point* points, std::size_t maxCount) const noexcept;
+
+    private:
+        SpectralAnalyser analyser;
+        std::vector<double> sums;
+        mutable std::vector<float> scratch; // finish()'s working space
+        double framesPerSecond = 0.0;
+        double frames = 0.0;
+    };
+} // namespace unfurl

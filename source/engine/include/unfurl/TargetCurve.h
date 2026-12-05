@@ -20,16 +20,18 @@ namespace unfurl
 
     /** Which base curve the target starts from. Universal is the one curve every source used
         before profiles existed (targets/default.target); the others are for a single source
-        (targets/vocal.target, targets/bass.target). The values are saved in sessions:
-        append new profiles, never reorder. */
+        (targets/vocal.target, targets/bass.target). Captured is a curve learned from audio
+        (TargetCapture) and kept with the session; until one is set it is the Universal curve.
+        The values are saved in sessions: append new profiles, never reorder. */
     enum class TargetProfile
     {
         universal = 0,
         vocal = 1,
-        bass = 2
+        bass = 2,
+        captured = 3
     };
 
-    inline constexpr int numTargetProfiles = 3;
+    inline constexpr int numTargetProfiles = 4;
 
     /** The target tonal balance per band: a data-driven base curve (source/engine/targets)
         plus the handle offsets. */
@@ -69,6 +71,15 @@ namespace unfurl
         /** Recomputes the target; real-time safe. */
         void setHandles (const TargetHandles& handles) noexcept;
 
+        /** The most points a captured curve may have. */
+        static constexpr std::size_t maxCapturedPoints = 64;
+
+        /** Sets the Captured profile's curve (frequencies rising, as parse() requires); count 0,
+            or anything malformed, puts the Universal curve back. Real-time safe; kept across
+            prepare(). */
+        void setCapturedBase (const Point* points, std::size_t count) noexcept;
+        bool hasCapturedBase() const noexcept { return capturedSet; }
+
         /** Switches the base curve; real-time safe. Universal until set. */
         void setProfile (TargetProfile profile) noexcept;
         TargetProfile profile() const noexcept { return currentProfile; }
@@ -87,6 +98,10 @@ namespace unfurl
         std::array<std::vector<float>, 4> shapes;
         TargetHandles current;
         TargetProfile currentProfile = TargetProfile::universal;
+        bool capturedSet = false;
+
+        static constexpr std::size_t capturedIndex = static_cast<std::size_t> (TargetProfile::captured);
+        void readCapturedBands() noexcept;
 
         const std::vector<Point>& basePoints() const noexcept { return profilePoints[static_cast<std::size_t> (currentProfile)]; }
     };

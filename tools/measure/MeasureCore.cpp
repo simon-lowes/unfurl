@@ -103,13 +103,15 @@ namespace unfurl::measure
     } // namespace
 
     Channels render (const Channels& input, double sampleRate, const ToneShaperParameters& parameters,
-                     int blockSize, bool compensate, const BlockProbe& probe)
+                     int blockSize, bool compensate, const BlockProbe& probe,
+                     const std::vector<TargetCurve::Point>& capturedTarget)
     {
         const auto chans = input.size();
         const auto length = chans > 0 ? input[0].size() : 0;
 
         ToneShaper shaper;
         shaper.prepare (sampleRate, blockSize, static_cast<int> (chans));
+        shaper.setCapturedTarget (capturedTarget.data(), capturedTarget.size());
         shaper.setParameters (parameters);
 
         const auto latency = static_cast<std::size_t> (std::max (0, ToneShaper::latencyFor (parameters.quality, sampleRate)));
@@ -185,6 +187,35 @@ namespace unfurl::measure
         target.setProfile (profile);
         target.setHandles (handles);
         return { target.bandsDb().begin(), target.bandsDb().end() };
+    }
+
+    std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate)
+    {
+        constexpr int block = 512;
+        ToneShaper shaper;
+        shaper.prepare (sampleRate, block, 1);
+        ToneShaperParameters p;
+        p.capturing = true;
+        shaper.setParameters (p);
+
+        Signal buffer (block);
+        for (std::size_t i = 0; i < reference.size(); i += block)
+        {
+            const auto n = std::min<std::size_t> (block, reference.size() - i);
+            std::copy_n (reference.begin() + static_cast<std::ptrdiff_t> (i), n, buffer.begin());
+            float* io[] { buffer.data() };
+            shaper.process (io, 1, static_cast<int> (n));
+        }
+
+        p.capturing = false;
+        shaper.setParameters (p);
+        std::fill (buffer.begin(), buffer.end(), 0.0f);
+        float* io[] { buffer.data() };
+        shaper.process (io, 1, block);
+
+        std::vector<TargetCurve::Point> points (TargetCurve::maxCapturedPoints);
+        points.resize (shaper.capturedTarget (points.data(), points.size()));
+        return points;
     }
 
     double targetError (const std::vector<double>& bandsDb, const std::vector<double>& targetDb,
@@ -623,6 +654,57 @@ namespace unfurl::measure
             add ("target.mean.reduction100.steady.longterm", "Share of the target error removed at Amount 100%, Steady level and Long-term match (corpus mean)", 100.0 * (1.0 - bothFullMean / dryMean), "%");
         }
 
+        // 1b. Matching a captured reference: the reference's curve learned by Capture, then
+        // another source processed with the Captured target, scored against the reference's
+        // own long-term spectrum (not the captured curve, so the capture's fidelity counts).
+        {
+            struct Pair { const char* id; const char* name; Signal source; Signal reference; };
+            std::vector<Pair> pairs;
+            const auto mixReference = corpus::mix (rate, seconds);
+            pairs.push_back ({ "vocal", "vocal to the mix", corpus::vocal (rate, seconds), mixReference });
+            pairs.push_back ({ "drums", "drums to the mix", corpus::drums (rate, seconds), mixReference });
+            pairs.push_back ({ "bass", "bass to the mix", corpus::bass (rate, seconds), mixReference });
+            pairs.push_back ({ "mix", "mix to the vocal", corpus::mix (rate, seconds), corpus::vocal (rate, seconds) });
+
+            double dryMean = 0.0, fullMean = 0.0, reachMean = 0.0, floorMean = 0.0;
+            for (auto& pr : pairs)
+            {
+                const auto curve = captureCurve (pr.reference, rate);
+                const auto referenceBands = longTermBands (pr.reference, rate, settle);
+                const auto dryBands = longTermBands (pr.source, rate, settle);
+
+                const auto score = [&] (ToneShaperParameters q)
+                {
+                    q.profile = TargetProfile::captured;
+                    const auto wet = render ({ pr.source }, rate, q, 256, true, {}, curve)[0];
+                    return targetError (longTermBands (wet, rate, settle), referenceBands, centres, &dryBands);
+                };
+
+                const auto dry = targetError (dryBands, referenceBands, centres, &dryBands);
+                auto p = defaults();
+                p.amount = 1.0f;
+                const auto full = score (p);
+                p.longTermMatch = true;
+                p.fullReach = true;
+                const auto reach = score (p);
+                const auto floor = reachableFloor (dryBands, referenceBands, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb);
+                dryMean += dry; fullMean += full; reachMean += reach; floorMean += floor;
+
+                add (std::string ("capture.") + pr.id + ".points", std::string ("Points in the captured curve, ") + pr.name, static_cast<double> (curve.size()), "");
+                add (std::string ("capture.") + pr.id + ".dry", std::string ("Error against the captured reference, ") + pr.name + ", unprocessed", dry, "dB RMS");
+                add (std::string ("capture.") + pr.id + ".amount100", std::string ("Error against the captured reference, ") + pr.name + ", Captured target, Amount 100%", full, "dB RMS");
+                add (std::string ("capture.") + pr.id + ".amount100.longterm.fullreach", std::string ("Error against the captured reference, ") + pr.name + ", Captured target, Amount 100%, Long-term match and Full reach", reach, "dB RMS");
+                add (std::string ("capture.") + pr.id + ".floor", std::string ("Least error against the reference any band gains within Unfurl's limits could leave, ") + pr.name, floor, "dB RMS");
+            }
+
+            const auto n = static_cast<double> (pairs.size());
+            add ("capture.mean.dry", "Error against the captured reference, mean of the pairs, unprocessed", dryMean / n, "dB RMS");
+            add ("capture.mean.floor", "Least error against the reference within Unfurl's limits, mean of the pairs", floorMean / n, "dB RMS");
+            add ("capture.mean.reduction100", "Share of the error against the reference removed by the Captured target at Amount 100% (mean of the pairs)", 100.0 * (1.0 - fullMean / dryMean), "%");
+            add ("capture.mean.reduction100.longterm.fullreach", "Share of the error against the reference removed at Amount 100%, Long-term match and Full reach (mean of the pairs)", 100.0 * (1.0 - reachMean / dryMean), "%");
+            add ("capture.mean.reachable100.longterm.fullreach", "Share of the reachable error against the reference removed at Amount 100%, Long-term match and Full reach (mean of the pairs)", 100.0 * (dryMean - reachMean) / (dryMean - floorMean), "%");
+        }
+
         // 2. Loudness independence: the long-term change at three input levels.
         {
             const auto mix = corpus::mix (rate, seconds);
@@ -868,6 +950,16 @@ namespace unfurl::measure
                 add (std::string ("cpu.") + variantName (variant), std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), ") + variantLabel (variant),
                      100.0 * elapsed / cpuSeconds, "%");
             }
+
+            // While Capture listens (one more analysis), Normal.
+            auto p = defaults (Quality::normal);
+            p.squashDb = 6.0f;
+            p.colour = 0.3f;
+            p.capturing = true;
+            const auto start = std::chrono::steady_clock::now();
+            render (stereo, rate, p, 512);
+            const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
+            add ("cpu.normal.capturing", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, while Capture listens", 100.0 * elapsed / cpuSeconds, "%");
         }
 
         return out;

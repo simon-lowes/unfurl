@@ -43,6 +43,10 @@ namespace unfurl
             }
         }
 
+        capture.prepare (sampleRate);
+        captureMono.assign (static_cast<std::size_t> (maxBlock), 0.0f);
+        wasCapturing = false;
+
         colour.prepare (sampleRate);
         mix.prepare (sampleRate, 0.05);
         output.prepare (sampleRate, 0.05);
@@ -163,6 +167,63 @@ namespace unfurl
         mix.setTarget (std::clamp (p.mix, 0.0f, 1.0f));
         output.setTarget (dbToGain (p.outputDb));
         deltaBlend.setTarget (p.delta ? 1.0f : 0.0f);
+    }
+
+    void ToneShaper::listen (float* const* block, std::size_t chans, int n) noexcept
+    {
+        if (params.capturing && ! wasCapturing)
+            capture.start();
+
+        if (! params.capturing && wasCapturing)
+        {
+            // Finished: a curve from enough audio replaces the Captured profile's.
+            if (const auto count = capture.finish (capturedPoints.data(), capturedPoints.size()); count > 0)
+            {
+                capturedCount = count;
+                for (auto* path : { static_cast<ApplyPath*> (&lowLatency), static_cast<ApplyPath*> (&normal), static_cast<ApplyPath*> (&high) })
+                    path->setCapturedBase (capturedPoints.data(), capturedCount);
+                ++captureSerial;
+            }
+        }
+
+        wasCapturing = params.capturing;
+
+        if (! params.capturing || chans == 0 || n <= 0)
+            return;
+
+        const auto scale = 1.0f / static_cast<float> (chans);
+        for (int i = 0; i < n; ++i)
+        {
+            auto sum = 0.0f;
+            for (std::size_t ch = 0; ch < chans; ++ch)
+                sum += block[ch][i];
+            captureMono[static_cast<std::size_t> (i)] = sum * scale;
+        }
+
+        capture.push (captureMono.data(), static_cast<std::size_t> (n));
+    }
+
+    void ToneShaper::setCapturedTarget (const TargetCurve::Point* points, std::size_t count) noexcept
+    {
+        capturedCount = std::min (count, capturedPoints.size());
+        if (points != nullptr && capturedCount > 0)
+            std::copy (points, points + capturedCount, capturedPoints.begin());
+        else
+            capturedCount = 0;
+
+        for (auto* path : { static_cast<ApplyPath*> (&lowLatency), static_cast<ApplyPath*> (&normal), static_cast<ApplyPath*> (&high) })
+            path->setCapturedBase (capturedPoints.data(), capturedCount);
+
+        // A malformed curve is refused by the target (Universal instead); report what it took.
+        if (! normal.core().targetCurve().hasCapturedBase())
+            capturedCount = 0;
+    }
+
+    std::size_t ToneShaper::capturedTarget (TargetCurve::Point* points, std::size_t maxCount) const noexcept
+    {
+        const auto count = std::min (capturedCount, maxCount);
+        std::copy (capturedPoints.begin(), capturedPoints.begin() + static_cast<std::ptrdiff_t> (count), points);
+        return count;
     }
 
     void ToneShaper::encode (float* const* block, std::size_t chans, int n) noexcept
@@ -287,6 +348,7 @@ namespace unfurl
                     d[static_cast<std::size_t> (i)] = dryDelay[ch].process (block[ch][i]);
             }
 
+            listen (block, chans, n);
             encode (block, chans, n);
             applyPath (block, chans, n);
             decode (block, chans, n);

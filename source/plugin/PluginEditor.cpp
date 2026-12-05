@@ -33,7 +33,18 @@ namespace unfurl
         addChoice (target, targetLabel, ids::targetProfile, "Target", targetAttachment);
         targetLabel.setJustificationType (juce::Justification::centredRight);
         target.setTooltip ("The balance Amount aims for. Universal: any source or a mix (as before). "
-                           "Vocal: no low rumble, a darker top. Bass: the top rolls away above the bass's range.");
+                           "Vocal: no low rumble, a darker top. Bass: the top rolls away above the bass's range. "
+                           "Not used while Captured is on.");
+        addAndMakeVisible (capture);
+        capture.setTooltip ("Learn a target from a reference: click, play a track or a part that already sounds right "
+                            "(a second or more; you hear it unchanged), then click again. Its balance becomes the "
+                            "Captured target, kept with the session.");
+        capture.onClick = [this]
+        {
+            processor.setCapturing (! processor.isCapturing());
+            updateCaptureButton();
+        };
+        updateCaptureButton();
         addChoice (phase, phaseLabel, ids::phase, "Phase", phaseAttachment);
         phaseLabel.setJustificationType (juce::Justification::centredRight);
         phase.setTooltip ("How Normal and High apply their EQ. Linear: no phase shift, but a little ringing just before "
@@ -49,6 +60,8 @@ namespace unfurl
                                                                                 "so a kick or a bass note can't lift the top end with it. Off: as before." },
                                         std::tuple { &longTerm, ids::longTermMatch, "Aim at the balance over several seconds, not just the moment, so the mix as a whole "
                                                                                     "ends up where Amount says. Takes a few seconds to settle. Off: as before." },
+                                        std::tuple { &captured, ids::useCaptured, "Aim at the balance you captured (Capture) instead of the Target choice. "
+                                                                                  "Turns on by itself when a capture finishes. Off: the Target choice, as before." },
                                         std::tuple { &fullReach, ids::fullReach, "With Long-term on: let the long-term balance use the whole boost and cut range, so "
                                                                                  "Amount 100% gets much closer to the target. Does nothing while Long-term is off. Off: as before." } })
         {
@@ -61,6 +74,7 @@ namespace unfurl
         deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
         steadyAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::steadyLevel, steady);
         longTermAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::longTermMatch, longTerm);
+        capturedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::useCaptured, captured);
         fullReachAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::fullReach, fullReach);
         // Full reach refines Long-term match: dim it while that is off (it can still be set).
         longTerm.onStateChange = [this] { fullReach.setAlpha (longTerm.getToggleState() ? 1.0f : 0.5f); };
@@ -256,10 +270,19 @@ namespace unfurl
         copySlot.setTooltip (b ? "Copy B's settings to A" : "Copy A's settings to B");
     }
 
+    void UnfurlEditor::updateCaptureButton()
+    {
+        const auto on = processor.isCapturing();
+        capture.setToggleState (on, juce::dontSendNotification);
+        capture.setButtonText (on ? "Stop " + juce::String (juce::roundToInt (processor.secondsCaptured())) + " s" : juce::String ("Capture"));
+    }
+
     void UnfurlEditor::timerCallback()
     {
         if (processor.readDisplay (frame))
             spectrum.setFrame (frame);
+
+        updateCaptureButton();
 
         undoButton.setEnabled (processor.undoHistory().canUndo());
         redoButton.setEnabled (processor.undoHistory().canRedo());
@@ -331,6 +354,10 @@ namespace unfurl
         // The target choice on a strip above the display's right-hand end.
         {
             auto strip = area.removeFromTop (28).reduced (0, 2);
+            capture.setBounds (strip.removeFromRight (72));
+            strip.removeFromRight (4);
+            captured.setBounds (strip.removeFromRight (78));
+            strip.removeFromRight (4);
             target.setBounds (strip.removeFromRight (110));
             strip.removeFromRight (4);
             targetLabel.setBounds (strip.removeFromRight (52));

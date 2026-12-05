@@ -155,6 +155,9 @@ namespace unfurl
                                               juce::StringArray { "Linear", "Minimum" }, 0));
         // Off is how Long-term match played before; it does nothing without Long-term match.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::fullReach, version }, "Full reach", false));
+        // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
+        // the Target parameter's steps (and any automation of it) stay as they were.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::useCaptured, version }, "Captured target", false));
         return layout;
     }
 
@@ -181,7 +184,8 @@ namespace unfurl
           longTermMatch (state.getRawParameterValue (ids::longTermMatch)),
           targetProfile (state.getRawParameterValue (ids::targetProfile)),
           phase (state.getRawParameterValue (ids::phase)),
-          fullReach (state.getRawParameterValue (ids::fullReach))
+          fullReach (state.getRawParameterValue (ids::fullReach)),
+          useCaptured (state.getRawParameterValue (ids::useCaptured))
     {
     }
 
@@ -209,6 +213,8 @@ namespace unfurl
         p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
         p.phase = phase->load (std::memory_order_relaxed) > 0.5f ? Phase::minimum : Phase::linear;
         p.fullReach = fullReach->load (std::memory_order_relaxed) > 0.5f;
+        if (useCaptured->load (std::memory_order_relaxed) > 0.5f)
+            p.profile = TargetProfile::captured;
         return p;
     }
 } // namespace unfurl
