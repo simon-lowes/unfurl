@@ -77,9 +77,9 @@ namespace unfurl
         juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel, phaseLabel;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, targetAttachment, phaseAttachment;
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" };
+        juce::TextButton capture { "Capture" }, captured { "Captured" };   // before the attachments, which must go first
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, capturedAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
-        juce::TextButton capture { "Capture" }, captured { "Captured" };
         void updateCaptureButton();
         juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };
         juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
