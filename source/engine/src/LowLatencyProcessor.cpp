@@ -14,6 +14,7 @@ namespace unfurl
             throw std::invalid_argument ("LowLatencyProcessor needs a power-of-two FFT size");
 
         size = fftSize;
+        mask = size - 1;
         hop = size / 4;
         fft = std::make_unique<Fft> (size);
 
@@ -68,12 +69,25 @@ namespace unfurl
                 auto& r = ring[ch];
                 const auto* heard = key != nullptr ? key[ch] : channels[ch];
                 for (std::size_t i = 0; i < n; ++i)
-                    r[(pos + i) % size] = heard[done + i];
-
-                banks[ch].process (channels[ch] + done, n);
+                    r[(pos + i) & mask] = heard[done + i];  // size is a power of two
             }
 
-            pos = (pos + n) % size;
+            // Linked channels glide through the same gains: a pair in step is filtered
+            // together (the same output, the coefficients worked out once).
+            for (std::size_t ch = 0; ch < numChannels; ++ch)
+            {
+                if (ch + 1 < numChannels && banks[ch].inStepWith (banks[ch + 1]))
+                {
+                    banks[ch].processInStep (channels[ch] + done, banks[ch + 1], channels[ch + 1] + done, n);
+                    ++ch;
+                }
+                else
+                {
+                    banks[ch].process (channels[ch] + done, n);
+                }
+            }
+
+            pos = (pos + n) & mask;
             sinceHop += n;
             done += n;
 
@@ -98,7 +112,7 @@ namespace unfurl
         {
             const auto& r = ring[ch];
             for (std::size_t i = 0; i < size; ++i)
-                frame[i] = r[(pos + i) % size] * hann[i];
+                frame[i] = r[(pos + i) & mask] * hann[i];
 
             fft->forward (frame.data(), spectrum.data());
             coreFor (ch).addSpectrum (spectrum.data(), weight);

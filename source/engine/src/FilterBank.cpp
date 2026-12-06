@@ -73,6 +73,7 @@ namespace unfurl
         z2.resize (n);
         scratch.assign (n, 0.0f);
         correction.assign (n, 0.0f);
+        cascade.assign (n, Biquad::Coefficients {});
 
         for (std::size_t b = 0; b < n; ++b)
         {
@@ -88,6 +89,15 @@ namespace unfurl
             z1[b] = std::polar (1.0, -w);
             z2[b] = z1[b] * z1[b];
         }
+
+        // The shelves' frequency terms, worked out as Biquad::lowShelf() and highShelf() would
+        // (the same expressions), so coefficients() only has the gain left to do.
+        const auto lowW = 2.0 * pi * (freqs[0] * 1.2) / sampleRate;
+        const auto highW = 2.0 * pi * (freqs[n - 1] / 1.2) / sampleRate;
+        lowShelfCos = std::cos (lowW);
+        lowShelfSin = std::sin (lowW);
+        highShelfCos = std::cos (highW);
+        highShelfSin = std::sin (highW);
 
         // How 1 dB on each filter shows at every centre (filters are nearly linear in dB for
         // gains this size; the refinements in solve() take care of the rest).
@@ -110,10 +120,10 @@ namespace unfurl
         const auto last = freqs.size() - 1;
 
         if (filter == 0)
-            return Biquad::lowShelf (rate, freqs[0] * 1.2, gainDb, 0.9);
+            return Biquad::lowShelfAt (lowShelfCos, lowShelfSin, gainDb, 0.9);
 
         if (filter == last)
-            return Biquad::highShelf (rate, freqs[last] / 1.2, gainDb, 0.9);
+            return Biquad::highShelfAt (highShelfCos, highShelfSin, gainDb, 0.9);
 
         // Peaking, with the frequency terms precomputed: only A changes with the gain.
         const auto a = std::pow (10.0, gainDb / 40.0);
@@ -134,6 +144,23 @@ namespace unfurl
             if (filterGainsDb[j] == 0.0f)
                 continue;
             const auto c = coefficients (j, filterGainsDb[j]);
+            h *= (c.b0 + c.b1 * e1 + c.b2 * e2) / (1.0 + c.a1 * e1 + c.a2 * e2);
+        }
+
+        return static_cast<float> (20.0 * std::log10 (std::max (std::abs (h), 1.0e-12)));
+    }
+
+    float FilterBankDesign::responseAtCentre (std::size_t centre, const float* filterGainsDb, const Biquad::Coefficients* coefficientsFor) const noexcept
+    {
+        std::complex<double> h (1.0, 0.0);
+        const auto& e1 = z1[centre];
+        const auto& e2 = z2[centre];
+
+        for (std::size_t j = 0; j < freqs.size(); ++j)
+        {
+            if (filterGainsDb[j] == 0.0f)
+                continue;
+            const auto& c = coefficientsFor[j];
             h *= (c.b0 + c.b1 * e1 + c.b2 * e2) / (1.0 + c.a1 * e1 + c.a2 * e2);
         }
 
@@ -167,8 +194,14 @@ namespace unfurl
 
         for (int pass = 0; pass < 2; ++pass)
         {
+            // Each filter's coefficients once per refinement, not once per centre: the same
+            // values, n times fewer evaluations.
+            for (std::size_t j = 0; j < n; ++j)
+                if (filterGainsDb[j] != 0.0f)
+                    cascade[j] = coefficients (j, filterGainsDb[j]);
+
             for (std::size_t i = 0; i < n; ++i)
-                scratch[i] = bandGainsDb[i] - responseAtCentre (i, filterGainsDb);
+                scratch[i] = bandGainsDb[i] - responseAtCentre (i, filterGainsDb, cascade.data());
 
             multiply (scratch.data(), correction.data());
 
@@ -257,5 +290,58 @@ namespace unfurl
             done += n;
             untilUpdate -= static_cast<int> (n);
         }
+    }
+
+    bool FilterBankChannel::inStepWith (const FilterBankChannel& other) const noexcept
+    {
+        return design == other.design && glide == other.glide && glideLeft == other.glideLeft
+            && untilUpdate == other.untilUpdate && idle == other.idle
+            && current == other.current && target == other.target && step == other.step;
+    }
+
+    void FilterBankChannel::processInStep (float* data, FilterBankChannel& other, float* otherData, std::size_t numSamples) noexcept
+    {
+        std::size_t done = 0;
+
+        while (done < numSamples)
+        {
+            if (untilUpdate == 0)
+            {
+                if (glideLeft > 0)
+                {
+                    updateCoefficients();
+
+                    for (std::size_t j = 0; j < filters.size(); ++j)
+                        other.filters[j].setCoefficients (filters[j].coefficients());
+                }
+                untilUpdate = updateInterval;
+            }
+
+            const auto n = std::min (numSamples - done, static_cast<std::size_t> (untilUpdate));
+
+            if (! idle)
+                for (std::size_t j = 0; j < filters.size(); ++j)
+                {
+                    // Two independent recursions in one loop: the same arithmetic as two
+                    // separate passes, with twice the work in flight.
+                    auto& f = filters[j];
+                    auto& g = other.filters[j];
+                    auto* a = data + done;
+                    auto* b = otherData + done;
+                    for (std::size_t i = 0; i < n; ++i)
+                    {
+                        a[i] = f.process (a[i]);
+                        b[i] = g.process (b[i]);
+                    }
+                }
+
+            done += n;
+            untilUpdate -= static_cast<int> (n);
+        }
+
+        // The other channel's state follows (its gains glided exactly as these did).
+        std::copy (current.begin(), current.end(), other.current.begin());
+        other.glideLeft = glideLeft;
+        other.untilUpdate = untilUpdate;
     }
 } // namespace unfurl

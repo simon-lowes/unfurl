@@ -39,11 +39,16 @@ namespace unfurl
         float responseAt (double hz, const float* filterGainsDb) const noexcept;
 
     private:
+        /** responseAtCentre() with every filter's coefficients already worked out. */
+        float responseAtCentre (std::size_t centre, const float* filterGainsDb, const Biquad::Coefficients* coefficientsFor) const noexcept;
+
         double rate = 48000.0;
         std::vector<double> freqs, qs, cosW, alpha;
+        double lowShelfCos = 1.0, lowShelfSin = 0.0, highShelfCos = 1.0, highShelfSin = 0.0;
         std::vector<double> inverse;   // numFilters x numFilters, row-major
         std::vector<std::complex<double>> z1, z2;   // e^{-jw}, e^{-2jw} at each centre
         mutable std::vector<float> scratch, correction;
+        mutable std::vector<Biquad::Coefficients> cascade;   // solve()'s coefficients, once per refinement
     };
 
     class FilterBankChannel
@@ -56,6 +61,15 @@ namespace unfurl
         void setTargets (const float* filterGainsDb) noexcept;
 
         void process (float* data, std::size_t numSamples) noexcept UNFURL_NONBLOCKING;
+
+        /** True when the other channel would do exactly what this one does (the same gains,
+            glide and update timing), as linked channels always do. */
+        bool inStepWith (const FilterBankChannel& other) const noexcept UNFURL_NONBLOCKING;
+
+        /** process() for this channel and one in step with it (inStepWith()), together: the
+            coefficients are worked out once for both and the two run side by side. The
+            output is exactly what two process() calls would give. */
+        void processInStep (float* data, FilterBankChannel& other, float* otherData, std::size_t numSamples) noexcept UNFURL_NONBLOCKING;
 
         const std::vector<float>& currentGains() const noexcept { return current; }
 

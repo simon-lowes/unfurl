@@ -1122,20 +1122,45 @@ namespace unfurl::measure
         }
 
         // 5. CPU: stereo mix, typical settings, per mode, as a share of real time on one core.
+        // Each figure is the fastest of three renders: the slower ones measure whatever else the
+        // machine was doing (single runs moved by up to a point between runs).
         {
             const auto cpuSeconds = quick ? 5.0 : 20.0;
             const Channels stereo { corpus::mix (rate, cpuSeconds), corpus::mix (rate, cpuSeconds) };
+
+            const auto cpuShare = [&] (const ToneShaperParameters& p, const Channels* key)
+            {
+                auto fastest = 1.0e30;
+                for (int run = 0; run < 3; ++run)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    if (key != nullptr)
+                        render (stereo, rate, p, 512, true, {}, {}, key);
+                    else
+                        render (stereo, rate, p, 512);
+                    fastest = std::min (fastest, std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count());
+                }
+                return 100.0 * fastest / cpuSeconds;
+            };
+
             for (const auto& variant : allVariants)
             {
                 auto p = defaults (variant.quality);
                 p.phase = variant.phase;
                 p.squashDb = 6.0f;
                 p.colour = 0.3f;
-                const auto start = std::chrono::steady_clock::now();
-                render (stereo, rate, p, 512);
-                const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
                 add (std::string ("cpu.") + variantName (variant), std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), ") + variantLabel (variant),
-                     100.0 * elapsed / cpuSeconds, "%");
+                     cpuShare (p, nullptr), "%");
+            }
+
+            // The apply paths alone: Squash and Colour off (Colour's oversampled saturation is
+            // the same in every mode and costs more than any path).
+            for (const auto& variant : allVariants)
+            {
+                if (variant.phase != Phase::linear)
+                    continue;
+                add (std::string ("cpu.") + variantName (variant) + ".plain", std::string ("CPU, stereo 48 kHz, Squash and Colour off, share of one core (this machine), ") + variantLabel (variant),
+                     cpuShare (defaults (variant.quality), nullptr), "%");
             }
 
             // While Capture listens (one more analysis), Normal.
@@ -1143,18 +1168,12 @@ namespace unfurl::measure
             p.squashDb = 6.0f;
             p.colour = 0.3f;
             p.capturing = true;
-            const auto start = std::chrono::steady_clock::now();
-            render (stereo, rate, p, 512);
-            const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
-            add ("cpu.normal.capturing", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, while Capture listens", 100.0 * elapsed / cpuSeconds, "%");
+            add ("cpu.normal.capturing", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, while Capture listens", cpuShare (p, nullptr), "%");
 
             // With a stereo key on the sidechain, Normal.
             p.capturing = false;
             p.sidechain = true;
-            const auto keyedStart = std::chrono::steady_clock::now();
-            render (stereo, rate, p, 512, true, {}, {}, &stereo);
-            const auto keyedElapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - keyedStart).count();
-            add ("cpu.normal.sidechain", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, with a stereo sidechain", 100.0 * keyedElapsed / cpuSeconds, "%");
+            add ("cpu.normal.sidechain", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, with a stereo sidechain", cpuShare (p, &stereo), "%");
 
             // With Long-term match, Full reach and Precise, without and with Band fit, Normal.
             p.sidechain = false;
@@ -1162,12 +1181,9 @@ namespace unfurl::measure
             for (const auto fit : { false, true })
             {
                 p.bandFit = fit;
-                const auto fitStart = std::chrono::steady_clock::now();
-                render (stereo, rate, p, 512);
-                const auto fitElapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - fitStart).count();
                 add (fit ? "cpu.normal.longterm.fullreach.precise.bandfit" : "cpu.normal.longterm.fullreach.precise",
                      std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, Long-term match, Full reach and Precise") + (fit ? " and Band fit" : ""),
-                     100.0 * fitElapsed / cpuSeconds, "%");
+                     cpuShare (p, nullptr), "%");
             }
         }
 

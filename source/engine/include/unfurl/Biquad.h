@@ -72,10 +72,17 @@ namespace unfurl
 
         static Coefficients lowShelf (double sampleRate, double hz, double gainDb, double slope = 1.0) noexcept
         {
-            const auto a = std::pow (10.0, gainDb / 40.0);
             const auto w = 2.0 * pi * hz / sampleRate;
-            const auto c = std::cos (w);
-            const auto alpha = std::sin (w) / 2.0 * std::sqrt ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0);
+            return lowShelfAt (std::cos (w), std::sin (w), gainDb, slope);
+        }
+
+        /** lowShelf() with cos (w) and sin (w) of its frequency already worked out (the same
+            arithmetic, so the same coefficients), for callers that change only the gain. */
+        static Coefficients lowShelfAt (double cosW, double sinW, double gainDb, double slope = 1.0) noexcept
+        {
+            const auto a = std::pow (10.0, gainDb / 40.0);
+            const auto c = cosW;
+            const auto alpha = sinW / 2.0 * std::sqrt ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0);
             const auto sa = 2.0 * std::sqrt (a) * alpha;
             const auto a0 = (a + 1.0) + (a - 1.0) * c + sa;
             return { a * ((a + 1.0) - (a - 1.0) * c + sa) / a0, 2.0 * a * ((a - 1.0) - (a + 1.0) * c) / a0,
@@ -85,10 +92,16 @@ namespace unfurl
 
         static Coefficients highShelf (double sampleRate, double hz, double gainDb, double slope = 1.0) noexcept
         {
-            const auto a = std::pow (10.0, gainDb / 40.0);
             const auto w = 2.0 * pi * hz / sampleRate;
-            const auto c = std::cos (w);
-            const auto alpha = std::sin (w) / 2.0 * std::sqrt ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0);
+            return highShelfAt (std::cos (w), std::sin (w), gainDb, slope);
+        }
+
+        /** highShelf() with cos (w) and sin (w) already worked out (see lowShelfAt()). */
+        static Coefficients highShelfAt (double cosW, double sinW, double gainDb, double slope = 1.0) noexcept
+        {
+            const auto a = std::pow (10.0, gainDb / 40.0);
+            const auto c = cosW;
+            const auto alpha = sinW / 2.0 * std::sqrt ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0);
             const auto sa = 2.0 * std::sqrt (a) * alpha;
             const auto a0 = (a + 1.0) - (a - 1.0) * c + sa;
             return { a * ((a + 1.0) + (a - 1.0) * c + sa) / a0, -2.0 * a * ((a - 1.0) + (a + 1.0) * c) / a0,
