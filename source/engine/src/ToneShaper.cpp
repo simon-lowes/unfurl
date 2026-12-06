@@ -159,6 +159,7 @@ namespace unfurl
             sp->setSteadyLevel (p.steadyLevel);
             sp->setLongTermMatch (p.longTermMatch);
             sp->setFullReach (p.fullReach);
+            sp->setPreciseMatch (p.preciseMatch);
         }
 
         normal.setMinimumPhase (p.phase == Phase::minimum);

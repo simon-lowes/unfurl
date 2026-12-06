@@ -48,6 +48,12 @@ namespace unfurl
             however the power-keeping offset falls. */
         void setFullReach (bool on) noexcept { aim.setFullReach (on); fullReach = on; }
 
+        /** Precise (off by default, as before): the aim isn't smoothed across bands, so each
+            band's long-term balance lands on its own target rather than on a blur of its
+            neighbours'. The trim moves only over seconds, so this sharpens the long-term
+            curve without letting the short-term gains cut narrow notches. */
+        void setPrecise (bool on) noexcept { aim.setBandSmoothing (! on); }
+
         /** One analysed (not gated) frame: its band levels and the balance gains it is given,
             both dB, and the target. Updates trimDb(). */
         void process (const float* frameDb, const float* gainsDb, const float* targetDb) noexcept;

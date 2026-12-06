@@ -42,6 +42,7 @@ namespace unfurl
         juce::TextButton& steadyButton() noexcept { return steady; }
         juce::TextButton& longTermButton() noexcept { return longTerm; }
         juce::TextButton& fullReachButton() noexcept { return fullReach; }
+        juce::TextButton& preciseButton() noexcept { return precise; }
         juce::TextButton& sidechainButton() noexcept { return sidechain; }
         juce::TextButton& deltaButton() noexcept { return delta; }
         juce::TextButton& captureButton() noexcept { return capture; }
@@ -77,9 +78,9 @@ namespace unfurl
         juce::ComboBox presets, speed, quality, stereo, target, phase;
         juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel, phaseLabel;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, targetAttachment, phaseAttachment;
-        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, sidechain { "Sidechain" };
+        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, sidechain { "Sidechain" };
         juce::TextButton capture { "Capture" }, captured { "Captured" };   // before the attachments, which must go first
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, capturedAttachment, sidechainAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, preciseAttachment, capturedAttachment, sidechainAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
         void updateCaptureButton();
         juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };

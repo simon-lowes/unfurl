@@ -221,3 +221,33 @@ TEST_CASE ("Long-term match with full reach may trim beyond maxTrimDb, within th
     CHECK (widestTrim (false) <= unfurl::LongTermMatch::maxTrimDb);
     CHECK (widestTrim (true) > unfurl::LongTermMatch::maxTrimDb + 3.0f);
 }
+
+TEST_CASE ("Long-term match with Precise lands each band on its own aim, not a blur of its neighbours'", "[longterm][precise]")
+{
+    // A steady balance, flat but for band 6 sitting 6 dB high; the short-term gains do nothing.
+    std::vector<float> levels (numBands, -60.0f);
+    levels[6] = -54.0f;
+    const std::vector<float> target (numBands, -60.0f);
+    const std::vector<float> none (numBands, 0.0f);
+
+    auto smooth = prepared (1.0f);
+    auto fine = prepared (1.0f);
+    fine.setPrecise (true);
+
+    for (std::size_t i = 0; i < warmUpFrames() + 1000; ++i)
+    {
+        smooth.process (levels.data(), none.data(), target.data());
+        fine.process (levels.data(), none.data(), target.data());
+    }
+
+    // Precise: band 6 is trimmed 6 dB below the rest, and its neighbours exactly as the rest.
+    const auto& t = fine.trimDb();
+    REQUIRE_THAT (t[6] - t[0], WithinAbs (-6.0, 0.01));
+    REQUIRE_THAT (t[5] - t[0], WithinAbs (0.0, 0.01));
+    REQUIRE_THAT (t[7] - t[0], WithinAbs (0.0, 0.01));
+
+    // Smoothed (the default): the cut spreads into the neighbours and band 6 gets well under 6 dB.
+    const auto& u = smooth.trimDb();
+    REQUIRE (u[6] - u[0] > -4.0f);
+    REQUIRE (u[5] - u[0] < -0.5f);
+}

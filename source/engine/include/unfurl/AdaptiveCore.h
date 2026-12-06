@@ -46,6 +46,11 @@ namespace unfurl
             curve's shape (slid to where they clip least) rather than the curve after its
             power-keeping offset (GainComputer::setFullReach()). Off by default, as before. */
         void setFullReach (bool on) noexcept;
+
+        /** Precise, a refinement of Long-term match (it does nothing without it): the long-term
+            aim isn't smoothed across bands (LongTermMatch::setPrecise()). Off by default, as
+            before. */
+        void setPreciseMatch (bool on) noexcept { longTerm.setPrecise (on); }
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
         void setProfile (TargetProfile profile) noexcept { if (profile != target.profile()) target.setProfile (profile); }
         void setCapturedBase (const TargetCurve::Point* points, std::size_t count) noexcept { target.setCapturedBase (points, count); }

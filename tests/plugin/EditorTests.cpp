@@ -145,6 +145,22 @@ TEST_CASE ("The Full reach switch drives its parameter, starts off and is dimmed
     REQUIRE (editor.fullReachButton().getAlpha() > 0.99f);
 }
 
+TEST_CASE ("The Precise switch drives its parameter, starts off and is dimmed while Long-term is off", "[editor][precise]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.preciseButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::preciseMatch), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (editor.preciseButton().getAlpha() < 1.0f);
+
+    editor.preciseButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::preciseMatch), WithinAbs (1.0, 1.0e-6));
+
+    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (editor.preciseButton().getAlpha() > 0.99f);
+}
+
 TEST_CASE ("The Sidechain switch drives its parameter and starts off", "[editor][sidechain]")
 {
     unfurl::UnfurlProcessor processor;
