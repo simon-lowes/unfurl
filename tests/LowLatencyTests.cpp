@@ -1,3 +1,4 @@
+#include "ProgrammeMaterial.h"
 #include "SpectrumHelpers.h"
 
 #include <unfurl/Biquad.h>
@@ -230,4 +231,128 @@ TEST_CASE ("Low latency does not allocate while it runs", "[lowlatency][realtime
         shaper.process (ch, 2, 256);
     }
     REQUIRE (counter.count() == 0);
+}
+
+TEST_CASE ("Shelves from precomputed trig are the cookbook's shelves exactly", "[lowlatency][filterbank]")
+{
+    for (const auto rate : { 44100.0, 48000.0, 96000.0 })
+        for (const auto hz : { 30.0, 180.0, 15000.0 })
+            for (const auto gain : { -30.0, -7.25, 0.0, 0.5, 12.0, 30.0 })
+            {
+                const auto w = 2.0 * unfurl::pi * hz / rate;
+                const auto low = unfurl::Biquad::lowShelf (rate, hz, gain, 0.9);
+                const auto lowAt = unfurl::Biquad::lowShelfAt (std::cos (w), std::sin (w), gain, 0.9);
+                const auto high = unfurl::Biquad::highShelf (rate, hz, gain, 0.9);
+                const auto highAt = unfurl::Biquad::highShelfAt (std::cos (w), std::sin (w), gain, 0.9);
+
+                INFO (rate << " Hz rate, " << hz << " Hz, " << gain << " dB");
+                REQUIRE (low.b0 == lowAt.b0);
+                REQUIRE (low.b1 == lowAt.b1);
+                REQUIRE (low.b2 == lowAt.b2);
+                REQUIRE (low.a1 == lowAt.a1);
+                REQUIRE (low.a2 == lowAt.a2);
+                REQUIRE (high.b0 == highAt.b0);
+                REQUIRE (high.b1 == highAt.b1);
+                REQUIRE (high.b2 == highAt.b2);
+                REQUIRE (high.a1 == highAt.a1);
+                REQUIRE (high.a2 == highAt.a2);
+            }
+}
+
+TEST_CASE ("Filter bank channels run in step give exactly what separate passes give", "[lowlatency][filterbank]")
+{
+    const auto rate = 48000.0;
+    const int hop = 256;
+
+    unfurl::BandLayout layout;
+    layout.prepare (rate, 1024, {});
+    unfurl::FilterBankDesign design;
+    design.prepare (rate, layout);
+    const auto n = design.numFilters();
+
+    unfurl::FilterBankChannel left, right, pairLeft, pairRight;
+    for (auto* c : { &left, &right, &pairLeft, &pairRight })
+        c->prepare (design, hop);
+
+    auto l = testing::programme::mix (rate, 1.0);
+    auto r = testing::programme::drums (rate, 1.0, 7);
+    r.resize (l.size());
+    auto pl = l, pr = r;
+
+    REQUIRE (pairLeft.inStepWith (pairRight));
+
+    // New targets every hop (gliding most of the time), in awkward block sizes.
+    std::vector<float> bands (n), filters (n);
+    std::size_t at = 0, sinceTargets = 0;
+    int frame = 0;
+    const std::size_t blocks[] = { 1, 37, 256, 5, 511, 16, 100 };
+
+    for (std::size_t k = 0; at < l.size(); ++k)
+    {
+        if (sinceTargets == 0)
+        {
+            for (std::size_t b = 0; b < n; ++b)
+                bands[b] = 8.0f * std::sin (0.3f * static_cast<float> (b) + 0.7f * static_cast<float> (frame));
+            design.solve (bands.data(), filters.data());
+            for (auto* c : { &left, &right, &pairLeft, &pairRight })
+                c->setTargets (filters.data());
+            ++frame;
+        }
+
+        const auto len = std::min ({ blocks[k % std::size (blocks)], l.size() - at, static_cast<std::size_t> (hop) - sinceTargets });
+
+        left.process (l.data() + at, len);
+        right.process (r.data() + at, len);
+
+        REQUIRE (pairLeft.inStepWith (pairRight));
+        pairLeft.processInStep (pl.data() + at, pairRight, pr.data() + at, len);
+
+        at += len;
+        sinceTargets = (sinceTargets + len) % static_cast<std::size_t> (hop);
+    }
+
+    REQUIRE (pl == l);
+    REQUIRE (pr == r);
+    REQUIRE (pairRight.currentGains() == right.currentGains());
+
+    // Channels told different things are no longer in step, and are run separately.
+    bands.assign (n, 3.0f);
+    design.solve (bands.data(), filters.data());
+    pairLeft.setTargets (filters.data());
+    REQUIRE_FALSE (pairLeft.inStepWith (pairRight));
+}
+
+TEST_CASE ("Low latency stereo: linked and unlinked channels match one-channel renders", "[lowlatency][stereo]")
+{
+    // Linked channels are filtered in step (FilterBankChannel::processInStep); identical
+    // channels must come out identical, and L/R must give each channel its own mono render.
+    const auto rate = 48000.0;
+    const auto signal = testing::programme::mix (rate, 2.0);
+
+    for (const auto mode : { unfurl::StereoMode::linked, unfurl::StereoMode::leftRight })
+    {
+        unfurl::ToneShaper stereo;
+        stereo.prepare (rate, 256, 2);
+        auto p = stereo.parameters();
+        p.quality = unfurl::Quality::lowLatency;
+        p.stereo = mode;
+        p.amount = 1.0f;
+        stereo.setParameters (p);
+
+        auto a = signal, b = signal;
+        for (std::size_t i = 0; i < a.size(); i += 256)
+        {
+            float* ch[] = { a.data() + i, b.data() + i };
+            stereo.process (ch, 2, static_cast<int> (std::min<std::size_t> (256, a.size() - i)));
+        }
+
+        unfurl::ToneShaper mono;
+        mono.prepare (rate, 256, 1);
+        mono.setParameters (p);
+        const auto expected = render (mono, signal);
+
+        INFO ("stereo mode " << static_cast<int> (mode));
+        REQUIRE (a == b);
+        REQUIRE (a == expected);
+    }
 }

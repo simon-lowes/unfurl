@@ -35,6 +35,6 @@ namespace unfurl
 
         std::vector<float> hann, frame, spectrum, filterGains;
         std::array<std::vector<float>, maxChannels> ring;
-        std::size_t size = 0, hop = 0, pos = 0, sinceHop = 0;
+        std::size_t size = 0, mask = 0, hop = 0, pos = 0, sinceHop = 0;
     };
 } // namespace unfurl
