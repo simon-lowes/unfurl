@@ -19,6 +19,15 @@ namespace unfurl
         hop and coefficients are recomputed every 16 samples, so changes never click.
 
         Design and matrices are made in prepare(); everything else is real-time safe. */
+    /** Runs data through count biquads in series, exactly as count whole passes one after
+        the other would (the same arithmetic in the same order for every filter), but with
+        four filters' recursions in flight at once, so it isn't held up waiting on each. */
+    void runCascade (Biquad* filters, std::size_t count, float* data, std::size_t numSamples) noexcept UNFURL_NONBLOCKING;
+
+    /** runCascade() for two channels, each with its own filters, side by side. */
+    void runCascadeInStep (Biquad* filters, float* data, Biquad* otherFilters, float* otherData,
+                           std::size_t count, std::size_t numSamples) noexcept UNFURL_NONBLOCKING;
+
     class FilterBankDesign
     {
     public:

@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <array>
 #include <cmath>
 
 using Catch::Matchers::WithinAbs;
@@ -135,5 +136,33 @@ TEST_CASE ("Downsampling rejects what would alias", "[oversampling]")
 
         INFO (f << " Hz at 192 kHz leaks at " << testing::toDb (peak) << " dB");
         REQUIRE (testing::toDb (peak) < -95.0);
+    }
+}
+
+TEST_CASE ("Oversampling two channels at once gives exactly what one at a time gives", "[oversampling]")
+{
+    unfurl::Oversampler4x a, b, pairA, pairB;
+
+    for (int i = 0; i < 4000; ++i)
+    {
+        const auto x = static_cast<float> (0.7 * std::sin (0.031 * i) + 0.2 * std::sin (1.9 * i));
+        const auto w = static_cast<float> (0.5 * std::cos (0.17 * i) - 0.3 * std::sin (2.7 * i));
+
+        std::array<double, 4> ha {}, hb {}, pa {}, pb {};
+        a.up (x, ha);
+        b.up (w, hb);
+        unfurl::Oversampler4x::upPair (pairA, x, pa, pairB, w, pb);
+        REQUIRE (pa == ha);
+        REQUIRE (pb == hb);
+
+        // Something non-linear between, as Colour does, then back down.
+        for (auto* h : { &ha, &hb, &pa, &pb })
+            for (auto& s : *h)
+                s = std::tanh (2.0 * s);
+
+        float da = 0.0f, db = 0.0f;
+        unfurl::Oversampler4x::downPair (pairA, pa, da, pairB, pb, db);
+        REQUIRE (da == a.down (ha));
+        REQUIRE (db == b.down (hb));
     }
 }
