@@ -16,6 +16,13 @@ namespace unfurl
         return (std::tanh (driveGain * x + bias) - tb) / (driveGain * (1.0 - tb * tb));
     }
 
+    double Colour::shape (double x, std::size_t band) const noexcept
+    {
+        // saturate (x, drive[band], bias[band]) with its constant terms already worked out:
+        // the same arithmetic on the same values, so the same result to the bit.
+        return (std::tanh (drive[band] * x + bias[band]) - tanhBias[band]) / slope[band];
+    }
+
     void Colour::prepare (double sampleRate)
     {
         rate = sampleRate;
@@ -80,6 +87,12 @@ namespace unfurl
         {
             drive[b] = std::pow (10.0, (minDriveDb + bandWeights[b] * (maxDriveDb - minDriveDb) * colour) / 20.0);
             bias[b] = bandBias[b] * colour;
+
+            // saturate()'s terms that don't depend on the signal, worked out as it works
+            // them out (the same expressions), so each sample needs one tanh, not two.
+            const auto tb = std::tanh (bias[b]);
+            tanhBias[b] = tb;
+            slope[b] = drive[b] * (1.0 - tb * tb);
         }
     }
 
@@ -96,9 +109,7 @@ namespace unfurl
             const auto top = c.hp2[1].process (c.hp2[0].process (rest));
             const auto lowAligned = c.lowAllpass.process (low);
 
-            s = saturate (lowAligned, drive[0], bias[0])
-              + saturate (mid, drive[1], bias[1])
-              + saturate (top, drive[2], bias[2]);
+            s = shape (lowAligned, 0) + shape (mid, 1) + shape (top, 2);
         }
 
         // Bias leaves a little DC: a 5 Hz high-pass takes it out.
@@ -106,6 +117,67 @@ namespace unfurl
         c.wetDc = y - c.wetDcIn + dcCoeff * c.wetDc;
         c.wetDcIn = y;
         return static_cast<float> (c.wetDc);
+    }
+
+    void Colour::colourPair (Channel& c, Channel& d, float x, float w, float& yc, float& yd) noexcept
+    {
+        // colourSample() on two channels with their steps interleaved: each channel's
+        // arithmetic is unchanged, so each result is the same to the bit.
+        std::array<double, 4> hc {}, hd {};
+        Oversampler4x::upPair (c.wetOs, x, hc, d.wetOs, w, hd);
+
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            auto& s = hc[k];
+            auto& t = hd[k];
+            const auto lowC = c.lp1[1].process (static_cast<float> (c.lp1[0].process (static_cast<float> (s))));
+            const auto lowD = d.lp1[1].process (static_cast<float> (d.lp1[0].process (static_cast<float> (t))));
+            const auto restC = c.hp1[1].process (c.hp1[0].process (static_cast<float> (s)));
+            const auto restD = d.hp1[1].process (d.hp1[0].process (static_cast<float> (t)));
+            const auto midC = c.lp2[1].process (c.lp2[0].process (restC));
+            const auto midD = d.lp2[1].process (d.lp2[0].process (restD));
+            const auto topC = c.hp2[1].process (c.hp2[0].process (restC));
+            const auto topD = d.hp2[1].process (d.hp2[0].process (restD));
+            const auto alignedC = c.lowAllpass.process (lowC);
+            const auto alignedD = d.lowAllpass.process (lowD);
+
+            s = shape (alignedC, 0) + shape (midC, 1) + shape (topC, 2);
+            t = shape (alignedD, 0) + shape (midD, 1) + shape (topD, 2);
+        }
+
+        float fc = 0.0f, fd = 0.0f;
+        Oversampler4x::downPair (c.wetOs, hc, fc, d.wetOs, hd, fd);
+        const double y = fc;
+        const double z = fd;
+        c.wetDc = y - c.wetDcIn + dcCoeff * c.wetDc;
+        c.wetDcIn = y;
+        d.wetDc = z - d.wetDcIn + dcCoeff * d.wetDc;
+        d.wetDcIn = z;
+        yc = static_cast<float> (c.wetDc);
+        yd = static_cast<float> (d.wetDc);
+    }
+
+    void Colour::linearPair (Channel& c, Channel& d, float x, float w, float& yc, float& yd) noexcept
+    {
+        std::array<double, 4> hc {}, hd {};
+        Oversampler4x::upPair (c.dryOs, x, hc, d.dryOs, w, hd);
+
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            hc[k] = c.dryAllpass2.process (c.dryAllpass1.process (static_cast<float> (hc[k])));
+            hd[k] = d.dryAllpass2.process (d.dryAllpass1.process (static_cast<float> (hd[k])));
+        }
+
+        float fc = 0.0f, fd = 0.0f;
+        Oversampler4x::downPair (c.dryOs, hc, fc, d.dryOs, hd, fd);
+        const double y = fc;
+        const double z = fd;
+        c.dryDc = y - c.dryDcIn + dcCoeff * c.dryDc;
+        c.dryDcIn = y;
+        d.dryDc = z - d.dryDcIn + dcCoeff * d.dryDc;
+        d.dryDcIn = z;
+        yc = static_cast<float> (c.dryDc);
+        yd = static_cast<float> (d.dryDc);
     }
 
     float Colour::linearSample (Channel& c, float x) noexcept
@@ -139,30 +211,54 @@ namespace unfurl
 
             double inPower = 0.0, outPower = 0.0;
 
-            for (std::size_t ch = 0; ch < numChannels; ++ch)
+            const auto mixWet = [&] (Channel& c, float& sample, float y)
             {
-                auto& c = channels[ch];
+                // The input's power is measured through the same 5 Hz high-pass as the
+                // output, so sub-sonic content it removes doesn't count as lost level.
+                const auto x = sample;
+                c.measureDc = x - c.measureDcIn + dcCoeff * c.measureDc;
+                c.measureDcIn = x;
+                inPower += c.measureDc * c.measureDc;
+                outPower += static_cast<double> (y) * y;
+                sample = x + blend * (y * makeUp - x);
+            };
 
+            if (numChannels == 2)
+            {
+                // Both channels at once (colourPair(), linearPair()): the same arithmetic per
+                // channel, in the same order, so the same output as one at a time.
                 if (wet != nullptr)
                 {
-                    const auto x = wet[ch][i];
-                    const auto y = colourSample (c, x);
-
-                    // The input's power is measured through the same 5 Hz high-pass as the
-                    // output, so sub-sonic content it removes doesn't count as lost level.
-                    c.measureDc = x - c.measureDcIn + dcCoeff * c.measureDc;
-                    c.measureDcIn = x;
-                    inPower += c.measureDc * c.measureDc;
-                    outPower += static_cast<double> (y) * y;
-                    wet[ch][i] = x + blend * (y * makeUp - x);
+                    float y0 = 0.0f, y1 = 0.0f;
+                    colourPair (channels[0], channels[1], wet[0][i], wet[1][i], y0, y1);
+                    mixWet (channels[0], wet[0][i], y0);
+                    mixWet (channels[1], wet[1][i], y1);
                 }
 
                 if (dry != nullptr)
                 {
-                    const auto x = dry[ch][i];
-                    dry[ch][i] = x + blend * (linearSample (c, x) - x);
+                    float y0 = 0.0f, y1 = 0.0f;
+                    const auto x0 = dry[0][i];
+                    const auto x1 = dry[1][i];
+                    linearPair (channels[0], channels[1], x0, x1, y0, y1);
+                    dry[0][i] = x0 + blend * (y0 - x0);
+                    dry[1][i] = x1 + blend * (y1 - x1);
                 }
             }
+            else
+                for (std::size_t ch = 0; ch < numChannels; ++ch)
+                {
+                    auto& c = channels[ch];
+
+                    if (wet != nullptr)
+                        mixWet (c, wet[ch][i], colourSample (c, wet[ch][i]));
+
+                    if (dry != nullptr)
+                    {
+                        const auto x = dry[ch][i];
+                        dry[ch][i] = x + blend * (linearSample (c, x) - x);
+                    }
+                }
 
             // Loudness match over about half a second, held through silence.
             powerIn = inPower + powerCoeff * (powerIn - inPower);

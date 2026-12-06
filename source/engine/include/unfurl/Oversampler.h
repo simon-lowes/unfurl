@@ -26,6 +26,12 @@ namespace unfurl
             void reset() noexcept;
             double process (double x) noexcept;
 
+            /** x[k] = chains[k]->process (x[k]) for each of N different chains, to the bit,
+                with their sections interleaved so none waits on its own recursion alone
+                (instantiated for N = 2 and 4). */
+            template <std::size_t N>
+            static void processChains (const std::array<AllpassChain*, N>& chains, std::array<double, N>& x) noexcept;
+
         private:
             std::vector<double> a, xState, yState;
         };
@@ -39,6 +45,10 @@ namespace unfurl
             /** One input sample in, two output samples out. */
             void process (double x, double& out0, double& out1) noexcept;
 
+            /** process() on two upsamplers (two channels) at once; the same results. */
+            static void processPair (Upsampler2x& p, double xp, double& p0, double& p1,
+                                     Upsampler2x& q, double xq, double& q0, double& q1) noexcept;
+
         private:
             AllpassChain even, odd;
         };
@@ -51,6 +61,10 @@ namespace unfurl
 
             /** Two input samples in, one output sample out. */
             double process (double in0, double in1) noexcept;
+
+            /** process() on two downsamplers at once: returns p's output, q's in qOut. */
+            static double processPair (Downsampler2x& p, double p0, double p1,
+                                       Downsampler2x& q, double q0, double q1, double& qOut) noexcept;
 
         private:
             AllpassChain even, odd;
@@ -77,6 +91,13 @@ namespace unfurl
 
         /** Four samples at the higher rate back to one. */
         float down (const std::array<double, 4>& in) noexcept;
+
+        /** up() and down() for two oversamplers (two channels) at once, their filters
+            interleaved: exactly what separate calls give. */
+        static void upPair (Oversampler4x& p, float xp, std::array<double, 4>& outP,
+                            Oversampler4x& q, float xq, std::array<double, 4>& outQ) noexcept;
+        static void downPair (Oversampler4x& p, const std::array<double, 4>& inP, float& outP,
+                              Oversampler4x& q, const std::array<double, 4>& inQ, float& outQ) noexcept;
 
     private:
         halfband::Upsampler2x up1, up2a;

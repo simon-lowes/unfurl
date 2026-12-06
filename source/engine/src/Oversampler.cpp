@@ -113,6 +113,45 @@ namespace unfurl
             return x;
         }
 
+        template <std::size_t N>
+        void AllpassChain::processChains (const std::array<AllpassChain*, N>& chains, std::array<double, N>& x) noexcept
+        {
+            const auto n = chains[0]->a.size();
+            bool same = true;
+            for (const auto* c : chains)
+                same = same && c->a.size() == n;
+
+            if (! same)
+            {
+                for (std::size_t k = 0; k < N; ++k)
+                    x[k] = chains[k]->process (x[k]);
+                return;
+            }
+
+            // Independent chains in one loop: each section of each chain does exactly what
+            // process() does, with the other chains' work in flight while it waits.
+            std::array<const double*, N> a {};
+            std::array<double*, N> xs {}, ys {};
+            for (std::size_t k = 0; k < N; ++k)
+            {
+                a[k] = chains[k]->a.data();
+                xs[k] = chains[k]->xState.data();
+                ys[k] = chains[k]->yState.data();
+            }
+
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t k = 0; k < N; ++k)
+                {
+                    const auto y = a[k][i] * (x[k] - ys[k][i]) + xs[k][i];
+                    xs[k][i] = x[k];
+                    ys[k][i] = y;
+                    x[k] = y;
+                }
+        }
+
+        template void AllpassChain::processChains<2> (const std::array<AllpassChain*, 2>&, std::array<double, 2>&) noexcept;
+        template void AllpassChain::processChains<4> (const std::array<AllpassChain*, 4>&, std::array<double, 4>&) noexcept;
+
         namespace
         {
             void split (const std::vector<double>& c, std::vector<double>& evens, std::vector<double>& odds)
@@ -183,6 +222,44 @@ namespace unfurl
         up2a.reset();
         down1.reset();
         down2a.reset();
+    }
+
+    void halfband::Upsampler2x::processPair (Upsampler2x& p, double xp, double& p0, double& p1,
+                                             Upsampler2x& q, double xq, double& q0, double& q1) noexcept
+    {
+        std::array<double, 4> v { xp, xp, xq, xq };
+        AllpassChain::processChains<4> ({ &p.even, &p.odd, &q.even, &q.odd }, v);
+        p0 = v[0];
+        p1 = v[1];
+        q0 = v[2];
+        q1 = v[3];
+    }
+
+    double halfband::Downsampler2x::processPair (Downsampler2x& p, double p0, double p1, Downsampler2x& q, double q0, double q1, double& qOut) noexcept
+    {
+        std::array<double, 4> v { p1, p0, q1, q0 };
+        AllpassChain::processChains<4> ({ &p.even, &p.odd, &q.even, &q.odd }, v);
+        qOut = 0.5 * (v[2] + v[3]);
+        return 0.5 * (v[0] + v[1]);
+    }
+
+    void Oversampler4x::upPair (Oversampler4x& p, float xp, std::array<double, 4>& outP,
+                                Oversampler4x& q, float xq, std::array<double, 4>& outQ) noexcept
+    {
+        double pa = 0.0, pb = 0.0, qa = 0.0, qb = 0.0;
+        halfband::Upsampler2x::processPair (p.up1, xp, pa, pb, q.up1, xq, qa, qb);
+        halfband::Upsampler2x::processPair (p.up2a, pa, outP[0], outP[1], q.up2a, qa, outQ[0], outQ[1]);
+        halfband::Upsampler2x::processPair (p.up2a, pb, outP[2], outP[3], q.up2a, qb, outQ[2], outQ[3]);
+    }
+
+    void Oversampler4x::downPair (Oversampler4x& p, const std::array<double, 4>& inP, float& outP,
+                                  Oversampler4x& q, const std::array<double, 4>& inQ, float& outQ) noexcept
+    {
+        double qa = 0.0, qb = 0.0, qOut = 0.0;
+        const auto pa = halfband::Downsampler2x::processPair (p.down2a, inP[0], inP[1], q.down2a, inQ[0], inQ[1], qa);
+        const auto pb = halfband::Downsampler2x::processPair (p.down2a, inP[2], inP[3], q.down2a, inQ[2], inQ[3], qb);
+        outP = static_cast<float> (halfband::Downsampler2x::processPair (p.down1, pa, pb, q.down1, qa, qb, qOut));
+        outQ = static_cast<float> (qOut);
     }
 
     void Oversampler4x::up (float x, std::array<double, 4>& out) noexcept

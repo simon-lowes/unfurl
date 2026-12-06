@@ -59,6 +59,128 @@ namespace unfurl
             m = std::move (inv);
             return true;
         }
+
+        /** Four filters in series over n >= 3 samples, run as a wavefront: filter k works on
+            sample t - k while filter 0 takes sample t, so four independent recursions are in
+            flight instead of one. Every filter sees the same inputs in the same order and does
+            the same arithmetic as four whole passes, so the output is the same to the bit. */
+        void cascadeFour (Biquad* f, float* x, std::size_t n) noexcept
+        {
+            auto f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3];
+
+            auto o0 = f0.process (x[0]);
+            auto o1 = f1.process (o0);
+            o0 = f0.process (x[1]);
+            auto o2 = f2.process (o1);
+            o1 = f1.process (o0);
+            o0 = f0.process (x[2]);
+
+            for (std::size_t t = 3; t < n; ++t)
+            {
+                x[t - 3] = f3.process (o2);
+                o2 = f2.process (o1);
+                o1 = f1.process (o0);
+                o0 = f0.process (x[t]);
+            }
+
+            x[n - 3] = f3.process (o2);
+            o2 = f2.process (o1);
+            o1 = f1.process (o0);
+            x[n - 2] = f3.process (o2);
+            o2 = f2.process (o1);
+            x[n - 1] = f3.process (o2);
+
+            f[0] = f0;
+            f[1] = f1;
+            f[2] = f2;
+            f[3] = f3;
+        }
+
+        /** cascadeFour() for two channels side by side (eight recursions in flight). */
+        void cascadeFourInStep (Biquad* f, float* x, Biquad* g, float* y, std::size_t n) noexcept
+        {
+            auto f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3];
+            auto g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3];
+
+            auto o0 = f0.process (x[0]);
+            auto p0 = g0.process (y[0]);
+            auto o1 = f1.process (o0);
+            auto p1 = g1.process (p0);
+            o0 = f0.process (x[1]);
+            p0 = g0.process (y[1]);
+            auto o2 = f2.process (o1);
+            auto p2 = g2.process (p1);
+            o1 = f1.process (o0);
+            p1 = g1.process (p0);
+            o0 = f0.process (x[2]);
+            p0 = g0.process (y[2]);
+
+            for (std::size_t t = 3; t < n; ++t)
+            {
+                x[t - 3] = f3.process (o2);
+                y[t - 3] = g3.process (p2);
+                o2 = f2.process (o1);
+                p2 = g2.process (p1);
+                o1 = f1.process (o0);
+                p1 = g1.process (p0);
+                o0 = f0.process (x[t]);
+                p0 = g0.process (y[t]);
+            }
+
+            x[n - 3] = f3.process (o2);
+            y[n - 3] = g3.process (p2);
+            o2 = f2.process (o1);
+            p2 = g2.process (p1);
+            o1 = f1.process (o0);
+            p1 = g1.process (p0);
+            x[n - 2] = f3.process (o2);
+            y[n - 2] = g3.process (p2);
+            o2 = f2.process (o1);
+            p2 = g2.process (p1);
+            x[n - 1] = f3.process (o2);
+            y[n - 1] = g3.process (p2);
+
+            f[0] = f0;
+            f[1] = f1;
+            f[2] = f2;
+            f[3] = f3;
+            g[0] = g0;
+            g[1] = g1;
+            g[2] = g2;
+            g[3] = g3;
+        }
+    }
+
+    void runCascade (Biquad* filters, std::size_t count, float* data, std::size_t numSamples) noexcept
+    {
+        std::size_t j = 0;
+
+        if (numSamples >= 3)
+            for (; j + 4 <= count; j += 4)
+                cascadeFour (filters + j, data, numSamples);
+
+        for (; j < count; ++j)
+            filters[j].process (data, numSamples);
+    }
+
+    void runCascadeInStep (Biquad* filters, float* data, Biquad* otherFilters, float* otherData, std::size_t count, std::size_t numSamples) noexcept
+    {
+        std::size_t j = 0;
+
+        if (numSamples >= 3)
+            for (; j + 4 <= count; j += 4)
+                cascadeFourInStep (filters + j, data, otherFilters + j, otherData, numSamples);
+
+        for (; j < count; ++j)
+        {
+            auto& f = filters[j];
+            auto& g = otherFilters[j];
+            for (std::size_t i = 0; i < numSamples; ++i)
+            {
+                data[i] = f.process (data[i]);
+                otherData[i] = g.process (otherData[i]);
+            }
+        }
     }
 
     void FilterBankDesign::prepare (double sampleRate, const BandLayout& layout)
@@ -284,8 +406,7 @@ namespace unfurl
             const auto n = std::min (numSamples - done, static_cast<std::size_t> (untilUpdate));
 
             if (! idle)
-                for (auto& f : filters)
-                    f.process (data + done, n);
+                runCascade (filters.data(), filters.size(), data + done, n);
 
             done += n;
             untilUpdate -= static_cast<int> (n);
@@ -320,20 +441,7 @@ namespace unfurl
             const auto n = std::min (numSamples - done, static_cast<std::size_t> (untilUpdate));
 
             if (! idle)
-                for (std::size_t j = 0; j < filters.size(); ++j)
-                {
-                    // Two independent recursions in one loop: the same arithmetic as two
-                    // separate passes, with twice the work in flight.
-                    auto& f = filters[j];
-                    auto& g = other.filters[j];
-                    auto* a = data + done;
-                    auto* b = otherData + done;
-                    for (std::size_t i = 0; i < n; ++i)
-                    {
-                        a[i] = f.process (a[i]);
-                        b[i] = g.process (b[i]);
-                    }
-                }
+                runCascadeInStep (filters.data(), data + done, other.filters.data(), otherData + done, filters.size(), n);
 
             done += n;
             untilUpdate -= static_cast<int> (n);

@@ -256,3 +256,48 @@ TEST_CASE ("Colour does not allocate while it runs", "[colour][realtime]")
     }
     REQUIRE (counter.count() == 0);
 }
+
+TEST_CASE ("Colour on two channels gives each exactly the one-channel output", "[colour]")
+{
+    // Two channels run side by side (Colour::colourPair, linearPair); one channel runs alone
+    // (colourSample, linearSample). With silence on the other channel the linked loudness
+    // match sees exactly the mono render's powers (silence stays exactly zero through every
+    // stage), so the signal's channel must equal the mono render to the bit, wet and dry,
+    // through the on-ramp and at full blend, whichever side it is on.
+    for (const auto amount : { 0.05f, 0.4f, 1.0f })
+        for (const std::size_t side : { 0, 1 })
+        {
+            const auto signal = testing::programme::mix (rate, 1.0);
+            const std::vector<float> silence (signal.size(), 0.0f);
+
+            unfurl::Colour mono, stereo;
+            for (auto* c : { &mono, &stereo })
+            {
+                c->prepare (rate);
+                c->setAmount (amount);
+            }
+
+            auto monoWet = signal, monoDry = signal;
+            std::vector<float> wet[2] = { silence, silence }, dry[2] = { silence, silence };
+            wet[side] = signal;
+            dry[side] = signal;
+
+            for (std::size_t i = 0; i < signal.size(); i += 300)
+            {
+                const auto n = std::min<std::size_t> (300, signal.size() - i);
+                float* mw[] = { monoWet.data() + i };
+                float* md[] = { monoDry.data() + i };
+                mono.process (mw, md, 1, n);
+
+                float* sw[] = { wet[0].data() + i, wet[1].data() + i };
+                float* sd[] = { dry[0].data() + i, dry[1].data() + i };
+                stereo.process (sw, sd, 2, n);
+            }
+
+            CAPTURE (amount, side);
+            REQUIRE (wet[side] == monoWet);
+            REQUIRE (dry[side] == monoDry);
+            REQUIRE (wet[1 - side] == silence);
+            REQUIRE (dry[1 - side] == silence);
+        }
+}

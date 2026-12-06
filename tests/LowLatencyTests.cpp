@@ -356,3 +356,50 @@ TEST_CASE ("Low latency stereo: linked and unlinked channels match one-channel r
         REQUIRE (a == expected);
     }
 }
+
+TEST_CASE ("The filter cascade gives exactly what one whole pass per filter gives", "[lowlatency][filterbank]")
+{
+    // runCascade() overlaps the filters' recursions; every filter must still see the same
+    // samples in the same order, so the output and the filters' state are equal to the bit,
+    // for any number of filters and any block length (including those it runs plainly).
+    const auto rate = 48000.0;
+    const auto input = testing::programme::mix (rate, 0.05);
+
+    for (std::size_t count : { 0, 1, 3, 4, 5, 8, 11, 32 })
+        for (std::size_t len : { 1, 2, 3, 4, 7, 16, 37 })
+        {
+            std::vector<unfurl::Biquad> serialA (count), serialB (count), alone (count), pairA (count), pairB (count);
+            for (std::size_t j = 0; j < count; ++j)
+            {
+                const auto hz = std::min (60.0 * std::pow (1.6, static_cast<double> (j)), 20000.0);
+                const auto c = unfurl::Biquad::peak (rate, hz, 1.2, 9.0 * std::sin (static_cast<double> (j) + 0.5));
+                const auto d = unfurl::Biquad::peak (rate, hz * 1.1, 0.8, -6.0 * std::cos (static_cast<double> (j)));
+                serialA[j].setCoefficients (c);
+                alone[j].setCoefficients (c);
+                pairA[j].setCoefficients (c);
+                serialB[j].setCoefficients (d);
+                pairB[j].setCoefficients (d);
+            }
+
+            const std::vector<float> a (input.begin(), input.begin() + 300);
+            const std::vector<float> b (input.rbegin(), input.rbegin() + 300);
+            auto refA = a, refB = b, outAlone = a, outA = a, outB = b;
+
+            // Block after block, so the state each carries forward is compared as well.
+            for (std::size_t at = 0; at + len <= a.size(); at += len)
+            {
+                for (auto& f : serialA)
+                    f.process (refA.data() + at, len);
+                for (auto& f : serialB)
+                    f.process (refB.data() + at, len);
+
+                unfurl::runCascade (alone.data(), count, outAlone.data() + at, len);
+                unfurl::runCascadeInStep (pairA.data(), outA.data() + at, pairB.data(), outB.data() + at, count, len);
+            }
+
+            CAPTURE (count, len);
+            REQUIRE (outAlone == refA);
+            REQUIRE (outA == refA);
+            REQUIRE (outB == refB);
+        }
+}

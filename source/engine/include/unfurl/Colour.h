@@ -63,6 +63,9 @@ namespace unfurl
         void resetChannel (Channel& c) noexcept;
         float colourSample (Channel& c, float x) noexcept;
         float linearSample (Channel& c, float x) noexcept;
+        double shape (double x, std::size_t band) const noexcept;
+        void colourPair (Channel& c, Channel& d, float x, float w, float& yc, float& yd) noexcept;
+        void linearPair (Channel& c, Channel& d, float x, float w, float& yc, float& yd) noexcept;
 
         std::array<Channel, maxChannels> channels;
         double rate = 48000.0;
@@ -71,6 +74,8 @@ namespace unfurl
         float colour = 0.0f, target = 0.0f, blend = 0.0f, blendStep = 0.001f;
         std::array<double, 3> drive { 1.0, 1.0, 1.0 };
         std::array<double, 3> bias { 0.0, 0.0, 0.0 };
+        std::array<double, 3> tanhBias { 0.0, 0.0, 0.0 };   // tanh (bias), per band
+        std::array<double, 3> slope { 1.0, 1.0, 1.0 };      // drive (1 - tanh^2 bias): saturate()'s divisor
 
         // Loudness match: mean powers in and out, and the gain between them.
         double powerIn = 0.0, powerOut = 0.0, powerCoeff = 0.9999;
