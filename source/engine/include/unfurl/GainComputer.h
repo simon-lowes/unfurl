@@ -50,6 +50,12 @@ namespace unfurl
         void setFullReach (bool on) noexcept { fullReach = on; }
         static constexpr float fullReachGuardDb = maxCutDb + maxBoostDb;
 
+        /** Smoothing across bands (on by default, as earlier betas): two passes of a
+            [1/4, 1/2, 1/4] kernel, so the short-term gains never cut a narrow notch. Off is
+            for a slow, long-term aim (LongTermMatch's Precise), where each band may land on its
+            own target; the bin gains are still interpolated smoothly between band centres. */
+        void setBandSmoothing (bool on) noexcept { bandSmoothing = on; }
+
         /** Updates the gains from one frame of measured levels and the target, both in dB. */
         void process (const float* measuredDb, const float* targetDb) noexcept;
 
@@ -64,6 +70,7 @@ namespace unfurl
         float amountValue = 0.5f;
         float levelSmoothing = 0.0f;
         bool fullReach = false;
+        bool bandSmoothing = true;
         double heldMakeUp = 0.0;
         bool makeUpPrimed = false;
     };

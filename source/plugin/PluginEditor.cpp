@@ -64,6 +64,9 @@ namespace unfurl
                                                                                   "Turns on by itself when a capture finishes. Off: the Target choice, as before." },
                                         std::tuple { &fullReach, ids::fullReach, "With Long-term on: let the long-term balance use the whole boost and cut range, so "
                                                                                  "Amount 100% gets much closer to the target. Does nothing while Long-term is off. Off: as before." },
+                                        std::tuple { &precise, ids::preciseMatch, "With Long-term on: let each band's long-term balance land on its own part of the target "
+                                                                            "rather than a blend with its neighbours'. Only the slow, long-term part sharpens; the moment-to-moment "
+                                                                            "gains stay as smooth as before. Does nothing while Long-term is off. Off: as before." },
                                         std::tuple { &sidechain, ids::sidechain, "Listen to the sidechain input instead: another track's balance sets the EQ this one gets, "
                                                                                  "and Capture learns from it, so a reference can be captured without routing it through. "
                                                                                  "Route a track to Unfurl's sidechain in your DAW; with nothing routed, Unfurl hears its own input. Off: as before." } })
@@ -80,8 +83,14 @@ namespace unfurl
         capturedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::useCaptured, captured);
         fullReachAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::fullReach, fullReach);
         sidechainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::sidechain, sidechain);
-        // Full reach refines Long-term match: dim it while that is off (it can still be set).
-        longTerm.onStateChange = [this] { fullReach.setAlpha (longTerm.getToggleState() ? 1.0f : 0.5f); };
+        preciseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::preciseMatch, precise);
+        // Full reach and Precise refine Long-term match: dim them while that is off (they can still be set).
+        longTerm.onStateChange = [this]
+        {
+            const auto alpha = longTerm.getToggleState() ? 1.0f : 0.5f;
+            fullReach.setAlpha (alpha);
+            precise.setAlpha (alpha);
+        };
         longTerm.onStateChange();
         quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
                             "Changing it while playing leaves a short gap.");
@@ -371,6 +380,8 @@ namespace unfurl
             phaseLabel.setBounds (strip.removeFromRight (48));
             strip.removeFromRight (12);
             fullReach.setBounds (strip.removeFromRight (84));
+            strip.removeFromRight (4);
+            precise.setBounds (strip.removeFromRight (58));
             strip.removeFromRight (8);
             sidechain.setBounds (strip.removeFromRight (84));
         }

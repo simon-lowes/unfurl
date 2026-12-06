@@ -99,6 +99,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     p.state().getParameter (unfurl::ids::fullReach)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::useCaptured)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::sidechain)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::preciseMatch)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -115,6 +116,7 @@ TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[st
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::fullReach)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::useCaptured)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::sidechain)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::preciseMatch)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_FALSE (p.hasCapturedTarget());
 }
 
@@ -289,6 +291,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::fullReach, 0.0f },       // off: how Long-term match played before it
         { unfurl::ids::useCaptured, 0.0f },     // off: the Target choice, as the first beta had
         { unfurl::ids::sidechain, 0.0f },       // off: the input analysed, as the first beta did
+        { unfurl::ids::preciseMatch, 0.0f },       // off: how Long-term match played before it
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -345,6 +348,8 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE (engineAfter (unfurl::ids::steadyLevel, 1.0f).steadyLevel);
     REQUIRE (engineAfter (unfurl::ids::longTermMatch, 1.0f).longTermMatch);
     REQUIRE (engineAfter (unfurl::ids::fullReach, 1.0f).fullReach);
+    REQUIRE (engineAfter (unfurl::ids::preciseMatch, 1.0f).preciseMatch);
+    REQUIRE_FALSE (engineAfter (unfurl::ids::preciseMatch, 0.0f).preciseMatch);
     REQUIRE (engineAfter (unfurl::ids::sidechain, 1.0f).sidechain);
     REQUIRE_FALSE (engineAfter (unfurl::ids::sidechain, 0.0f).sidechain);
     REQUIRE (engineAfter (unfurl::ids::phase, 0.0f).phase == unfurl::Phase::linear);

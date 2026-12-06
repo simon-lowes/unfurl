@@ -49,6 +49,7 @@ namespace unfurl
         void setSteadyLevel (bool steady) noexcept { for (auto& c : cores) c.setSteadyLevel (steady); }
         void setLongTermMatch (bool on) noexcept { for (auto& c : cores) c.setLongTermMatch (on); }
         void setFullReach (bool on) noexcept { for (auto& c : cores) c.setFullReach (on); }
+        void setPreciseMatch (bool on) noexcept { for (auto& c : cores) c.setPreciseMatch (on); }
 
         /** The core channel ch is analysed by (all channels share core 0 when linked). */
         const AdaptiveCore& core (std::size_t ch = 0) const noexcept { return cores[linked ? 0 : ch]; }

@@ -74,7 +74,8 @@ namespace unfurl
         for (std::size_t b = 0; b < bands; ++b)
             gains[b] = std::clamp (amountValue * (deviation[b] - shift), -maxCutDb, allowed[b]) * focus[b];
 
-        smoothAcrossBands();
+        if (bandSmoothing)
+            smoothAcrossBands();
 
         // Smoothing spreads a little gain past the Focus edges; take it back out.
         for (std::size_t b = 0; b < bands; ++b)

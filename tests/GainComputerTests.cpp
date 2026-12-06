@@ -323,3 +323,51 @@ TEST_CASE ("Full reach slides the limits towards the side that needs them", "[ga
 
     CHECK (depthOf (true) > depthOf (false) + 3.0f);
 }
+
+TEST_CASE ("Without band smoothing a single band's correction stays in that band", "[gain][precise]")
+{
+    // A flat balance with one band 6 dB up: smoothed, the cut spreads over five bands; without
+    // smoothing only that band is cut, by the whole amount, and the power is still kept.
+    const std::vector<float> target (32, -60.0f);
+    auto measured = target;
+    measured[12] += 6.0f;
+
+    unfurl::GainComputer smooth, sharp;
+    for (auto* gc : { &smooth, &sharp })
+    {
+        prepare (*gc);
+        gc->setAmount (1.0f);
+    }
+    sharp.setBandSmoothing (false);
+    smooth.process (measured.data(), target.data());
+    sharp.process (measured.data(), target.data());
+
+    const auto& s = sharp.gainsDb();
+    const auto level = s[0];
+    REQUIRE_THAT (s[12] - level, WithinAbs (-6.0, 1.0e-3));
+    for (std::size_t b = 0; b < 32; ++b)
+        if (b != 12)
+            REQUIRE_THAT (s[b], WithinAbs (level, 1.0e-4));
+
+    REQUIRE (smooth.gainsDb()[12] - smooth.gainsDb()[0] > -6.0f * 0.5f);
+    REQUIRE (smooth.gainsDb()[11] < smooth.gainsDb()[0] - 0.5f);
+    REQUIRE_THAT (powerChangeDb (measured, s), WithinAbs (0.0, 1.0e-3));
+}
+
+TEST_CASE ("Band smoothing is on by default", "[gain][precise]")
+{
+    const std::vector<float> target (32, -60.0f);
+    auto measured = target;
+    measured[12] += 6.0f;
+
+    unfurl::GainComputer plain, explicitlyOn;
+    for (auto* gc : { &plain, &explicitlyOn })
+    {
+        prepare (*gc);
+        gc->setAmount (1.0f);
+    }
+    explicitlyOn.setBandSmoothing (true);
+    plain.process (measured.data(), target.data());
+    explicitlyOn.process (measured.data(), target.data());
+    REQUIRE (plain.gainsDb() == explicitlyOn.gainsDb());
+}

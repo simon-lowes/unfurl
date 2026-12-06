@@ -161,6 +161,8 @@ namespace unfurl
         // Off analyses the input, as before; on with nothing routed to the sidechain input
         // (or the host offering none) analyses the input too.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::sidechain, version }, "Sidechain", false));
+        // Off is how Long-term match played before; it does nothing without Long-term match.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::preciseMatch, version }, "Precise match", false));
         return layout;
     }
 
@@ -189,7 +191,8 @@ namespace unfurl
           phase (state.getRawParameterValue (ids::phase)),
           fullReach (state.getRawParameterValue (ids::fullReach)),
           useCaptured (state.getRawParameterValue (ids::useCaptured)),
-          sidechain (state.getRawParameterValue (ids::sidechain))
+          sidechain (state.getRawParameterValue (ids::sidechain)),
+          preciseMatch (state.getRawParameterValue (ids::preciseMatch))
     {
     }
 
@@ -217,6 +220,7 @@ namespace unfurl
         p.profile = static_cast<TargetProfile> (juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (targetProfile->load (std::memory_order_relaxed))));
         p.phase = phase->load (std::memory_order_relaxed) > 0.5f ? Phase::minimum : Phase::linear;
         p.fullReach = fullReach->load (std::memory_order_relaxed) > 0.5f;
+        p.preciseMatch = preciseMatch->load (std::memory_order_relaxed) > 0.5f;
         p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
         if (useCaptured->load (std::memory_order_relaxed) > 0.5f)
             p.profile = TargetProfile::captured;
