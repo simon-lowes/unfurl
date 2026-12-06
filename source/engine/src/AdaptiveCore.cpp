@@ -22,6 +22,8 @@ namespace unfurl
         gainComputer.prepare (widths);
         longTerm.prepare (widths, framesPerSecond);
         longTerm.setWindow (longTermSeconds);
+        fit.prepare (bands, framesPerSecond);
+        fit.setWindow (longTermSeconds);
 
         squash.prepare (widths, bands.binWidthHz(), sampleRate / static_cast<double> (fftSize / 4));
 
@@ -31,6 +33,7 @@ namespace unfurl
 
         frameDb.assign (bands.numBands(), -150.0f);
         balanceDb.assign (bands.numBands(), 0.0f);
+        realisedDb.assign (bands.numBands(), 0.0f);
         combinedDb.assign (bands.numBands(), 0.0f);
         binGainsDb.assign (bands.numBins(), 0.0f);
         binGainsLinear.assign (bands.numBins(), 1.0f);
@@ -42,6 +45,7 @@ namespace unfurl
         gainComputer.reset();
         squash.reset();
         longTerm.reset();
+        fit.reset();
         std::fill (frameDb.begin(), frameDb.end(), -150.0f);
         std::fill (balanceDb.begin(), balanceDb.end(), 0.0f);
         std::fill (combinedDb.begin(), combinedDb.end(), 0.0f);
@@ -65,7 +69,10 @@ namespace unfurl
     {
         // Each time it is switched on it starts afresh, from what it hears next.
         if (on && ! longTermOn)
+        {
             longTerm.reset();
+            fit.reset();
+        }
 
         longTermOn = on;
     }
@@ -77,6 +84,15 @@ namespace unfurl
         // drums for no gain in the long-term balance).
         fullReachOn = on;
         longTerm.setFullReach (on);
+    }
+
+    void AdaptiveCore::setBandFit (bool on) noexcept
+    {
+        // Each time it is switched on it starts afresh.
+        if (on && ! bandFitOn)
+            fit.reset();
+
+        bandFitOn = on;
     }
 
     void AdaptiveCore::setFocus (float lowHz, float highHz) noexcept
@@ -121,15 +137,33 @@ namespace unfurl
         {
             // Gated frames (silence, fades) don't count towards the long-term balance.
             if (analysed && follower.hasLevels())
-                longTerm.process (frameDb.data(), raw.data(), target.bandsDb().data());
+            {
+                // With band fit, what the short-term gains made of this frame is measured
+                // through the applied curve, not taken as set.
+                if (bandFitOn)
+                {
+                    fit.realisedOnFrame (analysis.binPowers().data(), raw.data(), realisedDb.data());
+                    fit.addFrame (analysis.binPowers().data());
+                }
+
+                longTerm.process (frameDb.data(), bandFitOn ? realisedDb.data() : raw.data(), target.bandsDb().data());
+            }
 
             // With full reach the gains already carry a power-keeping offset beyond the
             // limits, so only the wide guard applies here too.
             const auto lowest = fullReachOn ? -GainComputer::fullReachGuardDb : -GainComputer::maxCutDb;
             const auto highest = fullReachOn ? GainComputer::fullReachGuardDb : GainComputer::maxBoostDb;
             const auto& trim = longTerm.trimDb();
-            for (std::size_t b = 0; b < balanceDb.size(); ++b)
-                balanceDb[b] = std::clamp (raw[b] + trim[b] * focus[b], lowest, highest);
+
+            // Band fit: the trim lands in the long-term spectrum as meant.
+            if (bandFitOn)
+                fit.apply (raw.data(), trim.data(), focus.data(), longTerm.importance().data(), balanceDb.data());
+            else
+                for (std::size_t b = 0; b < balanceDb.size(); ++b)
+                    balanceDb[b] = raw[b] + trim[b] * focus[b];
+
+            for (auto& g : balanceDb)
+                g = std::clamp (g, lowest, highest);
         }
         else
         {

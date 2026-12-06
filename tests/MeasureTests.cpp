@@ -481,6 +481,88 @@ TEST_CASE ("Scorecard: Precise takes Long-term match and Full reach closer still
     }
 }
 
+TEST_CASE ("Scorecard: Band fit takes Long-term match, Full reach and Precise closer still, and changes nothing alone", "[measure][scorecard][bandfit]")
+{
+    const auto target = ms::targetBands (rate);
+    const auto centres = ms::bandCentres (rate);
+
+    // With Long-term match, Full reach and Precise: the corpus ends closer at Amount 100% (by
+    // 1 dB or more summed over the five sources, on this shorter material), no source ends
+    // more than 0.05 dB further, and 100% is never further than 50%.
+    const ms::Signal sources[] { ms::corpus::vocal (rate, 8.0), ms::corpus::drums (rate, 8.0), ms::corpus::bass (rate, 8.0),
+                                 ms::corpus::mix (rate, 8.0), ms::corpus::bumpedNoise (rate, 8.0, 0.1f) };
+    double fineSum = 0.0, fitSum = 0.0;
+    for (const auto& source : sources)
+    {
+        const auto dry = ms::longTermBands (source, rate, 3.0);
+        const auto score = [&] (const unfurl::ToneShaperParameters& p)
+        { return ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres, &dry); };
+
+        unfurl::ToneShaperParameters p;
+        p.longTermMatch = p.fullReach = p.preciseMatch = true;
+        p.amount = 1.0f;
+        const auto fineFull = score (p);
+        p.bandFit = true;
+        const auto fitFull = score (p);
+        p.amount = 0.5f;
+        const auto fitHalf = score (p);
+        CHECK (fitFull <= fineFull + 0.05);
+        CHECK (fitFull <= fitHalf + 0.05);
+        fineSum += fineFull;
+        fitSum += fitFull;
+    }
+    CHECK (fitSum <= fineSum - 1.0);
+
+    // Off is the default, and on its own (Long-term match off) it changes nothing at all.
+    unfurl::ToneShaperParameters defaults;
+    REQUIRE_FALSE (defaults.bandFit);
+    const auto drums = ms::corpus::drums (rate, 6.0);
+    for (const auto q : { unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = q;
+        p.amount = 1.0f;
+        p.fullReach = p.preciseMatch = true;
+        const auto plain = ms::render ({ drums }, rate, p)[0];
+        p.bandFit = true;
+        const auto alone = ms::render ({ drums }, rate, p)[0];
+        REQUIRE (plain == alone);
+    }
+
+    // Loudness independence and the null at Amount 0 hold with it on.
+    const auto mix = ms::corpus::mix (rate, 8.0);
+    {
+        unfurl::ToneShaperParameters p;
+        p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+        std::vector<std::vector<double>> changes;
+        for (const auto gain : { 1.0f, 0.125f, 0.015625f })
+        {
+            auto in = mix;
+            for (auto& x : in)
+                x *= gain;
+            const auto before = ms::longTermBands (in, rate, 3.0);
+            const auto after = ms::longTermBands (ms::render ({ in }, rate, p)[0], rate, 3.0);
+            std::vector<double> change (before.size());
+            for (std::size_t b = 0; b < change.size(); ++b)
+                change[b] = after[b] - before[b];
+            changes.push_back (change);
+        }
+        for (std::size_t l = 1; l < changes.size(); ++l)
+            for (std::size_t b = 0; b < centres.size(); ++b)
+                if (centres[b] >= 40.0f && centres[b] <= 16000.0f)
+                    CHECK (std::abs (changes[l][b] - changes[0][b]) < 0.1);
+    }
+
+    for (const auto q : { unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = q;
+        p.amount = 0.0f;
+        p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+        CHECK (ms::residualDb (ms::render ({ mix }, rate, p)[0], mix) < -120.0);
+    }
+}
+
 TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; Universal is the default", "[measure][scorecard][profile]")
 {
     const auto centres = ms::bandCentres (rate);

@@ -160,6 +160,7 @@ namespace unfurl
             sp->setLongTermMatch (p.longTermMatch);
             sp->setFullReach (p.fullReach);
             sp->setPreciseMatch (p.preciseMatch);
+            sp->setBandFit (p.bandFit);
         }
 
         normal.setMinimumPhase (p.phase == Phase::minimum);

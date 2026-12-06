@@ -60,10 +60,16 @@ namespace unfurl
 
         const std::vector<float>& trimDb() const noexcept { return trim; }
 
+        /** How much each band's long-term balance matters (for BandFit): 1 for a band up to 20
+            dB short of where the target would put it, fading to 0 at 30 dB short, past which a
+            band is treated as essentially empty (the aim starts withholding its boost there,
+            GainComputer, and the measurements stop scoring it). */
+        const std::vector<float>& importance() const noexcept { return weight; }
+
     private:
         GainComputer aim;
         std::vector<double> input, output;
-        std::vector<float> longTermDb, trim;
+        std::vector<float> longTermDb, trim, weight;
         double frameRate = 100.0;
         double windowFrames = 600.0;
         double frames = 0.0;

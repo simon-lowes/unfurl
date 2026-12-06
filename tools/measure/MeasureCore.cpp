@@ -561,6 +561,7 @@ namespace unfurl::measure
             double profileDryMean = 0.0, profileHalfMean = 0.0, profileFullMean = 0.0, profileLongFullMean = 0.0;
             double floorMean = 0.0;
             double reachBothFullMean = 0.0, reachLongHalfMean = 0.0, reachLongFullMean = 0.0, profileReachLongFullMean = 0.0;
+            double fitHalfMean = 0.0, fitFullMean = 0.0, profileFitFullMean = 0.0;
             double fineLongFullMean = 0.0, fineReachHalfMean = 0.0, fineReachFullMean = 0.0, profileFineReachFullMean = 0.0;
             const auto floorOf = [&] (const std::vector<double>& dry, const std::vector<double>& aim)
             { return reachableFloor (dry, aim, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb); };
@@ -613,7 +614,16 @@ namespace unfurl::measure
                 const auto fineReachFull = score (p);
                 p.amount = 0.5f;
                 const auto fineReachHalf = score (p);
+                // And with Band fit on top (it refines Long-term match: the trim lands in the
+                // long-term spectrum as meant, through the curve drawn between band centres).
+                p.bandFit = true;
+                const auto fitHalf = score (p);
                 p.amount = 1.0f;
+                const auto fitFull = score (p);
+                p.bandFit = false;
+                fitHalfMean += fitHalf; fitFullMean += fitFull;
+                add (std::string ("target.") + s.id + ".amount50.longterm.fullreach.precise.bandfit", std::string ("Target error, ") + s.name + ", Amount 50%, Long-term match, Full reach, Precise and Band fit", fitHalf, "dB RMS");
+                add (std::string ("target.") + s.id + ".amount100.longterm.fullreach.precise.bandfit", std::string ("Target error, ") + s.name + ", Amount 100%, Long-term match, Full reach, Precise and Band fit", fitFull, "dB RMS");
                 p.fullReach = false;
                 const auto fineLongFull = score (p);
                 p.preciseMatch = false;
@@ -643,6 +653,7 @@ namespace unfurl::measure
                     profileDryMean += dry; profileHalfMean += half; profileFullMean += full; profileLongFullMean += longFull;
                     profileReachLongFullMean += reachLongFull;
                     profileFineReachFullMean += fineReachFull;
+                    profileFitFullMean += fitFull;
                     continue;
                 }
 
@@ -663,6 +674,10 @@ namespace unfurl::measure
                 q.preciseMatch = true;
                 const auto ownFineReachFull = scoreOwn (q);
                 profileFineReachFullMean += ownFineReachFull;
+                q.bandFit = true;
+                const auto ownFitFull = scoreOwn (q);
+                profileFitFullMean += ownFitFull;
+                add (std::string ("target.") + s.id + ".profile.amount100.longterm.fullreach.precise.bandfit", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
                 add (std::string ("target.") + s.id + ".profile.amount100.longterm.fullreach.precise", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match, Full reach and Precise", ownFineReachFull, "dB RMS");
                 profileDryMean += ownDry; profileHalfMean += ownHalf; profileFullMean += ownFull; profileLongFullMean += ownLongFull;
 
@@ -701,6 +716,10 @@ namespace unfurl::measure
             add ("target.mean.reduction100.longterm.fullreach.precise", "Share of the target error removed at Amount 100%, Long-term match, Full reach and Precise (corpus mean)", 100.0 * (1.0 - fineReachFullMean / dryMean), "%");
             add ("target.mean.reachable100.longterm.fullreach.precise", "Share of the reachable target error removed at Amount 100%, Long-term match, Full reach and Precise (corpus mean)", 100.0 * (dryMean - fineReachFullMean) / (dryMean - floorMean), "%");
             add ("target.mean.reduction100.profile.longterm.fullreach.precise", "Share of the target error removed at Amount 100%, each source with its own profile, Long-term match, Full reach and Precise (corpus mean)", 100.0 * (1.0 - profileFineReachFullMean / profileDryMean), "%");
+            add ("target.mean.reduction50.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 50%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (1.0 - fitHalfMean / dryMean), "%");
+            add ("target.mean.reduction100.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (1.0 - fitFullMean / dryMean), "%");
+            add ("target.mean.reachable100.longterm.fullreach.precise.bandfit", "Share of the reachable target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (dryMean - fitFullMean) / (dryMean - floorMean), "%");
+            add ("target.mean.reduction100.profile.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 100%, each source with its own profile, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (1.0 - profileFitFullMean / profileDryMean), "%");
             add ("target.mean.reduction100.steady.longterm", "Share of the target error removed at Amount 100%, Steady level and Long-term match (corpus mean)", 100.0 * (1.0 - bothFullMean / dryMean), "%");
         }
 
@@ -716,7 +735,7 @@ namespace unfurl::measure
             pairs.push_back ({ "bass", "bass to the mix", corpus::bass (rate, seconds), mixReference });
             pairs.push_back ({ "mix", "mix to the vocal", corpus::mix (rate, seconds), corpus::vocal (rate, seconds) });
 
-            double dryMean = 0.0, fullMean = 0.0, reachMean = 0.0, floorMean = 0.0, fineMean = 0.0;
+            double dryMean = 0.0, fullMean = 0.0, reachMean = 0.0, floorMean = 0.0, fineMean = 0.0, fitMean = 0.0;
             for (auto& pr : pairs)
             {
                 const auto curve = captureCurve (pr.reference, rate);
@@ -740,6 +759,10 @@ namespace unfurl::measure
                 p.preciseMatch = true;
                 const auto fine = score (p);
                 fineMean += fine;
+                p.bandFit = true;
+                const auto fit = score (p);
+                fitMean += fit;
+                add (std::string ("capture.") + pr.id + ".amount100.longterm.fullreach.precise.bandfit", std::string ("Error against the captured reference, ") + pr.name + ", Captured target, Amount 100%, Long-term match, Full reach, Precise and Band fit", fit, "dB RMS");
                 add (std::string ("capture.") + pr.id + ".amount100.longterm.fullreach.precise", std::string ("Error against the captured reference, ") + pr.name + ", Captured target, Amount 100%, Long-term match, Full reach and Precise", fine, "dB RMS");
                 const auto floor = reachableFloor (dryBands, referenceBands, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb);
                 dryMean += dry; fullMean += full; reachMean += reach; floorMean += floor;
@@ -758,6 +781,8 @@ namespace unfurl::measure
             add ("capture.mean.reduction100.longterm.fullreach", "Share of the error against the reference removed at Amount 100%, Long-term match and Full reach (mean of the pairs)", 100.0 * (1.0 - reachMean / dryMean), "%");
             add ("capture.mean.reachable100.longterm.fullreach", "Share of the reachable error against the reference removed at Amount 100%, Long-term match and Full reach (mean of the pairs)", 100.0 * (dryMean - reachMean) / (dryMean - floorMean), "%");
             add ("capture.mean.reduction100.longterm.fullreach.precise", "Share of the error against the reference removed at Amount 100%, Long-term match, Full reach and Precise (mean of the pairs)", 100.0 * (1.0 - fineMean / dryMean), "%");
+            add ("capture.mean.reduction100.longterm.fullreach.precise.bandfit", "Share of the error against the reference removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (mean of the pairs)", 100.0 * (1.0 - fitMean / dryMean), "%");
+            add ("capture.mean.reachable100.longterm.fullreach.precise.bandfit", "Share of the reachable error against the reference removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (mean of the pairs)", 100.0 * (dryMean - fitMean) / (dryMean - floorMean), "%");
             add ("capture.mean.reachable100.longterm.fullreach.precise", "Share of the reachable error against the reference removed at Amount 100%, Long-term match, Full reach and Precise (mean of the pairs)", 100.0 * (dryMean - fineMean) / (dryMean - floorMean), "%");
 
             // The same, the reference captured from the sidechain while the source plays
@@ -822,7 +847,7 @@ namespace unfurl::measure
         // 2. Loudness independence: the long-term change at three input levels.
         {
             const auto mix = corpus::mix (rate, seconds);
-            struct LevelCase { const char* id; const char* suffix; float squash; bool steady; bool longTerm; bool reach = false; bool precise = false; };
+            struct LevelCase { const char* id; const char* suffix; float squash; bool steady; bool longTerm; bool reach = false; bool precise = false; bool fit = false; };
             const LevelCase levelCases[] {
                 { "level.default", "", 0.0f, false, false },
                 { "level.squash6", ", Squash 6 dB", 6.0f, false, false },
@@ -830,6 +855,7 @@ namespace unfurl::measure
                 { "level.longterm", ", Long-term match", 0.0f, false, true },
                 { "level.longterm.fullreach", ", Long-term match and Full reach", 0.0f, false, true, true },
                 { "level.longterm.fullreach.precise", ", Long-term match, Full reach and Precise", 0.0f, false, true, true, true },
+                { "level.longterm.fullreach.precise.bandfit", ", Long-term match, Full reach, Precise and Band fit", 0.0f, false, true, true, true, true },
             };
             for (const auto& lc : levelCases)
             {
@@ -840,6 +866,7 @@ namespace unfurl::measure
                 p.longTermMatch = lc.longTerm;
                 p.fullReach = lc.reach;
                 p.preciseMatch = lc.precise;
+                p.bandFit = lc.fit;
                 std::vector<std::vector<double>> changes;
                 for (const auto levelDb : { 0.0f, -18.0f, -36.0f })
                 {
@@ -868,7 +895,7 @@ namespace unfurl::measure
         //    noise (pumping), and gain movement on drums.
         {
             const auto kickNoise = corpus::noiseAndKick (rate, seconds);
-            struct Case { const char* id; const char* what; Speed speed; float squash; bool steady; bool longTerm = false; bool reach = false; bool precise = false; };
+            struct Case { const char* id; const char* what; Speed speed; float squash; bool steady; bool longTerm = false; bool reach = false; bool precise = false; bool fit = false; };
             const Case cases[] {
                 { "pump.medium", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium)", Speed::medium, 0.0f, false },
                 { "pump.fast", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast)", Speed::fast, 0.0f, false },
@@ -885,6 +912,9 @@ namespace unfurl::measure
                 { "pump.medium.longterm.fullreach.precise", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Long-term match, Full reach and Precise)", Speed::medium, 0.0f, false, true, true, true },
                 { "pump.fast.longterm.fullreach.precise", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast, Long-term match, Full reach and Precise)", Speed::fast, 0.0f, false, true, true, true },
                 { "pump.medium.steady.longterm.fullreach.precise", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Steady level, Long-term match, Full reach and Precise)", Speed::medium, 0.0f, true, true, true, true },
+                { "pump.medium.longterm.fullreach.precise.bandfit", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Long-term match, Full reach, Precise and Band fit)", Speed::medium, 0.0f, false, true, true, true, true },
+                { "pump.fast.longterm.fullreach.precise.bandfit", "Pumping: gain swing above 1 kHz from a kick under steady noise (Fast, Long-term match, Full reach, Precise and Band fit)", Speed::fast, 0.0f, false, true, true, true, true },
+                { "pump.medium.steady.longterm.fullreach.precise.bandfit", "Pumping: gain swing above 1 kHz from a kick under steady noise (Medium, Steady level, Long-term match, Full reach, Precise and Band fit)", Speed::medium, 0.0f, true, true, true, true, true },
             };
 
             for (const auto& c : cases)
@@ -896,6 +926,7 @@ namespace unfurl::measure
                 p.longTermMatch = c.longTerm;
                 p.fullReach = c.reach;
                 p.preciseMatch = c.precise;
+                p.bandFit = c.fit;
                 std::vector<double> track;
                 std::size_t blocks = 0;
                 const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
@@ -923,10 +954,11 @@ namespace unfurl::measure
 
             const auto drums = corpus::drums (rate, seconds);
             // Default, Steady level, Long-term match.
-            struct Option { const char* suffix; const char* label; bool steady; bool longTerm; bool reach = false; bool precise = false; };
+            struct Option { const char* suffix; const char* label; bool steady; bool longTerm; bool reach = false; bool precise = false; bool fit = false; };
             const Option options[] { { "", "", false, false }, { ".steady", ", Steady level", true, false }, { ".longterm", ", Long-term match", false, true },
                                      { ".longterm.fullreach", ", Long-term match and Full reach", false, true, true },
-                                     { ".longterm.fullreach.precise", ", Long-term match, Full reach and Precise", false, true, true, true } };
+                                     { ".longterm.fullreach.precise", ", Long-term match, Full reach and Precise", false, true, true, true },
+                                     { ".longterm.fullreach.precise.bandfit", ", Long-term match, Full reach, Precise and Band fit", false, true, true, true, true } };
 
             for (const auto& option : options)
             for (const auto speed : { Speed::fast, Speed::medium })
@@ -937,6 +969,7 @@ namespace unfurl::measure
                 p.longTermMatch = option.longTerm;
                 p.fullReach = option.reach;
                 p.preciseMatch = option.precise;
+                p.bandFit = option.fit;
                 std::vector<std::vector<double>> history;
                 std::size_t blocks = 0;
                 const auto settleBlocks = static_cast<std::size_t> (settle * rate / 256.0);
@@ -1040,17 +1073,21 @@ namespace unfurl::measure
                 add ("null.amount0.longterm.fullreach." + name, "Null against the input at Amount 0, Long-term match and Full reach, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
                 zero.preciseMatch = true;
                 add ("null.amount0.longterm.fullreach.precise." + name, "Null against the input at Amount 0, Long-term match, Full reach and Precise, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
+                zero.bandFit = true;
+                add ("null.amount0.longterm.fullreach.precise.bandfit." + name, "Null against the input at Amount 0, Long-term match, Full reach, Precise and Band fit, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
 
                 // The artefacts again with the long-term options, whose curves are sharper: a
                 // sharper curve has a longer impulse response, so it could ring (or alias in the
                 // STFT) more.
-                for (const auto fine : { false, true })
+                for (const auto level : { 0, 1, 2 })
                 {
-                    const std::string suffix = fine ? ".longterm.fullreach.precise." : ".longterm.fullreach.";
-                    const std::string what = fine ? ", Long-term match, Full reach and Precise, " : ", Long-term match and Full reach, ";
+                    const auto fine = level >= 1;
+                    const std::string suffix = level == 2 ? ".longterm.fullreach.precise.bandfit." : fine ? ".longterm.fullreach.precise." : ".longterm.fullreach.";
+                    const std::string what = level == 2 ? ", Long-term match, Full reach, Precise and Band fit, " : fine ? ", Long-term match, Full reach and Precise, " : ", Long-term match and Full reach, ";
                     auto lt = defaults (q);
                     lt.longTermMatch = lt.fullReach = true;
                     lt.preciseMatch = fine;
+                    lt.bandFit = level == 2;
                     add ("thdn" + suffix + name, "THD+N, 1 kHz at -12 dBFS" + what + label, thdPlusNoiseDb (lastPart (render ({ sine1k }, rate, lt)[0]), 1000.0, rate), "dB");
                     lt.speed = Speed::slow;
                     const auto la = render ({ noise }, rate, lt)[0];
@@ -1118,6 +1155,20 @@ namespace unfurl::measure
             render (stereo, rate, p, 512, true, {}, {}, &stereo);
             const auto keyedElapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - keyedStart).count();
             add ("cpu.normal.sidechain", "CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, with a stereo sidechain", 100.0 * keyedElapsed / cpuSeconds, "%");
+
+            // With Long-term match, Full reach and Precise, without and with Band fit, Normal.
+            p.sidechain = false;
+            p.longTermMatch = p.fullReach = p.preciseMatch = true;
+            for (const auto fit : { false, true })
+            {
+                p.bandFit = fit;
+                const auto fitStart = std::chrono::steady_clock::now();
+                render (stereo, rate, p, 512);
+                const auto fitElapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - fitStart).count();
+                add (fit ? "cpu.normal.longterm.fullreach.precise.bandfit" : "cpu.normal.longterm.fullreach.precise",
+                     std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), Normal, Long-term match, Full reach and Precise") + (fit ? " and Band fit" : ""),
+                     100.0 * fitElapsed / cpuSeconds, "%");
+            }
         }
 
         return out;

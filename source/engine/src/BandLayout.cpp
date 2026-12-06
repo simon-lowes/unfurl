@@ -137,6 +137,39 @@ namespace unfurl
         }
     }
 
+    void BandLayout::gainShares (const float* binPowers, float* below, float* own, float* above) const noexcept
+    {
+        for (std::size_t b = 0; b < centres.size(); ++b)
+        {
+            const auto* w = weights.data() + weightStart[b];
+            double all = 0.0, shares[3] {};
+
+            for (std::size_t i = 0; i < weightCount[b]; ++i)
+            {
+                const auto k = firstBin[b] + i;
+                const auto p = static_cast<double> (w[i]) * binPowers[k];
+                all += p;
+
+                // Bin k's gain is (1 - u) of band lowerBand[k] and u of the next: credit each
+                // to its place relative to b (only b - 1, b and b + 1 reach b's triangle).
+                const auto lower = lowerBand[k];
+                const auto u = static_cast<double> (upperWeight[k]);
+                const auto credit = [&] (std::size_t band, double amount)
+                {
+                    if (band + 1 == b) shares[0] += amount;
+                    else if (band == b) shares[1] += amount;
+                    else if (band == b + 1) shares[2] += amount;
+                };
+                credit (lower, p * (1.0 - u));
+                credit (lower + 1, p * u);
+            }
+
+            below[b] = all > 0.0 ? static_cast<float> (shares[0] / all) : 0.0f;
+            own[b] = all > 0.0 ? static_cast<float> (shares[1] / all) : 0.0f;
+            above[b] = all > 0.0 ? static_cast<float> (shares[2] / all) : 0.0f;
+        }
+    }
+
     void BandLayout::bandGainsToBinGains (const float* bandGainsDb, float* binGainsDb) const noexcept
     {
         for (std::size_t k = 0; k < binCount; ++k)
