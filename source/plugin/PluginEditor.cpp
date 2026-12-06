@@ -67,6 +67,9 @@ namespace unfurl
                                         std::tuple { &precise, ids::preciseMatch, "With Long-term on: let each band's long-term balance land on its own part of the target "
                                                                             "rather than a blend with its neighbours'. Only the slow, long-term part sharpens; the moment-to-moment "
                                                                             "gains stay as smooth as before. Does nothing while Long-term is off. Off: as before." },
+                                        std::tuple { &bandFit, ids::bandFit, "Band fit. With Long-term on: make each band's long-term change land as set, allowing for "
+                                                                             "how the EQ curve is drawn between bands, where one band's energy sits close to its "
+                                                                             "neighbour's. Does nothing while Long-term is off. Off: as before." },
                                         std::tuple { &sidechain, ids::sidechain, "Listen to the sidechain input instead: another track's balance sets the EQ this one gets, "
                                                                                  "and Capture learns from it, so a reference can be captured without routing it through. "
                                                                                  "Route a track to Unfurl's sidechain in your DAW; with nothing routed, Unfurl hears its own input. Off: as before." } })
@@ -84,12 +87,14 @@ namespace unfurl
         fullReachAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::fullReach, fullReach);
         sidechainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::sidechain, sidechain);
         preciseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::preciseMatch, precise);
-        // Full reach and Precise refine Long-term match: dim them while that is off (they can still be set).
+        bandFitAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::bandFit, bandFit);
+        // Full reach, Precise and Band fit refine Long-term match: dim them while that is off (they can still be set).
         longTerm.onStateChange = [this]
         {
             const auto alpha = longTerm.getToggleState() ? 1.0f : 0.5f;
             fullReach.setAlpha (alpha);
             precise.setAlpha (alpha);
+            bandFit.setAlpha (alpha);
         };
         longTerm.onStateChange();
         quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
@@ -367,23 +372,25 @@ namespace unfurl
         // The target choice on a strip above the display's right-hand end.
         {
             auto strip = area.removeFromTop (28).reduced (0, 2);
-            capture.setBounds (strip.removeFromRight (72));
+            capture.setBounds (strip.removeFromRight (68));
             strip.removeFromRight (4);
             captured.setBounds (strip.removeFromRight (78));
             strip.removeFromRight (4);
-            target.setBounds (strip.removeFromRight (110));
+            target.setBounds (strip.removeFromRight (100));
             strip.removeFromRight (4);
             targetLabel.setBounds (strip.removeFromRight (52));
-            strip.removeFromRight (12);
-            phase.setBounds (strip.removeFromRight (96));
+            strip.removeFromRight (8);
+            phase.setBounds (strip.removeFromRight (90));
             strip.removeFromRight (4);
             phaseLabel.setBounds (strip.removeFromRight (48));
-            strip.removeFromRight (12);
-            fullReach.setBounds (strip.removeFromRight (84));
+            strip.removeFromRight (8);
+            fullReach.setBounds (strip.removeFromRight (76));
             strip.removeFromRight (4);
             precise.setBounds (strip.removeFromRight (58));
+            strip.removeFromRight (4);
+            bandFit.setBounds (strip.removeFromRight (40));
             strip.removeFromRight (8);
-            sidechain.setBounds (strip.removeFromRight (84));
+            sidechain.setBounds (strip.removeFromRight (76));
         }
 
         spectrum.setBounds (area.reduced (0, 2));

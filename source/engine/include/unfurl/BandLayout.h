@@ -59,6 +59,13 @@ namespace unfurl
         /** Per-bin gains in dB from band gains in dB. */
         void bandGainsToBinGains (const float* bandGainsDb, float* binGainsDb) const noexcept;
 
+        /** How what each band reads (as binPowersToBandDensities() reads it, from these bin
+            powers, in dB) follows the gains through bandGainsToBinGains(): the share that
+            follows the band below's gain, its own and the band above's (they sum to 1; the
+            first and last bands have no neighbour on one side). A band whose power sits at its
+            centre follows only its own gain. A band reading nothing gets 0 for all three. */
+        void gainShares (const float* binPowers, float* below, float* own, float* above) const noexcept;
+
         /** The band gains in dB interpolated at any frequency, as bandGainsToBinGains does. */
         float interpolate (const float* bandValues, float hz) const noexcept;
 

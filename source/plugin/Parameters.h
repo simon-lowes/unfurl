@@ -37,6 +37,7 @@ namespace unfurl
         inline constexpr auto useCaptured = "useCaptured";     // added after the first beta
         inline constexpr auto sidechain = "sidechain";         // added after the first beta
         inline constexpr auto preciseMatch = "preciseMatch";         // added after the first beta
+        inline constexpr auto bandFit = "bandFit";                   // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -85,5 +86,6 @@ namespace unfurl
         std::atomic<float>* useCaptured;
         std::atomic<float>* sidechain;
         std::atomic<float>* preciseMatch;
+        std::atomic<float>* bandFit;
     };
 } // namespace unfurl

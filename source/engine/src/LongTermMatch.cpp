@@ -13,6 +13,7 @@ namespace unfurl
         output.assign (bands, 0.0);
         longTermDb.assign (bands, -150.0f);
         trim.assign (bands, 0.0f);
+        weight.assign (bands, 1.0f);
         frameRate = framesPerSecond;
         warmUpFrames = std::round (warmUpSeconds * frameRate);
         frames = warmedUp = 0.0;
@@ -25,6 +26,7 @@ namespace unfurl
         std::fill (output.begin(), output.end(), 0.0);
         std::fill (longTermDb.begin(), longTermDb.end(), -150.0f);
         std::fill (trim.begin(), trim.end(), 0.0f);
+        std::fill (weight.begin(), weight.end(), 1.0f);
         frames = warmedUp = 0.0;
     }
 
@@ -62,6 +64,10 @@ namespace unfurl
         // What Amount asks for on the long-term balance.
         aim.process (longTermDb.data(), targetDb);
         const auto& wanted = aim.gainsDb();
+        const auto& deviation = aim.deviationDb();
+
+        for (std::size_t b = 0; b < bands; ++b)
+            weight[b] = std::clamp ((30.0f - deviation[b]) / 10.0f, 0.0f, 1.0f);
 
         for (std::size_t b = 0; b < bands; ++b)
         {

@@ -60,6 +60,7 @@ namespace unfurl
         bool longTermMatch = false;   // trim slowly so the balance over seconds lands where Amount says
         bool fullReach = false;       // with longTermMatch: its trim may use the whole boost/cut range
         bool preciseMatch = false;       // with longTermMatch: its aim isn't smoothed across bands
+        bool bandFit = false;         // with longTermMatch: the gains land in the long-term spectrum as set (BandFit)
         Phase phase = Phase::linear;  // Normal and High only
         bool capturing = false;       // listen to the input and learn the Captured target from it (see ToneShaper)
         bool sidechain = false;       // analyse (and capture from) the key given to process(), not the input

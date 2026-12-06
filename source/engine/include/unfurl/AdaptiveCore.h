@@ -1,5 +1,6 @@
 #pragma once
 
+#include <unfurl/BandFit.h>
 #include <unfurl/BandLayout.h>
 #include <unfurl/GainComputer.h>
 #include <unfurl/LevelFollower.h>
@@ -51,6 +52,12 @@ namespace unfurl
             aim isn't smoothed across bands (LongTermMatch::setPrecise()). Off by default, as
             before. */
         void setPreciseMatch (bool on) noexcept { longTerm.setPrecise (on); }
+
+        /** Band fit, a refinement of Long-term match (it does nothing without it): the balance
+            gains are corrected so the long-term spectrum, read band by band, moves by what each
+            band was given, however the curve between band centres falls (BandFit). Off by
+            default, as before. */
+        void setBandFit (bool on) noexcept;
         void setHandles (const TargetHandles& handles) noexcept { target.setHandles (handles); }
         void setProfile (TargetProfile profile) noexcept { if (profile != target.profile()) target.setProfile (profile); }
         void setCapturedBase (const TargetCurve::Point* points, std::size_t count) noexcept { target.setCapturedBase (points, count); }
@@ -64,12 +71,15 @@ namespace unfurl
         const BandLayout& layout() const noexcept { return bands; }
         const TargetCurve& targetCurve() const noexcept { return target; }
         const std::vector<float>& frameLevels() const noexcept { return frameDb; }
+        /** The latest frame's power per bin (before any gains). */
+        const std::vector<float>& frameBinPowers() const noexcept { return analysis.binPowers(); }
         const std::vector<float>& levels() const noexcept { return follower.levels(); }
         /** The gains applied: the balance gains plus Squash's reduction. */
         const std::vector<float>& bandGainsDb() const noexcept { return combinedDb; }
         /** The balance gains applied (with the long-term trim when that is on). */
         const std::vector<float>& balanceGainsDb() const noexcept { return balanceDb; }
         const std::vector<float>& longTermTrimDb() const noexcept { return longTerm.trimDb(); }
+        const std::vector<float>& bandFitDb() const noexcept { return fit.correctionDb(); }
         const std::vector<float>& squashDb() const noexcept { return squash.reductionDb(); }
         const std::vector<float>& deviationDb() const noexcept { return gainComputer.deviationDb(); }
 
@@ -85,10 +95,12 @@ namespace unfurl
         GainComputer gainComputer;
         Squash squash;
         LongTermMatch longTerm;
+        BandFit fit;
         bool fullReachOn = false;
+        bool bandFitOn = false;
         bool longTermOn = false;
 
-        std::vector<float> frameDb, balanceDb, combinedDb, binGainsDb, binGainsLinear, focus;
+        std::vector<float> frameDb, balanceDb, realisedDb, combinedDb, binGainsDb, binGainsLinear, focus;
         float focusLow = 0.0f, focusHigh = 0.0f;
         double framesPerSecond = 100.0;
     };

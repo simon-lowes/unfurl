@@ -16,6 +16,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/DefaultTarget.cpp" 
 
 add_library(unfurl_engine STATIC
     src/AdaptiveCore.cpp
+    src/BandFit.cpp
     src/BandLayout.cpp
     src/Colour.cpp
     src/Fft.cpp

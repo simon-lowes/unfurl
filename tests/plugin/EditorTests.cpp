@@ -161,6 +161,22 @@ TEST_CASE ("The Precise switch drives its parameter, starts off and is dimmed wh
     REQUIRE (editor.preciseButton().getAlpha() > 0.99f);
 }
 
+TEST_CASE ("The Band fit switch drives its parameter, starts off and is dimmed while Long-term is off", "[editor][bandfit]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.bandFitButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::bandFit), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (editor.bandFitButton().getAlpha() < 1.0f);
+
+    editor.bandFitButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::bandFit), WithinAbs (1.0, 1.0e-6));
+
+    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (editor.bandFitButton().getAlpha() > 0.99f);
+}
+
 TEST_CASE ("The Sidechain switch drives its parameter and starts off", "[editor][sidechain]")
 {
     unfurl::UnfurlProcessor processor;
