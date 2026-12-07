@@ -3,6 +3,7 @@ add_executable(unfurl_tests
     AnalysisTests.cpp
     BandFitTests.cpp
     CaptureTests.cpp
+    CleanTests.cpp
     ColourTests.cpp
     CompareTests.cpp
     FftTests.cpp

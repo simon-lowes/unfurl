@@ -177,6 +177,34 @@ TEST_CASE ("The Band fit switch drives its parameter, starts off and is dimmed w
     REQUIRE (editor.bandFitButton().getAlpha() > 0.99f);
 }
 
+TEST_CASE ("The Clean switch drives its parameter, starts off and fits beside Phase at every width", "[editor][clean]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE_FALSE (editor.cleanButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::clean), WithinAbs (0.0, 1.0e-6));
+
+    editor.cleanButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::clean), WithinAbs (1.0, 1.0e-6));
+    unfurl::ParameterReader reader (processor.state());
+    REQUIRE (reader.read().clean);
+
+    for (const auto width : { unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::defaultWidth })
+    {
+        editor.setSize (width, unfurl::UnfurlEditor::defaultHeight);
+        const auto bounds = editor.cleanButton().getBounds();
+        REQUIRE (editor.cleanButton().isVisible());
+        REQUIRE (bounds.getWidth() > 0);
+        REQUIRE (bounds.getX() >= 0);
+        REQUIRE (bounds.getRight() <= width);
+        for (auto* other : { static_cast<juce::Component*> (&editor.phaseBox()), static_cast<juce::Component*> (&editor.fullReachButton()),
+                             static_cast<juce::Component*> (&editor.sidechainButton()), static_cast<juce::Component*> (&editor.targetBox()) })
+            REQUIRE_FALSE (bounds.intersects (other->getBounds()));
+        REQUIRE (editor.sidechainButton().getX() >= 0);
+    }
+}
+
 TEST_CASE ("The Sidechain switch drives its parameter and starts off", "[editor][sidechain]")
 {
     unfurl::UnfurlProcessor processor;
@@ -308,6 +336,7 @@ TEST_CASE ("Factory presets load their values, reset the rest, and keep how you'
     set (processor, unfurl::ids::quality, 0.0f);
     set (processor, unfurl::ids::stereo, 2.0f);
     set (processor, unfurl::ids::phase, 1.0f);
+    set (processor, unfurl::ids::clean, 1.0f);
     set (processor, unfurl::ids::mix, 0.4f);
     const auto& factory = unfurl::PresetManager::factoryPresets();
     REQUIRE (factory.size() >= 8);
@@ -322,12 +351,13 @@ TEST_CASE ("Factory presets load their values, reset the rest, and keep how you'
         for (const auto& [id, v] : factory[static_cast<std::size_t> (i)].values)
             REQUIRE_THAT (value (processor, id), WithinAbs (v, 1.0e-3));
 
-        // Mix isn't in any preset, so it went back to 100 %; Output, Quality, Phase and Stereo stay.
+        // Mix isn't in any preset, so it went back to 100 %; Output, Quality, Phase, Clean and Stereo stay.
         REQUIRE_THAT (value (processor, unfurl::ids::mix), WithinAbs (1.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::output), WithinAbs (5.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::quality), WithinAbs (0.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::stereo), WithinAbs (2.0, 1.0e-3));
         REQUIRE_THAT (value (processor, unfurl::ids::phase), WithinAbs (1.0, 1.0e-3));
+        REQUIRE_THAT (value (processor, unfurl::ids::clean), WithinAbs (1.0, 1.0e-3));
     }
 }
 

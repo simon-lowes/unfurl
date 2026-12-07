@@ -121,7 +121,17 @@ namespace unfurl
             configurePaths();
         }
 
-        if (wanted != active || stereoChanged)
+        const auto cleanChanged = params.clean != activeClean;
+
+        if (cleanChanged)
+        {
+            // Resets both paths; the active one is reset below in any case.
+            normal.setClean (params.clean);
+            high.setClean (params.clean);
+            activeClean = params.clean;
+        }
+
+        if (wanted != active || stereoChanged || cleanChanged)
         {
             wanted->reset();
             for (auto& d : passDelay)
@@ -145,6 +155,15 @@ namespace unfurl
         // fades over to it.
         if (fresh)
             applyStructure();
+
+        // Clean only changes the Normal and High paths: while Low latency plays they switch
+        // at once, out of earshot.
+        if (params.clean != activeClean && active == &lowLatency && params.quality == Quality::lowLatency)
+        {
+            normal.setClean (params.clean);
+            high.setClean (params.clean);
+            activeClean = params.clean;
+        }
 
         const auto times = analysisTimes (p.speed, p.speedFine);
 
