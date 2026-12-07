@@ -1394,6 +1394,20 @@ namespace unfurl::measure
                      cpuShare (plain, nullptr), "%");
             }
 
+            // Low latency's path on one channel (a mono track; L/R and M/S run each channel
+            // this way too), Squash and Colour off.
+            {
+                const Channels mono { stereo[0] };
+                auto fastest = 1.0e30;
+                for (int run = 0; run < 3; ++run)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    render (mono, rate, defaults (Quality::lowLatency), 512);
+                    fastest = std::min (fastest, std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count());
+                }
+                add ("cpu.lowlat.mono.plain", "CPU, mono 48 kHz, Squash and Colour off, share of one core (this machine), Low latency", 100.0 * fastest / cpuSeconds, "%");
+            }
+
             // While Capture listens (one more analysis), Normal.
             auto p = defaults (Quality::normal);
             p.squashDb = 6.0f;

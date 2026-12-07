@@ -83,6 +83,11 @@ namespace unfurl
         const std::vector<float>& squashDb() const noexcept { return squash.reductionDb(); }
         const std::vector<float>& deviationDb() const noexcept { return gainComputer.deviationDb(); }
 
+        /** Whether update() works out the per-bin gains (on unless turned off). A path that
+            applies the band gains some other way (the low-latency filters) turns them off;
+            they then keep their last values. Nothing else update() does depends on them. */
+        void setBinGainsWanted (bool wanted) noexcept { binGainsWanted = wanted; }
+
         /** Per-bin linear gains from the latest band gains. */
         const std::vector<float>& binGains() const noexcept { return binGainsLinear; }
         const std::vector<float>& binGainsInDb() const noexcept { return binGainsDb; }
@@ -99,6 +104,7 @@ namespace unfurl
         bool fullReachOn = false;
         bool bandFitOn = false;
         bool longTermOn = false;
+        bool binGainsWanted = true;
 
         std::vector<float> frameDb, balanceDb, realisedDb, combinedDb, binGainsDb, binGainsLinear, focus;
         float focusLow = 0.0f, focusHigh = 0.0f;

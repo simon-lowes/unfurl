@@ -23,7 +23,10 @@ namespace unfurl
             hann[i] = static_cast<float> (0.5 - 0.5 * std::cos (2.0 * pi * static_cast<double> (i) / static_cast<double> (size)));
 
         for (auto& c : cores)
+        {
             c.prepare (sampleRate, size, bands, hann.data());
+            c.setBinGainsWanted (false);   // the filters take band gains, never bin gains
+        }
 
         design.prepare (sampleRate, cores[0].layout());
 

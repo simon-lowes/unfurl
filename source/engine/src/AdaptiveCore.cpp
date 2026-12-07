@@ -176,6 +176,9 @@ namespace unfurl
         for (std::size_t b = 0; b < combinedDb.size(); ++b)
             combinedDb[b] = balance[b] + reduction[b] * focus[b];
 
+        if (! binGainsWanted)
+            return;
+
         bands.bandGainsToBinGains (combinedDb.data(), binGainsDb.data());
 
         for (std::size_t k = 0; k < binGainsDb.size(); ++k)

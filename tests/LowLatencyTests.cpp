@@ -1,6 +1,7 @@
 #include "ProgrammeMaterial.h"
 #include "SpectrumHelpers.h"
 
+#include <unfurl/AdaptiveCore.h>
 #include <unfurl/Biquad.h>
 #include <unfurl/FilterBank.h>
 #include <unfurl/ToneShaper.h>
@@ -402,4 +403,56 @@ TEST_CASE ("The filter cascade gives exactly what one whole pass per filter give
             REQUIRE (outA == refA);
             REQUIRE (outB == refB);
         }
+}
+
+TEST_CASE ("Turning the per-bin gains off changes nothing else the core works out", "[lowlatency][core]")
+{
+    // The low-latency path never reads bin gains, so its cores skip them
+    // (AdaptiveCore::setBinGainsWanted); every band figure must be the same to the bit.
+    const auto rate = 48000.0;
+    const std::size_t fft = 1024;
+    std::vector<float> hann (fft);
+    for (std::size_t i = 0; i < fft; ++i)
+        hann[i] = static_cast<float> (0.5 - 0.5 * std::cos (2.0 * unfurl::pi * static_cast<double> (i) / static_cast<double> (fft)));
+
+    for (const bool longTerm : { false, true })
+    {
+        unfurl::AdaptiveCore with, without;
+        for (auto* c : { &with, &without })
+        {
+            c->prepare (rate, fft, {}, hann.data());
+            c->setSquash (6.0f, 0.5f);
+            c->setLongTermMatch (longTerm);
+            c->setFullReach (longTerm);
+            c->setBandFit (longTerm);
+        }
+        without.setBinGainsWanted (false);
+
+        std::vector<float> spectrum (fft + 2);   // bins 0 to N/2, interleaved re/im
+        unsigned seed = 1;
+        for (int frame = 0; frame < 300; ++frame)
+        {
+            for (std::size_t k = 0; k < spectrum.size(); ++k)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                const auto tilt = 1.0f / (1.0f + static_cast<float> (k / 2));
+                spectrum[k] = tilt * (static_cast<float> (seed >> 8) / 16777216.0f - 0.5f) * (1.0f + 0.8f * std::sin (0.05f * static_cast<float> (frame)));
+            }
+
+            for (auto* c : { &with, &without })
+            {
+                c->beginFrame();
+                c->addSpectrum (spectrum.data(), 1.0f);
+                c->update();
+            }
+
+            REQUIRE (with.bandGainsDb() == without.bandGainsDb());
+            REQUIRE (with.balanceGainsDb() == without.balanceGainsDb());
+            REQUIRE (with.levels() == without.levels());
+        }
+
+        // Skipped bin gains keep their starting values (no gain).
+        REQUIRE (std::all_of (without.binGains().begin(), without.binGains().end(), [] (float g) { return g == 1.0f; }));
+        REQUIRE_FALSE (with.binGains() == without.binGains());
+    }
 }

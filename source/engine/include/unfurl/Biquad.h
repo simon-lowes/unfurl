@@ -114,6 +114,20 @@ namespace unfurl
 
         void reset() noexcept { s1 = s2 = 0.0; }
 
+        /** The filter's two state values, for code that runs filters side by side (it must
+            do exactly the arithmetic process() does). */
+        struct State
+        {
+            double s1 = 0.0, s2 = 0.0;
+        };
+
+        State state() const noexcept { return { s1, s2 }; }
+        void setState (State s) noexcept
+        {
+            s1 = s.s1;
+            s2 = s.s2;
+        }
+
         float process (float x) noexcept
         {
             const double in = x;
