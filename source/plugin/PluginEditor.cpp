@@ -30,10 +30,21 @@ namespace unfurl
         addChoice (speed, speedLabel, ids::speed, "Speed", speedAttachment);
         addChoice (quality, qualityLabel, ids::quality, "Quality", qualityAttachment);
         addChoice (stereo, stereoLabel, ids::stereo, "Stereo", stereoAttachment);
-        addChoice (target, targetLabel, ids::targetProfile, "Target", targetAttachment);
+        // The Target menu shows the Target choice and the Drums target switch as one list:
+        // Drums is a separate parameter so the Target parameter's steps stay as they were.
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processor.state().getParameter (ids::targetProfile)))
+            target.addItemList (choice->choices, 1);
+        target.addItem ("Drums", drumsTargetItem);
+        target.onChange = [this] { chooseTarget (target.getSelectedId()); };
+        updateTargetBox();
+        targetLabel.setText ("Target", juce::dontSendNotification);
+        targetLabel.setColour (juce::Label::textColourId, colours::dimText);
+        addAndMakeVisible (target);
+        addAndMakeVisible (targetLabel);
         targetLabel.setJustificationType (juce::Justification::centredRight);
         target.setTooltip ("The balance Amount aims for. Universal: any source or a mix (as before). "
                            "Vocal: no low rumble, a darker top. Bass: the top rolls away above the bass's range. "
+                           "Drums: no rumble below the kick, a touch less low-mid, a brighter top for the cymbals. "
                            "Not used while Captured is on.");
         addAndMakeVisible (capture);
         capture.setTooltip ("Learn a target from a reference: click, play a track or a part that already sounds right "
@@ -300,12 +311,51 @@ namespace unfurl
         capture.setButtonText (on ? "Stop " + juce::String (juce::roundToInt (processor.secondsCaptured())) + " s" : juce::String ("Capture"));
     }
 
+    void UnfurlEditor::updateTargetBox()
+    {
+        auto& state = processor.state();
+        const auto id = state.getRawParameterValue (ids::drumsTarget)->load() > 0.5f
+                            ? drumsTargetItem
+                            : juce::roundToInt (state.getRawParameterValue (ids::targetProfile)->load()) + 1;
+        if (target.getSelectedId() != id)
+            target.setSelectedId (id, juce::dontSendNotification);
+    }
+
+    void UnfurlEditor::chooseTarget (int itemId)
+    {
+        if (itemId <= 0)
+            return;
+
+        auto& state = processor.state();
+        const auto set = [&state] (const char* id, float plainValue)
+        {
+            auto* parameter = state.getParameter (id);
+            const auto normalised = parameter->convertTo0to1 (plainValue);
+            if (std::abs (parameter->getValue() - normalised) < 1.0e-6f)
+                return;
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost (normalised);
+            parameter->endChangeGesture();
+        };
+
+        if (itemId == drumsTargetItem)
+        {
+            set (ids::drumsTarget, 1.0f);
+        }
+        else
+        {
+            set (ids::drumsTarget, 0.0f);
+            set (ids::targetProfile, static_cast<float> (itemId - 1));
+        }
+    }
+
     void UnfurlEditor::timerCallback()
     {
         if (processor.readDisplay (frame))
             spectrum.setFrame (frame);
 
         updateCaptureButton();
+        updateTargetBox();
 
         undoButton.setEnabled (processor.undoHistory().canUndo());
         redoButton.setEnabled (processor.undoHistory().canRedo());

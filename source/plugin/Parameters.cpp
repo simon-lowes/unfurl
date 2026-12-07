@@ -167,6 +167,10 @@ namespace unfurl
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::bandFit, version }, "Band fit", false));
         // Off is how Normal and High applied their gains before; Low latency ignores it.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::clean, version }, "Clean", false));
+        // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
+        // the Target parameter's steps (and any automation of it) stay as they were; the
+        // editor shows it as Drums in the Target menu. Captured target, when on, wins.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::drumsTarget, version }, "Drums target", false));
         return layout;
     }
 
@@ -198,7 +202,8 @@ namespace unfurl
           sidechain (state.getRawParameterValue (ids::sidechain)),
           preciseMatch (state.getRawParameterValue (ids::preciseMatch)),
           bandFit (state.getRawParameterValue (ids::bandFit)),
-          clean (state.getRawParameterValue (ids::clean))
+          clean (state.getRawParameterValue (ids::clean)),
+          drumsTarget (state.getRawParameterValue (ids::drumsTarget))
     {
     }
 
@@ -230,6 +235,8 @@ namespace unfurl
         p.bandFit = bandFit->load (std::memory_order_relaxed) > 0.5f;
         p.clean = clean->load (std::memory_order_relaxed) > 0.5f;
         p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
+        if (drumsTarget->load (std::memory_order_relaxed) > 0.5f)
+            p.profile = TargetProfile::drums;
         if (useCaptured->load (std::memory_order_relaxed) > 0.5f)
             p.profile = TargetProfile::captured;
         return p;

@@ -1,0 +1,48 @@
+# Unfurl's Drums target: chosen with Target > Drums (the default, Universal, is
+# default.target). Same format and rules as default.target: "frequency-in-Hz level-in-dB"
+# per line, as power density, only the shape matters.
+#
+# Built from the Universal curve and the drum kit's ranges (no other product's curve; no
+# published long-term spectrum of a drum kit with usable numbers was found):
+# - Below 50 Hz: a 2nd-order high-pass shape at 30 Hz. A kick's fundamental sits around
+#   50-100 Hz; below that a kit track holds little but stand and floor rumble.
+# - Around 500 Hz: a dip of 2 dB (Gaussian on a log-frequency axis, 0.75 octave wide).
+#   The kit's tonal energy ends with the toms' and snare's fundamentals (about 80-250 Hz);
+#   its energy above about 1 kHz is snare-wire and cymbal noise. Between them a kit has
+#   little of its own, so a level there is mostly resonance and spill.
+# - From 2 kHz to 10 kHz: 1.5 dB an octave shallower than the Universal slope, held above.
+#   Cymbals and snare wires are broadband noise that keep a kit brighter at the top than a
+#   full mix, whose tonal instruments fall away up there.
+# Generated once from those rules, not fitted to the test corpus; tune by listening.
+
+20      -13.3
+25      -8.5
+31.5    -4.7
+40      -2.2
+50      -0.9
+63      -0.2
+80      -1.1
+100     -2.1
+125     -3.1
+160     -4.3
+200     -5.4
+250     -6.8
+315     -8.3
+400     -9.8
+500     -11.0
+630     -11.8
+800     -12.3
+1000    -12.8
+1250    -13.4
+1600    -14.3
+2000    -15.1
+2500    -15.5
+3150    -16.0
+4000    -16.5
+5000    -17.0
+6300    -17.5
+8000    -18.0
+10000   -18.6
+12500   -19.8
+16000   -21.5
+20000   -24.0

@@ -781,6 +781,36 @@ namespace unfurl::measure
                 add (std::string ("target.") + s.id + ".profile.amount100.longterm.fullreach", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match and Full reach", ownReachLongFull, "dB RMS");
             }
 
+            // The Drums target (its own switch, so it stays out of the corpus means above,
+            // which keep Universal for the drums as before): the drums scored against the
+            // Drums curve, through Universal and through Drums.
+            for (const auto& s : sources)
+            {
+                if (std::string (s.id) != "drums")
+                    continue;
+
+                const auto dryBands = longTermBands (s.signal, rate, settle);
+                const auto own = targetBands (rate, {}, TargetProfile::drums);
+                const auto scoreOwn = [&] (const ToneShaperParameters& q)
+                { return targetError (longTermBands (render ({ s.signal }, rate, q)[0], rate, settle), own, centres, &dryBands); };
+                auto q = defaults();
+                q.amount = 1.0f;
+                const auto viaUniversal = scoreOwn (q);
+                q.profile = TargetProfile::drums;
+                q.amount = 0.5f;
+                const auto ownHalf = scoreOwn (q);
+                q.amount = 1.0f;
+                const auto ownFull = scoreOwn (q);
+                q.longTermMatch = q.fullReach = q.preciseMatch = q.bandFit = true;
+                const auto ownFitFull = scoreOwn (q);
+                add ("target.drums.drumsprofile.dry", "Target error against the Drums profile, drums, unprocessed", targetError (dryBands, own, centres, &dryBands), "dB RMS");
+                add ("target.drums.drumsprofile.viauniversal100", "Target error against the Drums profile, drums through Universal, Amount 100%", viaUniversal, "dB RMS");
+                add ("target.drums.drumsprofile.amount50", "Target error against the Drums profile, drums through Drums, Amount 50%", ownHalf, "dB RMS");
+                add ("target.drums.drumsprofile.amount100", "Target error against the Drums profile, drums through Drums, Amount 100%", ownFull, "dB RMS");
+                add ("target.drums.drumsprofile.amount100.longterm.fullreach.precise.bandfit", "Target error against the Drums profile, drums through Drums, Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
+                add ("target.drums.drumsprofile.floor", "Least error against the Drums profile any band gains within Unfurl's limits could leave, drums", floorOf (dryBands, own), "dB RMS");
+            }
+
             const auto n = static_cast<double> (sources.size());
             add ("target.mean.dry", "Target error, corpus mean, unprocessed", dryMean / n, "dB RMS");
             add ("target.mean.amount100", "Target error, corpus mean, Amount 100%", fullMean / n, "dB RMS");
@@ -991,6 +1021,26 @@ namespace unfurl::measure
 
                 dryMean += dry; halfMean += half; fullMean += full; longFullMean += longFull;
                 allFullMean += allFull; allHalfMean += allHalf; floorMean += floor;
+
+                // The real drums against the Drums target, through Universal and through Drums.
+                if (std::string (r.id) == "drums")
+                {
+                    const auto own = targetBands (rate, {}, TargetProfile::drums);
+                    const auto scoreOwn = [&] (const ToneShaperParameters& q)
+                    { return targetError (longTermBands (render ({ looped }, rate, q)[0], rate, skip), own, centres, &dryBands); };
+                    auto q = defaults();
+                    q.amount = 1.0f;
+                    const auto viaUniversal = scoreOwn (q);
+                    q.profile = TargetProfile::drums;
+                    const auto ownFull = scoreOwn (q);
+                    q.longTermMatch = q.fullReach = q.preciseMatch = q.bandFit = true;
+                    const auto ownFitFull = scoreOwn (q);
+                    add ("target.real.drums.drumsprofile.dry", "Target error against the Drums profile, real drums, unprocessed", targetError (dryBands, own, centres, &dryBands), "dB RMS");
+                    add ("target.real.drums.drumsprofile.viauniversal100", "Target error against the Drums profile, real drums through Universal, Amount 100%", viaUniversal, "dB RMS");
+                    add ("target.real.drums.drumsprofile.amount100", "Target error against the Drums profile, real drums through Drums, Amount 100%", ownFull, "dB RMS");
+                    add ("target.real.drums.drumsprofile.amount100.longterm.fullreach.precise.bandfit", "Target error against the Drums profile, real drums through Drums, Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
+                    add ("target.real.drums.drumsprofile.floor", "Least error against the Drums profile any band gains within Unfurl's limits could leave, real drums", reachableFloor (dryBands, own, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb), "dB RMS");
+                }
 
                 // Loudness independence and gain movement on the real mix and drums.
                 if (std::string (r.id) == "mix" || std::string (r.id) == "drums")
