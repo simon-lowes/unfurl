@@ -4,7 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
+
+#if ! (defined (__GNUC__) || defined (__clang__)) && (defined (_M_X64) || defined (_M_AMD64))
+ #include <emmintrin.h>
+#endif
 
 namespace unfurl
 {
@@ -60,94 +65,201 @@ namespace unfurl
             return true;
         }
 
-        /** Four filters in series over n >= 3 samples, run as a wavefront: filter k works on
-            sample t - k while filter 0 takes sample t, so four independent recursions are in
-            flight instead of one. Every filter sees the same inputs in the same order and does
-            the same arithmetic as four whole passes, so the output is the same to the bit. */
-        void cascadeFour (Biquad* f, float* x, std::size_t n) noexcept
+        /*  Two doubles worked on as one: one channel in each lane. Every operation is the
+            IEEE operation the scalar code does, lane by lane, and expressions are written
+            exactly as Biquad::process() writes them, so a compiler that fuses a multiply and
+            add (fp-contract) fuses the same ones in both. GCC and Clang get vector
+            extensions; MSVC on x64 gets SSE2 (it doesn't fuse by default); anything else
+            gets two plain doubles. */
+#if defined (__GNUC__) || defined (__clang__)
+        using Pair = double __attribute__ ((vector_size (16)));
+        using FloatPair = float __attribute__ ((vector_size (8)));
+
+        inline Pair makePair (double a, double b) noexcept { return Pair { a, b }; }
+        inline Pair fromFloats (float a, float b) noexcept { return __builtin_convertvector ((FloatPair { a, b }), Pair); }
+        inline FloatPair toFloats (Pair p) noexcept { return __builtin_convertvector (p, FloatPair); }
+        inline Pair throughFloat (Pair p) noexcept { return __builtin_convertvector (toFloats (p), Pair); }
+        inline float lane0 (FloatPair p) noexcept { return p[0]; }
+        inline float lane1 (FloatPair p) noexcept { return p[1]; }
+        inline double low (Pair p) noexcept { return p[0]; }
+        inline double high (Pair p) noexcept { return p[1]; }
+        /** { x, a's low lane } and { a's high lane, b's low lane }. */
+        inline Pair shiftIn (double x, Pair a) noexcept { return Pair { x, a[0] }; }
+        inline Pair crossed (Pair a, Pair b) noexcept { return Pair { a[1], b[0] }; }
+#elif defined (_M_X64) || defined (_M_AMD64)
+        struct Pair
         {
-            auto f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3];
+            __m128d v;
+        };
+        struct FloatPair
+        {
+            __m128 v;
+        };
 
-            auto o0 = f0.process (x[0]);
-            auto o1 = f1.process (o0);
-            o0 = f0.process (x[1]);
-            auto o2 = f2.process (o1);
-            o1 = f1.process (o0);
-            o0 = f0.process (x[2]);
+        inline Pair operator* (Pair a, Pair b) noexcept { return { _mm_mul_pd (a.v, b.v) }; }
+        inline Pair operator+ (Pair a, Pair b) noexcept { return { _mm_add_pd (a.v, b.v) }; }
+        inline Pair operator- (Pair a, Pair b) noexcept { return { _mm_sub_pd (a.v, b.v) }; }
+        inline Pair makePair (double a, double b) noexcept { return { _mm_set_pd (b, a) }; }
+        inline Pair fromFloats (float a, float b) noexcept { return { _mm_cvtps_pd (_mm_set_ps (0.0f, 0.0f, b, a)) }; }
+        inline FloatPair toFloats (Pair p) noexcept { return { _mm_cvtpd_ps (p.v) }; }
+        inline Pair throughFloat (Pair p) noexcept { return { _mm_cvtps_pd (_mm_cvtpd_ps (p.v)) }; }
+        inline float lane0 (FloatPair p) noexcept { return _mm_cvtss_f32 (p.v); }
+        inline float lane1 (FloatPair p) noexcept { return _mm_cvtss_f32 (_mm_shuffle_ps (p.v, p.v, 1)); }
+        inline double low (Pair p) noexcept { return _mm_cvtsd_f64 (p.v); }
+        inline double high (Pair p) noexcept { return _mm_cvtsd_f64 (_mm_unpackhi_pd (p.v, p.v)); }
+        inline Pair shiftIn (double x, Pair a) noexcept { return { _mm_unpacklo_pd (_mm_set_sd (x), a.v) }; }
+        inline Pair crossed (Pair a, Pair b) noexcept { return { _mm_shuffle_pd (a.v, b.v, 1) }; }
+#else
+        struct Pair
+        {
+            double a, b;
+        };
+        struct FloatPair
+        {
+            float a, b;
+        };
 
-            for (std::size_t t = 3; t < n; ++t)
+        inline Pair operator* (Pair x, Pair y) noexcept { return { x.a * y.a, x.b * y.b }; }
+        inline Pair operator+ (Pair x, Pair y) noexcept { return { x.a + y.a, x.b + y.b }; }
+        inline Pair operator- (Pair x, Pair y) noexcept { return { x.a - y.a, x.b - y.b }; }
+        inline Pair makePair (double a, double b) noexcept { return { a, b }; }
+        inline Pair fromFloats (float a, float b) noexcept { return { a, b }; }
+        inline FloatPair toFloats (Pair p) noexcept { return { static_cast<float> (p.a), static_cast<float> (p.b) }; }
+        inline Pair throughFloat (Pair p) noexcept { return { static_cast<float> (p.a), static_cast<float> (p.b) }; }
+        inline float lane0 (FloatPair p) noexcept { return p.a; }
+        inline float lane1 (FloatPair p) noexcept { return p.b; }
+        inline double low (Pair p) noexcept { return p.a; }
+        inline double high (Pair p) noexcept { return p.b; }
+        inline Pair shiftIn (double x, Pair a) noexcept { return { x, a.a }; }
+        inline Pair crossed (Pair a, Pair b) noexcept { return { a.b, b.a }; }
+#endif
+
+        /** Two biquads, one per lane, doing exactly what Biquad::process() does in each. */
+        struct BiquadPair
+        {
+            Pair b0, b1, b2, a1, a2, s1, s2;
+
+            BiquadPair (const Biquad& f, const Biquad& g) noexcept
             {
-                x[t - 3] = f3.process (o2);
-                o2 = f2.process (o1);
-                o1 = f1.process (o0);
-                o0 = f0.process (x[t]);
+                const auto& c = f.coefficients();
+                const auto& d = g.coefficients();
+                b0 = makePair (c.b0, d.b0);
+                b1 = makePair (c.b1, d.b1);
+                b2 = makePair (c.b2, d.b2);
+                a1 = makePair (c.a1, d.a1);
+                a2 = makePair (c.a2, d.a2);
+                const auto fs = f.state(), gs = g.state();
+                s1 = makePair (fs.s1, gs.s1);
+                s2 = makePair (fs.s2, gs.s2);
             }
 
-            x[n - 3] = f3.process (o2);
-            o2 = f2.process (o1);
-            o1 = f1.process (o0);
-            x[n - 2] = f3.process (o2);
-            o2 = f2.process (o1);
-            x[n - 1] = f3.process (o2);
+            void storeTo (Biquad& f, Biquad& g) const noexcept
+            {
+                f.setState ({ lane (s1, 0), lane (s2, 0) });
+                g.setState ({ lane (s1, 1), lane (s2, 1) });
+            }
 
-            f[0] = f0;
-            f[1] = f1;
-            f[2] = f2;
-            f[3] = f3;
+            /** In and out are float values held as doubles, as Biquad::process() takes and
+                returns floats; the output is rounded to float on the way out. */
+            Pair process (Pair in) noexcept
+            {
+                const auto y = b0 * in + s1;
+                s1 = b1 * in - a1 * y + s2;
+                s2 = b2 * in - a2 * y;
+                return throughFloat (y);
+            }
+
+            static double lane (Pair p, int i) noexcept
+            {
+                double d[2];
+                std::memcpy (d, &p, sizeof (d));
+                return d[i];
+            }
+        };
+
+        inline void write (float* x, float* y, std::size_t t, Pair p) noexcept
+        {
+            const auto f = toFloats (p);
+            x[t] = lane0 (f);
+            y[t] = lane1 (f);
         }
 
-        /** cascadeFour() for two channels side by side (eight recursions in flight). */
+        /** Four filters in series over n >= 3 samples, run as a wavefront: filter k works on
+            sample t - k while filter 0 takes sample t, so the four recursions are independent
+            at each step and run two to a pair: filters 0 and 1 in one, 2 and 3 in the other.
+            Every filter sees the same inputs in the same order and does the same arithmetic
+            as four whole passes, so the output is the same to the bit. */
+        void cascadeFour (Biquad* f, float* x, std::size_t n) noexcept
+        {
+            // The wavefront fills (three steps) and drains (three) one filter at a time.
+            auto o0 = f[0].process (x[0]);
+            auto o1 = f[1].process (o0);
+            o0 = f[0].process (x[1]);
+            auto o2 = f[2].process (o1);
+            o1 = f[1].process (o0);
+            o0 = f[0].process (x[2]);
+
+            if (n > 3)
+            {
+                BiquadPair front (f[0], f[1]), back (f[2], f[3]);
+                auto a = makePair (o0, o1);   // filters 0 and 1's latest outputs
+                auto b = makePair (o2, 0.0);  // filter 2's latest output (and 3's)
+
+                for (std::size_t t = 3; t < n; ++t)
+                {
+                    const auto nextBack = back.process (crossed (a, b));     // filters 2, 3 on 1's and 2's outputs
+                    a = front.process (shiftIn (static_cast<double> (x[t]), a));  // filters 0, 1 on x[t] and 0's output
+                    b = nextBack;
+                    x[t - 3] = static_cast<float> (high (b));
+                }
+
+                front.storeTo (f[0], f[1]);
+                back.storeTo (f[2], f[3]);
+                o0 = static_cast<float> (low (a));
+                o1 = static_cast<float> (high (a));
+                o2 = static_cast<float> (low (b));
+            }
+
+            x[n - 3] = f[3].process (o2);
+            o2 = f[2].process (o1);
+            o1 = f[1].process (o0);
+            x[n - 2] = f[3].process (o2);
+            o2 = f[2].process (o1);
+            x[n - 1] = f[3].process (o2);
+        }
+
+        /** cascadeFour() for two channels side by side, one in each lane of a pair (eight
+            recursions in flight, four instructions' worth). */
         void cascadeFourInStep (Biquad* f, float* x, Biquad* g, float* y, std::size_t n) noexcept
         {
-            auto f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3];
-            auto g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3];
+            BiquadPair q0 (f[0], g[0]), q1 (f[1], g[1]), q2 (f[2], g[2]), q3 (f[3], g[3]);
 
-            auto o0 = f0.process (x[0]);
-            auto p0 = g0.process (y[0]);
-            auto o1 = f1.process (o0);
-            auto p1 = g1.process (p0);
-            o0 = f0.process (x[1]);
-            p0 = g0.process (y[1]);
-            auto o2 = f2.process (o1);
-            auto p2 = g2.process (p1);
-            o1 = f1.process (o0);
-            p1 = g1.process (p0);
-            o0 = f0.process (x[2]);
-            p0 = g0.process (y[2]);
+            auto o0 = q0.process (fromFloats (x[0], y[0]));
+            auto o1 = q1.process (o0);
+            o0 = q0.process (fromFloats (x[1], y[1]));
+            auto o2 = q2.process (o1);
+            o1 = q1.process (o0);
+            o0 = q0.process (fromFloats (x[2], y[2]));
 
             for (std::size_t t = 3; t < n; ++t)
             {
-                x[t - 3] = f3.process (o2);
-                y[t - 3] = g3.process (p2);
-                o2 = f2.process (o1);
-                p2 = g2.process (p1);
-                o1 = f1.process (o0);
-                p1 = g1.process (p0);
-                o0 = f0.process (x[t]);
-                p0 = g0.process (y[t]);
+                write (x, y, t - 3, q3.process (o2));
+                o2 = q2.process (o1);
+                o1 = q1.process (o0);
+                o0 = q0.process (fromFloats (x[t], y[t]));
             }
 
-            x[n - 3] = f3.process (o2);
-            y[n - 3] = g3.process (p2);
-            o2 = f2.process (o1);
-            p2 = g2.process (p1);
-            o1 = f1.process (o0);
-            p1 = g1.process (p0);
-            x[n - 2] = f3.process (o2);
-            y[n - 2] = g3.process (p2);
-            o2 = f2.process (o1);
-            p2 = g2.process (p1);
-            x[n - 1] = f3.process (o2);
-            y[n - 1] = g3.process (p2);
+            write (x, y, n - 3, q3.process (o2));
+            o2 = q2.process (o1);
+            o1 = q1.process (o0);
+            write (x, y, n - 2, q3.process (o2));
+            o2 = q2.process (o1);
+            write (x, y, n - 1, q3.process (o2));
 
-            f[0] = f0;
-            f[1] = f1;
-            f[2] = f2;
-            f[3] = f3;
-            g[0] = g0;
-            g[1] = g1;
-            g[2] = g2;
-            g[3] = g3;
+            q0.storeTo (f[0], g[0]);
+            q1.storeTo (f[1], g[1]);
+            q2.storeTo (f[2], g[2]);
+            q3.storeTo (f[3], g[3]);
         }
     }
 
@@ -173,13 +285,10 @@ namespace unfurl
 
         for (; j < count; ++j)
         {
-            auto& f = filters[j];
-            auto& g = otherFilters[j];
+            BiquadPair q (filters[j], otherFilters[j]);
             for (std::size_t i = 0; i < numSamples; ++i)
-            {
-                data[i] = f.process (data[i]);
-                otherData[i] = g.process (otherData[i]);
-            }
+                write (data, otherData, i, q.process (fromFloats (data[i], otherData[i])));
+            q.storeTo (filters[j], otherFilters[j]);
         }
     }
 
