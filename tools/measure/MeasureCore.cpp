@@ -84,18 +84,21 @@ namespace unfurl::measure
 
         // The artefact and CPU figures per Quality mode, and again for the phase option where
         // it applies (Low latency is minimum phase whatever Phase says).
-        struct Variant { Quality quality; Phase phase; };
+        // And for Clean, in both phases (it changes only the Normal and High paths).
+        struct Variant { Quality quality; Phase phase; bool clean = false; };
         constexpr Variant allVariants[] { { Quality::lowLatency, Phase::linear }, { Quality::normal, Phase::linear }, { Quality::high, Phase::linear },
-                                          { Quality::normal, Phase::minimum }, { Quality::high, Phase::minimum } };
+                                          { Quality::normal, Phase::minimum }, { Quality::high, Phase::minimum },
+                                          { Quality::normal, Phase::linear, true }, { Quality::high, Phase::linear, true },
+                                          { Quality::normal, Phase::minimum, true }, { Quality::high, Phase::minimum, true } };
 
         std::string variantName (Variant v)
         {
-            return std::string (qualityName (v.quality)) + (v.phase == Phase::minimum ? ".minphase" : "");
+            return std::string (qualityName (v.quality)) + (v.phase == Phase::minimum ? ".minphase" : "") + (v.clean ? ".clean" : "");
         }
 
         std::string variantLabel (Variant v)
         {
-            return std::string (qualityLabel (v.quality)) + (v.phase == Phase::minimum ? ", minimum phase" : "");
+            return std::string (qualityLabel (v.quality)) + (v.phase == Phase::minimum ? ", minimum phase" : "") + (v.clean ? ", Clean" : "");
         }
 
         ToneShaperParameters defaults (Quality q = Quality::normal)
@@ -635,6 +638,7 @@ namespace unfurl::measure
             double floorMean = 0.0;
             double reachBothFullMean = 0.0, reachLongHalfMean = 0.0, reachLongFullMean = 0.0, profileReachLongFullMean = 0.0;
             double fitHalfMean = 0.0, fitFullMean = 0.0, profileFitFullMean = 0.0;
+            double cleanHalfMean = 0.0, cleanFullMean = 0.0, cleanFitFullMean = 0.0;
             double fineLongFullMean = 0.0, fineReachHalfMean = 0.0, fineReachFullMean = 0.0, profileFineReachFullMean = 0.0;
             const auto floorOf = [&] (const std::vector<double>& dry, const std::vector<double>& aim)
             { return reachableFloor (dry, aim, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb); };
@@ -649,6 +653,16 @@ namespace unfurl::measure
                 const auto half = score (p);
                 p.amount = 1.0f;
                 const auto full = score (p);
+
+                // The same with Clean (it changes how the gains are applied, not what they are).
+                p.clean = true;
+                const auto cleanFull = score (p);
+                p.amount = 0.5f;
+                const auto cleanHalf = score (p);
+                p.amount = 1.0f;
+                p.clean = false;
+                cleanHalfMean += cleanHalf; cleanFullMean += cleanFull;
+                add (std::string ("target.") + s.id + ".amount100.clean", std::string ("Target error, ") + s.name + ", Amount 100%, Clean", cleanFull, "dB RMS");
 
                 // The same with Steady level on.
                 p.steadyLevel = true;
@@ -693,6 +707,11 @@ namespace unfurl::measure
                 const auto fitHalf = score (p);
                 p.amount = 1.0f;
                 const auto fitFull = score (p);
+                p.clean = true;
+                const auto cleanFitFull = score (p);
+                p.clean = false;
+                cleanFitFullMean += cleanFitFull;
+                add (std::string ("target.") + s.id + ".amount100.longterm.fullreach.precise.bandfit.clean", std::string ("Target error, ") + s.name + ", Amount 100%, Long-term match, Full reach, Precise, Band fit and Clean", cleanFitFull, "dB RMS");
                 p.bandFit = false;
                 fitHalfMean += fitHalf; fitFullMean += fitFull;
                 add (std::string ("target.") + s.id + ".amount50.longterm.fullreach.precise.bandfit", std::string ("Target error, ") + s.name + ", Amount 50%, Long-term match, Full reach, Precise and Band fit", fitHalf, "dB RMS");
@@ -770,6 +789,10 @@ namespace unfurl::measure
             add ("target.mean.reachable100.longterm", "Share of the reachable target error removed at Amount 100%, Long-term match (corpus mean)", 100.0 * (dryMean - longFullMean) / (dryMean - floorMean), "%");
             add ("target.mean.reduction100", "Share of the target error removed at Amount 100% (corpus mean)", 100.0 * (1.0 - fullMean / dryMean), "%");
             add ("target.mean.reduction50", "Share of the target error removed at Amount 50% (corpus mean)", 100.0 * (1.0 - halfMean / dryMean), "%");
+            add ("target.mean.reduction100.clean", "Share of the target error removed at Amount 100%, Clean (corpus mean)", 100.0 * (1.0 - cleanFullMean / dryMean), "%");
+            add ("target.mean.reduction50.clean", "Share of the target error removed at Amount 50%, Clean (corpus mean)", 100.0 * (1.0 - cleanHalfMean / dryMean), "%");
+            add ("target.mean.reduction100.longterm.fullreach.precise.bandfit.clean", "Share of the target error removed at Amount 100%, Long-term match, Full reach, Precise, Band fit and Clean (corpus mean)", 100.0 * (1.0 - cleanFitFullMean / dryMean), "%");
+            add ("target.mean.reachable100.longterm.fullreach.precise.bandfit.clean", "Share of the reachable target error removed at Amount 100%, Long-term match, Full reach, Precise, Band fit and Clean (corpus mean)", 100.0 * (dryMean - cleanFitFullMean) / (dryMean - floorMean), "%");
             add ("target.mean.reduction100.steady", "Share of the target error removed at Amount 100%, Steady level (corpus mean)", 100.0 * (1.0 - steadyFullMean / dryMean), "%");
             add ("target.mean.reduction50.steady", "Share of the target error removed at Amount 50%, Steady level (corpus mean)", 100.0 * (1.0 - steadyHalfMean / dryMean), "%");
             add ("target.mean.reduction100.longterm", "Share of the target error removed at Amount 100%, Long-term match (corpus mean)", 100.0 * (1.0 - longFullMean / dryMean), "%");
@@ -1238,7 +1261,7 @@ namespace unfurl::measure
             for (const auto& variant : allVariants)
             {
                 const auto q = variant.quality;
-                const auto defaults = [&] (Quality) { auto d = measure::defaults (q); d.phase = variant.phase; return d; };
+                const auto defaults = [&] (Quality) { auto d = measure::defaults (q); d.phase = variant.phase; d.clean = variant.clean; return d; };
                 const std::string name = variantName (variant);
                 const std::string label = variantLabel (variant);
 
@@ -1352,6 +1375,7 @@ namespace unfurl::measure
             {
                 auto p = defaults (variant.quality);
                 p.phase = variant.phase;
+                p.clean = variant.clean;
                 p.squashDb = 6.0f;
                 p.colour = 0.3f;
                 add (std::string ("cpu.") + variantName (variant), std::string ("CPU, stereo 48 kHz, Squash and Colour on, share of one core (this machine), ") + variantLabel (variant),
@@ -1364,8 +1388,10 @@ namespace unfurl::measure
             {
                 if (variant.phase != Phase::linear)
                     continue;
+                auto plain = defaults (variant.quality);
+                plain.clean = variant.clean;
                 add (std::string ("cpu.") + variantName (variant) + ".plain", std::string ("CPU, stereo 48 kHz, Squash and Colour off, share of one core (this machine), ") + variantLabel (variant),
-                     cpuShare (defaults (variant.quality), nullptr), "%");
+                     cpuShare (plain, nullptr), "%");
             }
 
             // While Capture listens (one more analysis), Normal.

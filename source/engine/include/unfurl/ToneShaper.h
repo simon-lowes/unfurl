@@ -62,6 +62,7 @@ namespace unfurl
         bool preciseMatch = false;       // with longTermMatch: its aim isn't smoothed across bands
         bool bandFit = false;         // with longTermMatch: the gains land in the long-term spectrum as set (BandFit)
         Phase phase = Phase::linear;  // Normal and High only
+        bool clean = false;           // Normal and High only: apply without hop-rate sidebands (SpectralProcessor)
         bool capturing = false;       // listen to the input and learn the Captured target from it (see ToneShaper)
         bool sidechain = false;       // analyse (and capture from) the key given to process(), not the input
     };
@@ -70,7 +71,7 @@ namespace unfurl
         apply path for the chosen quality, Colour, auto-gain, then mix with the latency-
         compensated dry signal, output gain and Delta.
 
-        A change of quality or stereo mode while running fades the output out over 10 ms,
+        A change of quality, stereo mode or Clean while running fades the output out over 10 ms,
         switches, stays silent while the new path fills (its latency), then fades back in:
         a short gap rather than a cut and a burst. Before any audio has gone through since
         prepare() or reset(), it switches at once.
@@ -152,7 +153,8 @@ namespace unfurl
         void applyPath (float* const* block, const float* const* key, std::size_t chans, int n) noexcept;
         void configurePaths() noexcept;
         void applyStructure() noexcept;
-        bool structureMatches() const noexcept { return params.quality == activeQuality && params.stereo == stereo; }
+        bool structureMatches() const noexcept { return params.quality == activeQuality && params.stereo == stereo
+                                                         && (params.clean == activeClean || params.quality == Quality::lowLatency); }
         float nextSwitchGain() noexcept;
 
         std::array<DelayLine, maxChannels> dryDelay, passDelay;
@@ -160,6 +162,7 @@ namespace unfurl
         Ramp mix, output, deltaBlend;
         StereoMode stereo = StereoMode::linked;
         Quality activeQuality = Quality::normal;
+        bool activeClean = false;
 
         // Switching quality or stereo mode while running (see the class comment).
         enum class Switch { none, fadingOut, holding, fadingIn };
