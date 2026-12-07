@@ -428,11 +428,11 @@ TEST_CASE ("Turning the per-bin gains off changes nothing else the core works ou
         }
         without.setBinGainsWanted (false);
 
-        std::vector<float> spectrum (fft);
+        std::vector<float> spectrum (fft + 2);   // bins 0 to N/2, interleaved re/im
         unsigned seed = 1;
         for (int frame = 0; frame < 300; ++frame)
         {
-            for (std::size_t k = 0; k < fft; ++k)
+            for (std::size_t k = 0; k < spectrum.size(); ++k)
             {
                 seed = seed * 1664525u + 1013904223u;
                 const auto tilt = 1.0f / (1.0f + static_cast<float> (k / 2));
