@@ -92,6 +92,13 @@ namespace unfurl::measure
         std::string unit;
     };
 
+    /** Reads a WAV file of 16-bit PCM or 32-bit float samples, mixed to mono. Sets sampleRate.
+        Empty if the file can't be read or isn't one of those formats. */
+    Signal readWavMono (const std::string& path, double& sampleRate);
+
+    /** The folder holding the corpus of real recordings (corpus/README.md here). */
+    std::string realCorpusDirectory();
+
     /** Every figure the scorecard uses. quick shortens the material (for CI). */
     std::vector<Figure> measureAll (bool quick = false);
 
