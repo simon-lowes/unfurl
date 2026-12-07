@@ -142,6 +142,19 @@ TEST_CASE ("Universal is the built-in base, and the profiles are their own curve
     CHECK (shape (bass, 4000.0f) < shape (universal, 4000.0f) - 15.0f);
     for (float hz = 500.0f; hz < 20000.0f; hz *= 1.25f)
         CHECK (read (bass, hz * 1.25f) < read (bass, hz));
+
+    // Drums: steps aside below the kick, a shallow dip between the drums' fundamentals and
+    // the wires' and cymbals' noise, and a brighter top than Universal.
+    const auto& drums = TargetCurve::profileBase (TargetProfile::drums);
+    CHECK (shape (drums, 20.0f) < shape (universal, 20.0f) - 5.0f);
+    for (const auto hz : { 63.0f, 100.0f, 2000.0f })
+        CHECK_THAT (read (drums, hz) - read (drums, 100.0f), WithinAbs (read (universal, hz) - read (universal, 100.0f), 0.3));
+    CHECK_THAT (read (drums, 500.0f) - read (universal, 500.0f) - (read (drums, 100.0f) - read (universal, 100.0f)), WithinAbs (-2.0, 0.2));
+    const auto lift = [&] (float hz) { return read (drums, hz) - read (universal, hz) - (read (drums, 2000.0f) - read (universal, 2000.0f)); };
+    CHECK_THAT (lift (8000.0f), WithinAbs (3.0, 0.3));
+    CHECK_THAT (lift (16000.0f), WithinAbs (3.5, 0.3));
+    for (float hz = 100.0f; hz < 20000.0f; hz *= 1.25f)
+        CHECK (read (drums, hz * 1.25f) < read (drums, hz));
 }
 
 TEST_CASE ("Switching the profile changes the target, keeps the handles and doesn't allocate", "[target][profile][realtime]")
@@ -160,6 +173,8 @@ TEST_CASE ("Switching the profile changes the target, keeps the handles and does
     {
         testing::AllocationCounter counter;
         curve.setProfile (TargetProfile::bass);
+        curve.setProfile (TargetProfile::drums);
+        REQUIRE (curve.profile() == TargetProfile::drums);
         curve.setProfile (TargetProfile::vocal);
         REQUIRE (counter.count() == 0);
     }

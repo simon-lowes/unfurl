@@ -39,6 +39,7 @@ namespace unfurl
         inline constexpr auto preciseMatch = "preciseMatch";         // added after the first beta
         inline constexpr auto bandFit = "bandFit";                   // added after the first beta
         inline constexpr auto clean = "clean";                       // added after the first beta
+        inline constexpr auto drumsTarget = "drumsTarget";           // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -89,5 +90,6 @@ namespace unfurl
         std::atomic<float>* preciseMatch;
         std::atomic<float>* bandFit;
         std::atomic<float>* clean;
+        std::atomic<float>* drumsTarget;
     };
 } // namespace unfurl

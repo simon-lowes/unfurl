@@ -72,6 +72,9 @@ namespace unfurl
 
     const std::vector<TargetCurve::Point>& SpectrumDisplay::targetBase() const
     {
+        if (state.getRawParameterValue (ids::drumsTarget)->load() > 0.5f)
+            return TargetCurve::profileBase (TargetProfile::drums);
+
         const auto profile = juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (state.getRawParameterValue (ids::targetProfile)->load()));
         return TargetCurve::profileBase (static_cast<TargetProfile> (profile));
     }

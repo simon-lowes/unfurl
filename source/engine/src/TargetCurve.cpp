@@ -13,6 +13,7 @@ namespace unfurl
         extern const char* const defaultTarget;
         extern const char* const vocalTarget;
         extern const char* const bassTarget;
+        extern const char* const drumsTarget;
     }
 
     namespace
@@ -154,11 +155,13 @@ namespace unfurl
     {
         static const auto vocal = parse (targets::vocalTarget);
         static const auto bass = parse (targets::bassTarget);
+        static const auto drums = parse (targets::drumsTarget);
 
         switch (profile)
         {
             case TargetProfile::vocal: return vocal;
             case TargetProfile::bass: return bass;
+            case TargetProfile::drums: return drums;
             case TargetProfile::universal:
             case TargetProfile::captured: break;
         }

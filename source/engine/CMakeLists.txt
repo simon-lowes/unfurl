@@ -6,7 +6,7 @@
 # tuned without touching code: default.target is the Universal target, the others are the
 # per-source profiles (TargetProfile).
 set(UNFURL_TARGET_SOURCES "// Generated from source/engine/targets/*.target; edit those files instead.\nnamespace unfurl::targets\n{\n")
-foreach(target_name default vocal bass)
+foreach(target_name default vocal bass drums)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/targets/${target_name}.target" UNFURL_TARGET_TEXT)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/targets/${target_name}.target")
     string(APPEND UNFURL_TARGET_SOURCES "    extern const char* const ${target_name}Target;\n    const char* const ${target_name}Target = R\"unfurltarget(${UNFURL_TARGET_TEXT})unfurltarget\";\n")

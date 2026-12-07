@@ -236,6 +236,39 @@ TEST_CASE ("The Target choice drives its parameter, starts at Universal and reac
     REQUIRE (editor.targetBox().getWidth() > 0);
 }
 
+TEST_CASE ("Drums in the Target menu is its own switch, so the Target parameter's steps stay as they were", "[editor][profile]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    unfurl::ParameterReader reader (processor.state());
+
+    // The Target parameter still has its three steps; the menu has a fourth item.
+    auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processor.state().getParameter (unfurl::ids::targetProfile));
+    REQUIRE (choice != nullptr);
+    REQUIRE (choice->choices.size() == 3);
+    REQUIRE (editor.targetBox().getNumItems() == 4);
+    REQUIRE (editor.targetBox().getItemText (3) == "Drums");
+
+    editor.targetBox().setSelectedItemIndex (1, juce::sendNotificationSync);
+    editor.targetBox().setSelectedItemIndex (3, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::drumsTarget), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (1.0, 1.0e-6));   // left as it was
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::drums);
+
+    // Any other item turns Drums off and sets the Target choice.
+    editor.targetBox().setSelectedItemIndex (2, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::drumsTarget), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::bass);
+
+    // The menu follows the parameters when the host or a preset changes them.
+    processor.state().getParameter (unfurl::ids::drumsTarget)->setValueNotifyingHost (1.0f);
+    editor.updateTargetBox();
+    REQUIRE (editor.targetBox().getText() == "Drums");
+    processor.state().getParameter (unfurl::ids::drumsTarget)->setValueNotifyingHost (0.0f);
+    editor.updateTargetBox();
+    REQUIRE (editor.targetBox().getText() == "Bass");
+}
+
 TEST_CASE ("The Captured switch drives its parameter and starts off; Capture listens until clicked again", "[editor][capture]")
 {
     unfurl::UnfurlProcessor processor;

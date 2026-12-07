@@ -55,6 +55,8 @@ namespace unfurl
         juce::ComboBox& phaseBox() noexcept { return phase; }
         const juce::Label& buildLabel() const noexcept { return build; }
         void refreshPresetBox();
+        /** Shows the Target and Drums target parameters in the Target menu (the timer calls it). */
+        void updateTargetBox();
 
     private:
         void timerCallback() override;
@@ -79,7 +81,10 @@ namespace unfurl
 
         juce::ComboBox presets, speed, quality, stereo, target, phase;
         juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel, phaseLabel;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, targetAttachment, phaseAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, phaseAttachment;
+        // The Target menu is bound by hand: its last item is the Drums target switch.
+        static constexpr int drumsTargetItem = 100;
+        void chooseTarget (int itemId);
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, bandFit { "Fit" }, sidechain { "Sidechain" }, clean { "Clean" };
         juce::TextButton capture { "Capture" }, captured { "Captured" };   // before the attachments, which must go first
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment;

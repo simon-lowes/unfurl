@@ -597,7 +597,7 @@ TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; U
     {
         const auto source = ms::corpus::drums (rate, 8.0);
         const auto dry = ms::longTermBands (source, rate, 3.0);
-        for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass })
+        for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass, unfurl::TargetProfile::drums })
         {
             const auto own = ms::targetBands (rate, {}, profile);
             unfurl::ToneShaperParameters p;
