@@ -14,6 +14,10 @@
 #include <iomanip>
 #include <limits>
 #include <numeric>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace unfurl::measure
@@ -533,6 +537,75 @@ namespace unfurl::measure
         }
     } // namespace corpus
 
+    Signal readWavMono (const std::string& path, double& sampleRate)
+    {
+        std::ifstream file (path, std::ios::binary);
+        if (! file)
+            return {};
+
+        const std::vector<unsigned char> bytes ((std::istreambuf_iterator<char> (file)), std::istreambuf_iterator<char>());
+        const auto u16 = [&] (std::size_t at) { return static_cast<std::uint32_t> (bytes[at] | (bytes[at + 1] << 8)); };
+        const auto u32 = [&] (std::size_t at) { return u16 (at) | (u16 (at + 2) << 16); };
+
+        if (bytes.size() < 12 || std::memcmp (bytes.data(), "RIFF", 4) != 0 || std::memcmp (bytes.data() + 8, "WAVE", 4) != 0)
+            return {};
+
+        std::uint32_t format = 0, channels = 0, bits = 0;
+        for (std::size_t at = 12; at + 8 <= bytes.size();)
+        {
+            const auto chunkSize = static_cast<std::size_t> (u32 (at + 4));
+            const auto body = at + 8;
+            if (body + chunkSize > bytes.size())
+                return {};
+
+            if (std::memcmp (bytes.data() + at, "fmt ", 4) == 0 && chunkSize >= 16)
+            {
+                format = u16 (body);
+                channels = u16 (body + 2);
+                sampleRate = static_cast<double> (u32 (body + 4));
+                bits = u16 (body + 14);
+                if (format == 0xFFFE && chunkSize >= 26) // WAVE_FORMAT_EXTENSIBLE: the subformat's first two bytes
+                    format = u16 (body + 24);
+            }
+            else if (std::memcmp (bytes.data() + at, "data", 4) == 0)
+            {
+                const bool pcm16 = format == 1 && bits == 16, float32 = format == 3 && bits == 32;
+                if (channels == 0 || ! (pcm16 || float32))
+                    return {};
+
+                const auto frameBytes = static_cast<std::size_t> (channels) * bits / 8;
+                Signal out (chunkSize / frameBytes, 0.0f);
+                for (std::size_t i = 0; i < out.size(); ++i)
+                {
+                    double sum = 0.0;
+                    for (std::size_t c = 0; c < channels; ++c)
+                    {
+                        const auto p = body + i * frameBytes + c * bits / 8;
+                        if (pcm16)
+                            sum += static_cast<std::int16_t> (u16 (p)) / 32768.0;
+                        else
+                        {
+                            const auto word = u32 (p);
+                            float f;
+                            std::memcpy (&f, &word, sizeof f);
+                            sum += f;
+                        }
+                    }
+                    out[i] = static_cast<float> (sum / channels);
+                }
+                return out;
+            }
+
+            at = body + chunkSize + (chunkSize & 1);
+        }
+        return {};
+    }
+
+    std::string realCorpusDirectory()
+    {
+        return UNFURL_REAL_CORPUS_DIR;
+    }
+
     std::vector<Figure> measureAll (bool quick)
     {
         std::vector<Figure> out;
@@ -841,6 +914,138 @@ namespace unfurl::measure
                 const auto plain = render ({ mainSignal }, rate, p)[0];
                 add ("sidechain.null.off." + name, "Null of a key routed with Sidechain off against no key, " + label,
                      residualDb (render ({ mainSignal }, rate, p, 256, true, {}, {}, &key)[0], plain), "dB");
+            }
+        }
+
+        // 1b. Reaching the target on real recordings (corpus/README.md): raw stems and the
+        //     released master of one song, each 12 s excerpt played twice and scored on the
+        //     second pass, so the slow options have settled. Universal target throughout.
+        {
+            struct Real { const char* id; const char* name; const char* file; };
+            const Real reals[] { { "vocal", "real vocal", "real_vocal.wav" }, { "drums", "real drums", "real_drums.wav" },
+                                 { "bass", "real bass", "real_bass.wav" }, { "mix", "real mix", "real_mix.wav" } };
+
+            double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0, longFullMean = 0.0, allFullMean = 0.0, allHalfMean = 0.0, floorMean = 0.0;
+            std::size_t found = 0;
+
+            for (const auto& r : reals)
+            {
+                double fileRate = 0.0;
+                const auto excerpt = readWavMono (realCorpusDirectory() + "/" + r.file, fileRate);
+                if (excerpt.empty() || fileRate != rate)
+                    continue;
+                ++found;
+
+                Signal looped (excerpt);
+                looped.insert (looped.end(), excerpt.begin(), excerpt.end());
+                const auto skip = static_cast<double> (excerpt.size()) / rate;
+
+                const auto dryBands = longTermBands (looped, rate, skip);
+                const auto score = [&] (const ToneShaperParameters& q)
+                { return targetError (longTermBands (render ({ looped }, rate, q)[0], rate, skip), target, centres, &dryBands); };
+
+                auto p = defaults();
+                const auto dry = targetError (dryBands, target, centres, &dryBands);
+                const auto half = score (p);
+                p.amount = 1.0f;
+                const auto full = score (p);
+                p.longTermMatch = true;
+                const auto longFull = score (p);
+                p.fullReach = p.preciseMatch = p.bandFit = true;
+                const auto allFull = score (p);
+                p.amount = 0.5f;
+                const auto allHalf = score (p);
+                const auto floor = reachableFloor (dryBands, target, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb);
+
+                const std::string id = std::string ("target.real.") + r.id, name = std::string ("Target error, ") + r.name;
+                add (id + ".dry", name + ", unprocessed", dry, "dB RMS");
+                add (id + ".amount50", name + ", Amount 50%", half, "dB RMS");
+                add (id + ".amount100", name + ", Amount 100%", full, "dB RMS");
+                add (id + ".amount100.longterm", name + ", Amount 100%, Long-term match", longFull, "dB RMS");
+                add (id + ".amount50.longterm.fullreach.precise.bandfit", name + ", Amount 50%, Long-term match, Full reach, Precise and Band fit", allHalf, "dB RMS");
+                add (id + ".amount100.longterm.fullreach.precise.bandfit", name + ", Amount 100%, Long-term match, Full reach, Precise and Band fit", allFull, "dB RMS");
+                add (id + ".floor", std::string ("Least target error any band gains within Unfurl's limits could leave, ") + r.name, floor, "dB RMS");
+
+                dryMean += dry; halfMean += half; fullMean += full; longFullMean += longFull;
+                allFullMean += allFull; allHalfMean += allHalf; floorMean += floor;
+
+                // Loudness independence and gain movement on the real mix and drums.
+                if (std::string (r.id) == "mix" || std::string (r.id) == "drums")
+                {
+                    for (const bool all : { false, true })
+                    {
+                        auto q = defaults();
+                        q.longTermMatch = q.fullReach = q.preciseMatch = q.bandFit = all;
+                        const std::string suffix = all ? ".longterm.fullreach.precise.bandfit" : "";
+                        const std::string label = all ? ", Long-term match, Full reach, Precise and Band fit" : "";
+
+                        if (std::string (r.id) == "mix")
+                        {
+                            std::vector<std::vector<double>> changes;
+                            for (const auto levelDb : { 0.0f, -18.0f, -36.0f })
+                            {
+                                const auto in = scaled (looped, std::pow (10.0f, levelDb / 20.0f));
+                                const auto before = longTermBands (in, rate, skip);
+                                const auto after = longTermBands (render ({ in }, rate, q)[0], rate, skip);
+                                std::vector<double> change (before.size());
+                                for (std::size_t b = 0; b < change.size(); ++b)
+                                    change[b] = after[b] - before[b];
+                                changes.push_back (change);
+                            }
+                            double worst = 0.0;
+                            for (std::size_t l = 1; l < changes.size(); ++l)
+                                for (std::size_t b = 0; b < centres.size(); ++b)
+                                    if (inScoredRange (centres[b]))
+                                        worst = std::max (worst, std::abs (changes[l][b] - changes[0][b]));
+                            add ("level.real.mix" + suffix, "Loudness independence on the real mix: largest change in the EQ curve across 0/-18/-36 dB input" + label, worst, "dB");
+                        }
+                        else
+                        {
+                            std::vector<std::vector<double>> history;
+                            std::vector<float> hz;
+                            std::size_t blocks = 0;
+                            const auto settleBlocks = static_cast<std::size_t> (skip * rate / 256.0);
+                            render ({ looped }, rate, q, 256, true, [&] (const ToneShaper& s)
+                            {
+                                if (++blocks < settleBlocks)
+                                    return;
+                                const auto& core = s.activePath().core();
+                                hz = core.layout().centresHz();
+                                history.emplace_back (core.bandGainsDb().begin(), core.bandGainsDb().end());
+                            });
+                            double sumStd = 0.0;
+                            int n = 0;
+                            for (std::size_t b = 0; ! history.empty() && b < history[0].size(); ++b)
+                            {
+                                if (! inScoredRange (hz[b]))
+                                    continue;
+                                double mean = 0.0, sq = 0.0;
+                                for (const auto& h : history) mean += h[b];
+                                mean /= static_cast<double> (history.size());
+                                for (const auto& h : history) sq += (h[b] - mean) * (h[b] - mean);
+                                sumStd += std::sqrt (sq / static_cast<double> (history.size()));
+                                ++n;
+                            }
+                            add ("movement.real.drums.medium" + suffix, "Gain movement on real drums, mean per-band standard deviation (Medium" + label + ")", n > 0 ? sumStd / n : 0.0, "dB");
+                        }
+                    }
+                }
+            }
+
+            add ("target.real.count", "Real recordings found and measured", static_cast<double> (found), "");
+            if (found > 0)
+            {
+                const auto n = static_cast<double> (found);
+                add ("target.real.mean.dry", "Target error, real recordings mean, unprocessed", dryMean / n, "dB RMS");
+                add ("target.real.mean.amount100", "Target error, real recordings mean, Amount 100%", fullMean / n, "dB RMS");
+                add ("target.real.mean.floor", "Least target error any band gains within Unfurl's limits could leave, real recordings mean", floorMean / n, "dB RMS");
+                add ("target.real.mean.reduction50", "Share of the target error removed at Amount 50% (real recordings mean)", 100.0 * (1.0 - halfMean / dryMean), "%");
+                add ("target.real.mean.reduction100", "Share of the target error removed at Amount 100% (real recordings mean)", 100.0 * (1.0 - fullMean / dryMean), "%");
+                add ("target.real.mean.reduction100.longterm", "Share of the target error removed at Amount 100%, Long-term match (real recordings mean)", 100.0 * (1.0 - longFullMean / dryMean), "%");
+                add ("target.real.mean.reduction50.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 50%, Long-term match, Full reach, Precise and Band fit (real recordings mean)", 100.0 * (1.0 - allHalfMean / dryMean), "%");
+                add ("target.real.mean.reduction100.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (real recordings mean)", 100.0 * (1.0 - allFullMean / dryMean), "%");
+                add ("target.real.mean.reachable100", "Share of the reachable target error removed at Amount 100% (real recordings mean)", 100.0 * (dryMean - fullMean) / (dryMean - floorMean), "%");
+                add ("target.real.mean.reachable100.longterm.fullreach.precise.bandfit", "Share of the reachable target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (real recordings mean)", 100.0 * (dryMean - allFullMean) / (dryMean - floorMean), "%");
             }
         }
 

@@ -2,8 +2,8 @@
 
 `unfurl_measure` prints the objective figures behind `docs/SCORECARD.md`. It drives the
 engine (`ToneShaper`) directly, without JUCE, on synthetic material (the same generators
-the tests use, `tests/ProgrammeMaterial.h`), so every figure is reproducible on any
-machine and no recordings are shipped.
+the tests use, `tests/ProgrammeMaterial.h`) and four short real recordings (`corpus/`,
+CC BY 4.0, never shipped), so every figure is reproducible on any machine.
 
 ```bash
 cmake --build build --target unfurl_measure
@@ -27,6 +27,7 @@ and Colour off) unless a row says otherwise.
 | Target error (`target.`) | Long-term spectrum of the output in the engine's 32 ERB bands (4096-point analysis, after the first seconds), against the target curve: RMS over 40 Hz–16 kHz of target minus measured, after removing their median difference, so only shape counts. Bands more than 30 dB short in the unprocessed source are skipped in every render of that source (the engine treats them as empty), so all renders of a source are scored on the same bands. Sources: synthetic vocal, drums, bass, mix and pink noise with a +6 dB bump at 1 kHz. |
 | Reachable floor (`target.*.floor`, `target.mean.reachable100`) | The least target error any set of band gains could leave if, like Unfurl, it may lift a band at most 9 dB and cut it at most 12 dB relative to the others (level is free): the window slid to where it leaves least, scored as above. Error above the floor is the engine's shortfall; error below it no band gain can remove. `reachable100` is the share of (unprocessed less floor) removed at Amount 100%. |
 | Target profiles (`target.*.profile.*`) | Vocal and bass scored against their own profiles (`source/engine/targets/vocal.target`, `bass.target`), unprocessed and with that profile chosen; `target.mean.*.profile` averages them with the other sources on Universal. |
+| Real recordings (`target.real.*`, `level.real.*`, `movement.real.*`) | Four 12 s excerpts of one song in AlbumDB (`corpus/README.md`): the raw lead vocal, raw drum kit and raw bass, and the released master. Each excerpt plays twice and only the second pass is scored, so Long-term match has settled. Target error (Universal target, scored as above) unprocessed, at Amount 50% and 100%, with Long-term match, and with Long-term match, Full reach, Precise and Band fit; the reachable floor; loudness independence on the mix and gain movement on the drums (Medium), default and with the long-term options. `target.real.count` says how many files were found (a figure is left out rather than guessed if one is missing). |
 | Loudness independence (`level.`) | The long-term EQ curve (output minus input per band) with the mix at 0, -18 and -36 dB; the largest difference from the 0 dB curve. |
 | Pumping (`pump.`) | Steady pink noise with a 60 Hz kick every half second: the peak-to-peak swing of the engine's mean gain above 1 kHz, where the kick has no energy. Any swing there is the kick moving gains in bands it doesn't touch. |
 | Gain movement (`movement.`) | On drums: each band's standard deviation of gain over time, averaged over 40 Hz–16 kHz. |
@@ -47,9 +48,10 @@ and Colour off) unless a row says otherwise.
 
 ## Limits
 
-- The material is synthetic. It has the spectral and dynamic shape of each kind of source,
-  not the detail of real recordings. Adding permissively licensed recordings (CC0 or CC-BY
-  with the licence recorded in `NOTICE.md`) is a scorecard row of its own.
+- Most material is synthetic: it has the spectral and dynamic shape of each kind of source,
+  not the detail of real recordings. The real corpus is one song, one singer and one
+  engineer's recording chain; more songs and genres (CC0 or CC BY, recorded in `NOTICE.md`)
+  would make the real figures less particular to it.
 - No perceptual score yet. ViSQOL (Apache-2.0; the pure-Python port needs no Bazel) is the
   only permissively licensed candidate found, but it was trained on codec and network
   degradations and compares against a reference: for a tone shaper the dry signal is not

@@ -8,6 +8,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 using Catch::Matchers::WithinAbs;
 namespace ms = unfurl::measure;
@@ -637,4 +642,109 @@ TEST_CASE ("Scorecard: a captured reference pulls another source towards it; Cap
     auto captured = universal;
     captured.profile = unfurl::TargetProfile::captured;
     CHECK (ms::render ({ source }, rate, universal) == ms::render ({ source }, rate, captured));
+}
+
+namespace
+{
+    void writeWav (const std::string& path, const std::vector<std::vector<float>>& channels, bool asFloat, int sampleRate)
+    {
+        const auto frames = channels[0].size();
+        const auto chans = static_cast<std::uint32_t> (channels.size());
+        const std::uint32_t bits = asFloat ? 32 : 16, frameBytes = chans * bits / 8;
+        const auto dataBytes = static_cast<std::uint32_t> (frames * frameBytes);
+        std::ofstream f (path, std::ios::binary);
+        const auto u16 = [&] (std::uint32_t v) { f.put (static_cast<char> (v & 0xff)); f.put (static_cast<char> ((v >> 8) & 0xff)); };
+        const auto u32 = [&] (std::uint32_t v) { u16 (v & 0xffff); u16 (v >> 16); };
+        f.write ("RIFF", 4); u32 (36 + 8 + dataBytes + 1); f.write ("WAVE", 4);
+        f.write ("LIST", 4); u32 (1); f.put ('x'); f.put (0); // an odd-sized chunk to skip, padded
+        f.write ("fmt ", 4); u32 (16); u16 (asFloat ? 3 : 1); u16 (chans); u32 (static_cast<std::uint32_t> (sampleRate));
+        u32 (static_cast<std::uint32_t> (sampleRate) * frameBytes); u16 (frameBytes); u16 (bits);
+        f.write ("data", 4); u32 (dataBytes);
+        for (std::size_t i = 0; i < frames; ++i)
+            for (const auto& ch : channels)
+            {
+                if (asFloat)
+                {
+                    std::uint32_t word;
+                    std::memcpy (&word, &ch[i], sizeof word);
+                    u32 (word);
+                }
+                else
+                    u16 (static_cast<std::uint32_t> (static_cast<std::uint16_t> (static_cast<std::int16_t> (std::lround (ch[i] * 32768.0f)))));
+            }
+    }
+}
+
+TEST_CASE ("The WAV reader reads 16-bit and float files and mixes channels to mono", "[measure]")
+{
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto pcmPath = (dir / "unfurl_measure_pcm16.wav").string();
+    const auto floatPath = (dir / "unfurl_measure_float.wav").string();
+
+    writeWav (pcmPath, { { 0.5f, -0.25f, 0.0f }, { 0.0f, 0.25f, -1.0f } }, false, 44100);
+    double sr = 0.0;
+    const auto pcm = ms::readWavMono (pcmPath, sr);
+    CHECK (sr == 44100.0);
+    REQUIRE (pcm.size() == 3);
+    CHECK_THAT (pcm[0], WithinAbs (0.25, 1.0e-4));
+    CHECK_THAT (pcm[1], WithinAbs (0.0, 1.0e-4));
+    CHECK_THAT (pcm[2], WithinAbs (-0.5, 1.0e-4));
+
+    writeWav (floatPath, { { 0.1234f, -0.75f } }, true, 48000);
+    const auto flt = ms::readWavMono (floatPath, sr);
+    CHECK (sr == 48000.0);
+    REQUIRE (flt.size() == 2);
+    CHECK (flt[0] == 0.1234f);
+    CHECK (flt[1] == -0.75f);
+
+    CHECK (ms::readWavMono ((dir / "unfurl_measure_missing.wav").string(), sr).empty());
+    std::filesystem::remove (pcmPath);
+    std::filesystem::remove (floatPath);
+}
+
+TEST_CASE ("The real recordings are present, 12 s at 48 kHz and not silent", "[measure]")
+{
+    for (const char* name : { "real_vocal.wav", "real_drums.wav", "real_bass.wav", "real_mix.wav" })
+    {
+        double sr = 0.0;
+        const auto s = ms::readWavMono (ms::realCorpusDirectory() + "/" + name, sr);
+        INFO (name);
+        CHECK (sr == rate);
+        CHECK (s.size() == static_cast<std::size_t> (12.0 * rate));
+        float peak = 0.0f;
+        for (const auto x : s)
+            peak = std::max (peak, std::abs (x));
+        CHECK (peak > 0.5f);
+    }
+}
+
+TEST_CASE ("Scorecard: on real recordings, processing moves towards the target and the long-term options further", "[measure][scorecard][real]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto target = ms::targetBands (rate);
+
+    for (const char* name : { "real_mix.wav", "real_drums.wav" })
+    {
+        double sr = 0.0;
+        const auto excerpt = ms::readWavMono (ms::realCorpusDirectory() + "/" + name, sr);
+        REQUIRE (! excerpt.empty());
+        auto looped = excerpt;
+        looped.insert (looped.end(), excerpt.begin(), excerpt.end());
+        const auto skip = static_cast<double> (excerpt.size()) / rate;
+
+        const auto dryBands = ms::longTermBands (looped, rate, skip);
+        const auto score = [&] (const unfurl::ToneShaperParameters& p)
+        { return ms::targetError (ms::longTermBands (ms::render ({ looped }, rate, p)[0], rate, skip), target, centres, &dryBands); };
+
+        unfurl::ToneShaperParameters p;
+        p.amount = 1.0f;
+        const auto dry = ms::targetError (dryBands, target, centres, &dryBands);
+        const auto full = score (p);
+        p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+        const auto all = score (p);
+        INFO (name << ": " << dry << " dB unprocessed, " << full << " at Amount 100%, " << all << " with the long-term options");
+        CHECK (full < 0.65 * dry);
+        CHECK (all < 0.25 * dry);
+        CHECK (all < full);
+    }
 }
