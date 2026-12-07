@@ -49,6 +49,15 @@ allows commercial use), Apple's `pkgbuild`/`productbuild`, and
 [pandoc](https://pandoc.org) (run as a separate program to turn the user guide into HTML;
 its output is our own text; GPL).
 
+Test material, used only by the measurement harness and its tests (`tools/measure/corpus/`),
+never shipped: four 12 s excerpts from the song "No More Mr Nice Guy" in **AlbumDB** (Tom
+McKenzie, Eloi Moliner and Alec Wright, "A multitrack dataset of a ten-song album with stereo
+and immersive 7.1.4 masters", AES 160th Convention, 2026;
+[doi:10.5281/zenodo.19683001](https://doi.org/10.5281/zenodo.19683001)), licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Music by Tom McKenzie. Changed:
+excerpted, drum stems summed, mixed to mono, resampled to 48 kHz and normalised (details in
+`tools/measure/corpus/README.md`).
+
 VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other
 countries. Audio Units is a trademark of Apple Inc.
 
