@@ -213,15 +213,7 @@ namespace unfurl
         if (! params.capturing || chans == 0 || n <= 0)
             return;
 
-        const auto scale = 1.0f / static_cast<float> (chans);
-        for (int i = 0; i < n; ++i)
-        {
-            auto sum = 0.0f;
-            for (std::size_t ch = 0; ch < chans; ++ch)
-                sum += block[ch][i];
-            captureMono[static_cast<std::size_t> (i)] = sum * scale;
-        }
-
+        downmixForCapture (block, chans, static_cast<std::size_t> (n), captureMono.data());
         capture.push (captureMono.data(), static_cast<std::size_t> (n));
     }
 

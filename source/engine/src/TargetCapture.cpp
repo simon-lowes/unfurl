@@ -88,4 +88,29 @@ namespace unfurl
 
         return bands;
     }
+
+    void ReferenceCapture::prepare (double sampleRate, std::size_t maxChannels, std::size_t maxBlock)
+    {
+        capture.prepare (sampleRate);
+        mono.assign (std::max<std::size_t> (maxBlock, 1), 0.0f);
+        offsets.assign (std::max<std::size_t> (maxChannels, 1), nullptr);
+    }
+
+    void ReferenceCapture::push (const float* const* channels, std::size_t chans, std::size_t numSamples) noexcept
+    {
+        chans = std::min (chans, offsets.size());
+        if (chans == 0 || mono.empty())
+            return;
+
+        for (std::size_t done = 0; done < numSamples;)
+        {
+            const auto n = std::min (mono.size(), numSamples - done);
+            for (std::size_t ch = 0; ch < chans; ++ch)
+                offsets[ch] = channels[ch] + done;
+
+            downmixForCapture (offsets.data(), chans, n, mono.data());
+            capture.push (mono.data(), n);
+            done += n;
+        }
+    }
 } // namespace unfurl

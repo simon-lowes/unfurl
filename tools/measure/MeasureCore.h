@@ -41,6 +41,9 @@ namespace unfurl::measure
         With a source, the source is the input and the reference reaches Unfurl through the
         sidechain (Sidechain on), as a reference on another track would. */
     std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate, const Signal* source = nullptr);
+    /** The curve Capture from a file learns from reference (ReferenceCapture, read in the
+        plug-in's pieces). */
+    std::vector<TargetCurve::Point> captureFileCurve (const Signal& reference, double sampleRate);
 
     /** How far a long-term spectrum's shape is from the target: the RMS, over bands between
         40 Hz and 16 kHz, of target minus measured after taking out their median difference

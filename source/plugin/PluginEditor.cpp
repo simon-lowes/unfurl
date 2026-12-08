@@ -55,6 +55,11 @@ namespace unfurl
             processor.setCapturing (! processor.isCapturing());
             updateCaptureButton();
         };
+        addAndMakeVisible (captureFile);
+        captureFile.setTooltip ("Capture from a file: choose a reference track on disk (WAV, AIFF, FLAC, Ogg or MP3; AAC too on macOS "
+                                "and Windows) and its balance becomes the Captured target, as if you had played it through Capture. "
+                                "You can also drop a file anywhere on Unfurl. Kept with the session.");
+        captureFile.onClick = [this] { chooseReferenceFile(); };
         updateCaptureButton();
         addChoice (phase, phaseLabel, ids::phase, "Phase", phaseAttachment);
         phaseLabel.setJustificationType (juce::Justification::centredRight);
@@ -307,8 +312,67 @@ namespace unfurl
     void UnfurlEditor::updateCaptureButton()
     {
         const auto on = processor.isCapturing();
+        const auto reading = processor.isReadingFile();
         capture.setToggleState (on, juce::dontSendNotification);
         capture.setButtonText (on ? "Stop " + juce::String (juce::roundToInt (processor.secondsCaptured())) + " s" : juce::String ("Capture"));
+        capture.setEnabled (! reading);
+        captureFile.setEnabled (! on && ! reading);
+        captureFile.setButtonText (reading ? "..." : "File");
+
+        // A file this window asked for has been read: say so if it made no curve.
+        if (awaitingFile && ! reading)
+        {
+            processor.syncCapturedTarget();
+            awaitingFile = false;
+            if (const auto error = processor.takeFileCaptureError(); error.isNotEmpty())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Nothing captured", error);
+        }
+    }
+
+    void UnfurlEditor::chooseReferenceFile()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Capture from a file", juce::File(), referenceFileWildcards());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  if (fc.getResult() != juce::File())
+                                      captureFromFile (fc.getResult());
+                              });
+    }
+
+    bool UnfurlEditor::captureFromFile (const juce::File& file)
+    {
+        if (! processor.captureFromFile (file))
+            return false;
+
+        awaitingFile = true;
+        updateCaptureButton();
+        return true;
+    }
+
+    bool UnfurlEditor::isInterestedInFileDrag (const juce::StringArray& files)
+    {
+        return files.size() == 1 && isReferenceFileCandidate (juce::File (files[0]));
+    }
+
+    void UnfurlEditor::fileDragEnter (const juce::StringArray&, int, int)
+    {
+        fileDragOver = true;
+        repaint();
+    }
+
+    void UnfurlEditor::fileDragExit (const juce::StringArray&)
+    {
+        fileDragOver = false;
+        repaint();
+    }
+
+    void UnfurlEditor::filesDropped (const juce::StringArray& files, int, int)
+    {
+        fileDragOver = false;
+        repaint();
+        if (files.size() == 1)
+            captureFromFile (juce::File (files[0]));
     }
 
     void UnfurlEditor::updateTargetBox()
@@ -393,6 +457,22 @@ namespace unfurl
         g.drawText ("Unfurl", juce::Rectangle<int> (16, 0, 120, 48), juce::Justification::centredLeft);
     }
 
+    void UnfurlEditor::paintOverChildren (juce::Graphics& g)
+    {
+        // A file held over the window: dropping it captures its balance.
+        if (fileDragOver)
+        {
+            g.setColour (colours::accent);
+            g.drawRect (getLocalBounds(), 3);
+            g.setColour (colours::background.withAlpha (0.85f));
+            const auto label = getLocalBounds().withSizeKeepingCentre (300, 40);
+            g.fillRoundedRectangle (label.toFloat(), 6.0f);
+            g.setColour (colours::text);
+            g.setFont (juce::FontOptions (16.0f));
+            g.drawText ("Drop to capture its balance", label, juce::Justification::centred);
+        }
+    }
+
     void UnfurlEditor::resized()
     {
         processor.editorSize = { getWidth(), getHeight() };
@@ -428,9 +508,11 @@ namespace unfurl
         {
             auto strip = area.removeFromTop (28).reduced (0, 2);
             // Exactly fills the narrowest window (736 px inside its margins).
-            capture.setBounds (strip.removeFromRight (64));
+            capture.setBounds (strip.removeFromRight (58));
             strip.removeFromRight (4);
-            captured.setBounds (strip.removeFromRight (74));
+            captureFile.setBounds (strip.removeFromRight (40));
+            strip.removeFromRight (4);
+            captured.setBounds (strip.removeFromRight (66));
             strip.removeFromRight (4);
             target.setBounds (strip.removeFromRight (92));
             strip.removeFromRight (4);
@@ -438,17 +520,17 @@ namespace unfurl
             strip.removeFromRight (6);
             phase.setBounds (strip.removeFromRight (82));
             strip.removeFromRight (4);
-            phaseLabel.setBounds (strip.removeFromRight (44));
+            phaseLabel.setBounds (strip.removeFromRight (42));
             strip.removeFromRight (4);
             clean.setBounds (strip.removeFromRight (44));
             strip.removeFromRight (6);
-            fullReach.setBounds (strip.removeFromRight (76));
+            fullReach.setBounds (strip.removeFromRight (66));
             strip.removeFromRight (4);
-            precise.setBounds (strip.removeFromRight (58));
+            precise.setBounds (strip.removeFromRight (52));
             strip.removeFromRight (4);
-            bandFit.setBounds (strip.removeFromRight (40));
+            bandFit.setBounds (strip.removeFromRight (36));
             strip.removeFromRight (6);
-            sidechain.setBounds (strip.removeFromRight (72));
+            sidechain.setBounds (strip.removeFromRight (64));
         }
 
         spectrum.setBounds (area.reduced (0, 2));

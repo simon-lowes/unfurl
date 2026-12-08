@@ -644,6 +644,19 @@ TEST_CASE ("Scorecard: a captured reference pulls another source towards it; Cap
     CHECK (ms::render ({ source }, rate, universal) == ms::render ({ source }, rate, captured));
 }
 
+TEST_CASE ("Scorecard: Capture from a file learns the same curve as Capture from the same audio played through", "[measure][scorecard][capture][file]")
+{
+    for (const auto& reference : { ms::corpus::mix (rate, 6.0), ms::corpus::vocal (rate, 6.0), ms::corpus::bass (rate, 6.0) })
+    {
+        const auto played = ms::captureCurve (reference, rate);
+        const auto fromFile = ms::captureFileCurve (reference, rate);
+        REQUIRE (played.size() == 32);
+        REQUIRE (fromFile.size() == played.size());
+        for (std::size_t i = 0; i < played.size(); ++i)
+            CHECK (fromFile[i].db == played[i].db);
+    }
+}
+
 namespace
 {
     void writeWav (const std::string& path, const std::vector<std::vector<float>>& channels, bool asFloat, int sampleRate)

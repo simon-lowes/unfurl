@@ -3,6 +3,7 @@ add_executable(unfurl_plugin_tests
     Main.cpp
     EditorTests.cpp
     PluginTests.cpp
+    ReferenceFileTests.cpp
     StateTests.cpp
     StressTests.cpp)
 

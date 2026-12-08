@@ -57,4 +57,50 @@ namespace unfurl
         double framesPerSecond = 0.0;
         double frames = 0.0;
     };
+
+    /** How Capture hears a block: its channels averaged to mono, in channel order. ToneShaper
+        and ReferenceCapture share it, so a file and the same audio played through give the
+        same curve. */
+    inline void downmixForCapture (const float* const* channels, std::size_t chans, std::size_t numSamples, float* mono) noexcept
+    {
+        const auto scale = 1.0f / static_cast<float> (chans);
+        for (std::size_t i = 0; i < numSamples; ++i)
+        {
+            auto sum = 0.0f;
+            for (std::size_t ch = 0; ch < chans; ++ch)
+                sum += channels[ch][i];
+            mono[i] = sum * scale;
+        }
+    }
+
+    /** Capture from a recording read in pieces of any size (a reference file): the curve
+        TargetCapture learns from it, exactly as Capture learns it from the same audio played
+        through ToneShaper at that sample rate (the same downmix, analysis and averaging), so
+        how big the pieces are makes no difference.
+
+        Not for the audio thread: prepare() allocates, and it is meant for reading a file on a
+        worker thread. */
+    class ReferenceCapture
+    {
+    public:
+        /** sampleRate: the recording's. maxChannels: the most channels push() is given.
+            maxBlock: the size it works in (longer pieces are split, which changes nothing). */
+        void prepare (double sampleRate, std::size_t maxChannels, std::size_t maxBlock);
+
+        /** Listens to the next numSamples of chans channels (at most maxChannels). */
+        void push (const float* const* channels, std::size_t chans, std::size_t numSamples) noexcept;
+
+        double secondsHeard() const noexcept { return capture.secondsHeard(); }
+
+        /** As TargetCapture::finish(): 0 points if less than minimumSeconds was heard. */
+        std::size_t finish (TargetCurve::Point* points, std::size_t maxCount) const noexcept
+        {
+            return capture.finish (points, maxCount);
+        }
+
+    private:
+        TargetCapture capture;
+        std::vector<float> mono;
+        std::vector<const float*> offsets;
+    };
 } // namespace unfurl

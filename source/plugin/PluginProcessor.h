@@ -3,6 +3,7 @@
 #include "DisplayData.h"
 #include "Parameters.h"
 #include "PresetManager.h"
+#include "ReferenceFile.h"
 #include "UndoHistory.h"
 
 #include <unfurl/DelayLine.h>
@@ -10,6 +11,9 @@
 #include <unfurl/TripleBuffer.h>
 
 #include <juce_audio_processors/juce_audio_processors.h>
+
+#include <mutex>
+#include <optional>
 
 namespace unfurl
 {
@@ -98,6 +102,20 @@ namespace unfurl
             The editor doesn't need to be open: a timer calls it. */
         void syncCapturedTarget();
 
+        /** Capture from a file (message thread): learns an audio file's long-term balance on
+            a worker thread, as Capture would learn it from the file played through
+            (captureReferenceFile()). When it is done, the next syncCapturedTarget() treats a
+            curve exactly as a finished Capture: kept in the session and the Captured switch
+            on. A file with no curve (unreadable, or under TargetCapture::minimumSeconds of
+            sound) changes nothing, and takeFileCaptureError() says why. Refused (false) while
+            Capture listens or another file is being read. Nothing is heard differently while
+            it reads. */
+        bool captureFromFile (const juce::File& file);
+        /** True from captureFromFile() until the worker has finished with the file. */
+        bool isReadingFile() const noexcept { return readingFile.load (std::memory_order_acquire); }
+        /** Why the last file made no curve; empty if it made one. Cleared once read. */
+        juce::String takeFileCaptureError();
+
     private:
         void timerCallback() override { updateLatency(); syncCapturedTarget(); }
         void applyParameters() noexcept;
@@ -125,6 +143,15 @@ namespace unfurl
         std::atomic<bool> capturing { false };
         std::atomic<float> capturedSeconds { 0.0f };
         void exchangeCapturedTarget() noexcept;
+        /** A curve for the session's Captured target, with the switch turned on. */
+        void keepCapturedCurve (const juce::String& text);
+
+        // Capture from a file: one worker; its result waits here for the message thread.
+        std::unique_ptr<juce::ThreadPool> fileReader; // made on first use: most instances never read a file
+        std::atomic<bool> readingFile { false }, stopReadingFile { false };
+        std::mutex fileResultLock;
+        std::optional<ReferenceFileCurve> fileResult; // guarded by fileResultLock
+        juce::String fileError;
 
         double sampleRate = 48000.0;
         std::array<DelayLine, 2> bypassDelay;

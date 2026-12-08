@@ -208,6 +208,23 @@ namespace unfurl::measure
         return { target.bandsDb().begin(), target.bandsDb().end() };
     }
 
+    std::vector<TargetCurve::Point> captureFileCurve (const Signal& reference, double sampleRate)
+    {
+        // As the plug-in reads a file: pieces of 65536 samples.
+        constexpr std::size_t piece = 65536;
+        ReferenceCapture capture;
+        capture.prepare (sampleRate, 1, piece);
+        for (std::size_t i = 0; i < reference.size(); i += piece)
+        {
+            const float* channels[] { reference.data() + i };
+            capture.push (channels, 1, std::min (piece, reference.size() - i));
+        }
+
+        std::vector<TargetCurve::Point> points (TargetCurve::maxCapturedPoints);
+        points.resize (capture.finish (points.data(), points.size()));
+        return points;
+    }
+
     std::vector<TargetCurve::Point> captureCurve (const Signal& reference, double sampleRate, const Signal* source)
     {
         constexpr int block = 512;
@@ -937,6 +954,22 @@ namespace unfurl::measure
             add ("capture.mean.reduction100.sidechain", "Share of the error against the reference removed at Amount 100%, reference captured from the sidechain while the source plays (mean of the pairs)", 100.0 * (1.0 - keyedFullMean / dryMean), "%");
             add ("capture.mean.reduction100.longterm.fullreach.sidechain", "Share of the error against the reference removed at Amount 100%, Long-term match and Full reach, reference captured from the sidechain (mean of the pairs)", 100.0 * (1.0 - keyedReachMean / dryMean), "%");
             add ("capture.sidechain.curvediff", "Largest difference between a curve captured from the sidechain and the same reference captured as the input", curveDiff, "dB");
+
+            // Capture from a file: each reference learned as the plug-in learns a file
+            // (ReferenceCapture, in the pieces it reads), against the same reference played
+            // through Capture.
+            double fileDiff = 0.0;
+            for (auto& pr : pairs)
+            {
+                const auto played = captureCurve (pr.reference, rate);
+                const auto fromFile = captureFileCurve (pr.reference, rate);
+                for (std::size_t i = 0; i < std::min (played.size(), fromFile.size()); ++i)
+                    fileDiff = std::max (fileDiff, static_cast<double> (std::abs (played[i].db - fromFile[i].db)));
+                if (played.size() != fromFile.size() || played.empty())
+                    fileDiff = 999.0;
+            }
+
+            add ("capture.file.curvediff", "Largest difference between a curve captured from a file and the same reference played through Capture (every pair's reference)", fileDiff, "dB");
         }
 
         // 1c. Sidechain: with a key, the gains are the key's (as if it were the input), the
