@@ -53,6 +53,7 @@ target_sources(Unfurl PRIVATE
     PluginEditor.cpp
     PluginProcessor.cpp
     PresetManager.cpp
+    ReferenceFile.cpp
     SpectrumDisplay.cpp
     UndoHistory.cpp)
 

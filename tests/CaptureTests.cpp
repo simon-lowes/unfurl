@@ -234,3 +234,106 @@ TEST_CASE ("Capturing a curve, finishing it and setting one never allocate", "[c
     REQUIRE (allocations == 0);
     REQUIRE (shaper.capturedSerial() == 1);
 }
+
+namespace
+{
+    // What Capture learns from two channels played through ToneShaper in host-sized blocks.
+    std::vector<unfurl::TargetCurve::Point> liveCapture (const std::vector<float>& left, const std::vector<float>& right, double sampleRate)
+    {
+        constexpr int block = 512;
+        unfurl::ToneShaper shaper;
+        shaper.prepare (sampleRate, block, 2);
+        unfurl::ToneShaperParameters p;
+        p.capturing = true;
+        shaper.setParameters (p);
+
+        std::vector<float> l (block), r (block);
+        float* io[] { l.data(), r.data() };
+        for (std::size_t i = 0; i < left.size(); i += block)
+        {
+            const auto n = std::min<std::size_t> (block, left.size() - i);
+            std::copy_n (left.begin() + static_cast<std::ptrdiff_t> (i), n, l.begin());
+            std::copy_n (right.begin() + static_cast<std::ptrdiff_t> (i), n, r.begin());
+            shaper.process (io, 2, static_cast<int> (n));
+        }
+
+        p.capturing = false;
+        shaper.setParameters (p);
+        std::fill (l.begin(), l.end(), 0.0f);
+        std::fill (r.begin(), r.end(), 0.0f);
+        shaper.process (io, 2, block);
+
+        std::vector<unfurl::TargetCurve::Point> points (unfurl::TargetCurve::maxCapturedPoints);
+        points.resize (shaper.capturedTarget (points.data(), points.size()));
+        return points;
+    }
+
+    // What ReferenceCapture learns from the same two channels, handed over in pieces.
+    std::vector<unfurl::TargetCurve::Point> fileCapture (const std::vector<float>& left, const std::vector<float>& right,
+                                                         double sampleRate, std::size_t piece, std::size_t workBlock)
+    {
+        unfurl::ReferenceCapture capture;
+        capture.prepare (sampleRate, 2, workBlock);
+        for (std::size_t i = 0; i < left.size(); i += piece)
+        {
+            const float* channels[] { left.data() + i, right.data() + i };
+            capture.push (channels, 2, std::min (piece, left.size() - i));
+        }
+
+        std::vector<unfurl::TargetCurve::Point> points (unfurl::TargetCurve::maxCapturedPoints);
+        points.resize (capture.finish (points.data(), points.size()));
+        return points;
+    }
+} // namespace
+
+TEST_CASE ("Capture from a file learns exactly what Capture learns from the same audio played through", "[capture][file]")
+{
+    for (const auto sampleRate : { 44100.0, 48000.0, 96000.0 })
+    {
+        const auto left = testing::programme::mix (sampleRate, 4.0);
+        auto right = testing::programme::vocal (sampleRate, 4.0);
+        right.resize (left.size(), 0.0f);
+
+        const auto live = liveCapture (left, right, sampleRate);
+        REQUIRE (live.size() == 32);
+
+        // The pieces a file is read in, and the size the capture works in, change nothing.
+        for (const auto [piece, work] : { std::pair<std::size_t, std::size_t> { 65536, 65536 }, { 65536, 4096 }, { 1000, 333 }, { 7, 512 } })
+        {
+            const auto file = fileCapture (left, right, sampleRate, piece, work);
+            REQUIRE (file.size() == live.size());
+            for (std::size_t b = 0; b < live.size(); ++b)
+            {
+                REQUIRE (file[b].hz == live[b].hz);
+                REQUIRE (file[b].db == live[b].db);
+            }
+        }
+    }
+}
+
+TEST_CASE ("Capture from a file needs a second of sound and takes any number of channels", "[capture][file]")
+{
+    const auto shortNoise = testing::pinkNoise (static_cast<std::size_t> (rate * 0.5), 3, 0.3f);
+    const float* one[] { shortNoise.data() };
+    unfurl::ReferenceCapture capture;
+    capture.prepare (rate, 1, 4096);
+    capture.push (one, 1, shortNoise.size());
+    std::array<unfurl::TargetCurve::Point, unfurl::TargetCurve::maxCapturedPoints> points {};
+    REQUIRE (capture.finish (points.data(), points.size()) == 0);
+
+    // Six identical channels: the same curve as one.
+    const auto noise = testing::pinkNoise (static_cast<std::size_t> (rate * 3.0), 5, 0.3f);
+    const float* six[] { noise.data(), noise.data(), noise.data(), noise.data(), noise.data(), noise.data() };
+    unfurl::ReferenceCapture wide, mono;
+    wide.prepare (rate, 6, 4096);
+    mono.prepare (rate, 1, 4096);
+    wide.push (six, 6, noise.size());
+    mono.push (six, 1, noise.size());
+    std::array<unfurl::TargetCurve::Point, unfurl::TargetCurve::maxCapturedPoints> a {}, b {};
+    const auto count = wide.finish (a.data(), a.size());
+    REQUIRE (count == 32);
+    REQUIRE (mono.finish (b.data(), b.size()) == count);
+    for (std::size_t i = 0; i < count; ++i)
+        REQUIRE_THAT (a[i].db, WithinAbs (b[i].db, 1.0e-4));
+    REQUIRE (wide.secondsHeard() > 2.5);
+}

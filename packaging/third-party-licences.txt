@@ -23,7 +23,7 @@ JUCE compiles these into the plug-in from its own source tree:
 | --- | --- | --- |
 | [VST3 SDK](https://github.com/steinbergmedia/vst3sdk) | VST3 format | MIT (Steinberg Media Technologies) |
 | [Audio Unit SDK](https://github.com/apple/AudioUnitSDK) | Audio Unit format (macOS) | Apache-2.0 (Apple) |
-| [FLAC](https://xiph.org/flac/), [Ogg, Vorbis](https://xiph.org), [Opus, opusfile, libopusenc](https://opus-codec.org) | Audio file codecs (compiled in by JUCE's audio formats module; Unfurl reads no files) | BSD-3-Clause (Xiph.Org Foundation and contributors) |
+| [FLAC](https://xiph.org/flac/), [Ogg, Vorbis](https://xiph.org), [Opus, opusfile, libopusenc](https://opus-codec.org) | Audio file codecs (compiled in by JUCE's audio formats module; Capture from a file reads reference tracks with them) | BSD-3-Clause (Xiph.Org Foundation and contributors) |
 | [zlib](https://zlib.net) | Compression | zlib (Jean-loup Gailly, Mark Adler) |
 | [libpng](http://www.libpng.org/pub/png/libpng.html) | Images | libpng licence |
 | [libjpeg](https://ijg.org) | Images | IJG licence (this software is based in part on the work of the Independent JPEG Group) |

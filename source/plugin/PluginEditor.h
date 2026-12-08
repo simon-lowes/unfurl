@@ -12,13 +12,14 @@ namespace unfurl
 
     /** Unfurl's interface: presets, A/B and undo along the top; the live display with the
         target handles; the controls beneath. Resizable. */
-    class UnfurlEditor final : public juce::AudioProcessorEditor, private juce::Timer
+    class UnfurlEditor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
     {
     public:
         explicit UnfurlEditor (UnfurlProcessor&);
         ~UnfurlEditor() override;
 
         void paint (juce::Graphics&) override;
+        void paintOverChildren (juce::Graphics&) override;
         void resized() override;
         bool keyPressed (const juce::KeyPress&) override;
 
@@ -48,6 +49,16 @@ namespace unfurl
         juce::TextButton& sidechainButton() noexcept { return sidechain; }
         juce::TextButton& deltaButton() noexcept { return delta; }
         juce::TextButton& captureButton() noexcept { return capture; }
+        juce::TextButton& captureFileButton() noexcept { return captureFile; }
+
+        /** Capture from a file: an audio file dropped anywhere on the window, or chosen with
+            the File button, becomes the Captured target (UnfurlProcessor::captureFromFile()). */
+        bool isInterestedInFileDrag (const juce::StringArray& files) override;
+        void fileDragEnter (const juce::StringArray&, int, int) override;
+        void fileDragExit (const juce::StringArray&) override;
+        void filesDropped (const juce::StringArray& files, int, int) override;
+        /** Starts reading file (message thread); false if Unfurl is busy capturing. */
+        bool captureFromFile (const juce::File& file);
         juce::TextButton& capturedButton() noexcept { return captured; }
         juce::ComboBox& stereoBox() noexcept { return stereo; }
         juce::ComboBox& qualityBox() noexcept { return quality; }
@@ -86,10 +97,12 @@ namespace unfurl
         static constexpr int drumsTargetItem = 100;
         void chooseTarget (int itemId);
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, bandFit { "Fit" }, sidechain { "Sidechain" }, clean { "Clean" };
-        juce::TextButton capture { "Capture" }, captured { "Captured" };   // before the attachments, which must go first
+        juce::TextButton capture { "Capture" }, captured { "Captured" }, captureFile { "File" };   // before the attachments, which must go first
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
         void updateCaptureButton();
+        void chooseReferenceFile();
+        bool fileDragOver = false, awaitingFile = false;
         juce::TextButton slotA { "A" }, slotB { "B" }, copySlot { "A > B" };
         juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
         std::unique_ptr<juce::FileChooser> chooser;

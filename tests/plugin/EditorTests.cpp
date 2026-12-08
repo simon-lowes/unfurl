@@ -597,3 +597,48 @@ TEST_CASE ("The editor draws (and can be looked at)", "[editor][snapshot]")
         juce::PNGImageFormat().writeImageToStream (image, out);
     }
 }
+
+TEST_CASE ("Capture from a file: the File button and a dropped file, never while Capture listens", "[editor][capture][file]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    REQUIRE (editor.captureFileButton().isVisible());
+    REQUIRE (editor.captureFileButton().isEnabled());
+    REQUIRE (editor.getLocalBounds().contains (editor.captureFileButton().getBoundsInParent()));
+
+    // Only one audio file at a time is taken.
+    auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("unfurl-drop-test.wav");
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream (wav.createOutputStream().release());
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions {}.withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        const auto noise = testing::pinkNoise (48000 * 2, 4, 0.2f);
+        const float* channels[] { noise.data() };
+        REQUIRE (writer->writeFromFloatArrays (channels, 1, static_cast<int> (noise.size())));
+    }
+    const auto text = wav.withFileExtension ("txt");
+    REQUIRE (text.replaceWithText ("not audio"));
+    REQUIRE (editor.isInterestedInFileDrag ({ wav.getFullPathName() }));
+    REQUIRE_FALSE (editor.isInterestedInFileDrag ({ text.getFullPathName() }));
+    REQUIRE_FALSE (editor.isInterestedInFileDrag ({ wav.getFullPathName(), wav.getFullPathName() }));
+
+    // While Capture listens the File button is off and a drop is refused.
+    editor.captureButton().onClick();
+    REQUIRE (processor.isCapturing());
+    REQUIRE_FALSE (editor.captureFileButton().isEnabled());
+    REQUIRE_FALSE (editor.captureFromFile (wav));
+    editor.captureButton().onClick();
+    REQUIRE (editor.captureFileButton().isEnabled());
+
+    editor.filesDropped ({ wav.getFullPathName() }, 10, 10);
+    for (int i = 0; i < 2000 && processor.isReadingFile(); ++i)
+        juce::Thread::sleep (5);
+    processor.syncCapturedTarget();
+    REQUIRE (processor.hasCapturedTarget());
+    REQUIRE (value (processor, unfurl::ids::useCaptured) > 0.5f);
+
+    wav.deleteFile();
+    text.deleteFile();
+}

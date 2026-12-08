@@ -23,6 +23,9 @@ namespace unfurl
     UnfurlProcessor::~UnfurlProcessor()
     {
         stopTimer();
+        stopReadingFile.store (true);
+        if (fileReader != nullptr)
+            fileReader->removeAllJobs (true, 10000);
     }
 
     void UnfurlProcessor::prepareToPlay (double newSampleRate, int samplesPerBlock)
@@ -115,15 +118,22 @@ namespace unfurl
         if (curveFromEngine.update() && curveFromEngine.front().count > 0)
         {
             const auto& curve = curveFromEngine.front();
+            // The engine has this curve already: not sent back to it.
             lastCurveSent = formatCapturedTarget (curve.points.data(), curve.count);
-            parameters.state.setProperty (capturedTargetProperty, lastCurveSent, nullptr);
+            keepCapturedCurve (lastCurveSent);
+        }
 
-            if (auto* use = parameters.getParameter (ids::useCaptured); use != nullptr && use->getValue() < 0.5f)
-            {
-                use->beginChangeGesture();
-                use->setValueNotifyingHost (1.0f);
-                use->endChangeGesture();
-            }
+        // A file finished: a curve is kept and selected as a capture is; it reaches the engine below.
+        std::optional<ReferenceFileCurve> fromFile;
+        {
+            const std::lock_guard<std::mutex> lock (fileResultLock);
+            fromFile.swap (fileResult);
+        }
+        if (fromFile.has_value())
+        {
+            fileError = fromFile->error;
+            if (! fromFile->points.empty())
+                keepCapturedCurve (formatCapturedTarget (fromFile->points.data(), fromFile->points.size()));
         }
 
         // The session's curve changed (a session loaded, or the curve cleared): to the engine.
@@ -137,6 +147,43 @@ namespace unfurl
             std::copy (points.begin(), points.end(), out.points.begin());
             curveToEngine.publish();
         }
+    }
+
+    void UnfurlProcessor::keepCapturedCurve (const juce::String& text)
+    {
+        parameters.state.setProperty (capturedTargetProperty, text, nullptr);
+
+        if (auto* use = parameters.getParameter (ids::useCaptured); use != nullptr && use->getValue() < 0.5f)
+        {
+            use->beginChangeGesture();
+            use->setValueNotifyingHost (1.0f);
+            use->endChangeGesture();
+        }
+    }
+
+    bool UnfurlProcessor::captureFromFile (const juce::File& file)
+    {
+        if (isCapturing() || readingFile.exchange (true, std::memory_order_acq_rel))
+            return false;
+
+        fileError = {};
+        if (fileReader == nullptr)
+            fileReader = std::make_unique<juce::ThreadPool> (juce::ThreadPoolOptions {}.withThreadName ("Unfurl reference file").withNumberOfThreads (1));
+        fileReader->addJob ([this, file]
+        {
+            auto curve = captureReferenceFile (file, [this] { return stopReadingFile.load(); });
+            {
+                const std::lock_guard<std::mutex> lock (fileResultLock);
+                fileResult = std::move (curve);
+            }
+            readingFile.store (false, std::memory_order_release);
+        });
+        return true;
+    }
+
+    juce::String UnfurlProcessor::takeFileCaptureError()
+    {
+        return std::exchange (fileError, juce::String {});
     }
 
     void UnfurlProcessor::releaseResources()
