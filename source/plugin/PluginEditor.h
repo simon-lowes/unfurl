@@ -69,6 +69,11 @@ namespace unfurl
         /** Shows the Target and Drums target parameters in the Target menu (the timer calls it). */
         void updateTargetBox();
 
+        /** Long-term on or off, with Full reach, Precise and Band fit along with it: one switch,
+            one undo step. The three stay separate host parameters, so a session that set them
+            differently keeps playing as it did. */
+        void setLongTerm (bool on);
+
     private:
         void timerCallback() override;
         void addKnob (const char* id, const juce::String& name);
@@ -96,9 +101,10 @@ namespace unfurl
         // The Target menu is bound by hand: its last item is the Drums target switch.
         static constexpr int drumsTargetItem = 100;
         void chooseTarget (int itemId);
+        std::unique_ptr<juce::ParameterAttachment> longTermDisplay;   // Long-term sets four parameters (setLongTerm)
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, bandFit { "Fit" }, sidechain { "Sidechain" }, clean { "Clean" };
         juce::TextButton capture { "Capture" }, captured { "Captured" }, captureFile { "File" };   // before the attachments, which must go first
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, longTermAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
         void updateCaptureButton();
         void chooseReferenceFile();

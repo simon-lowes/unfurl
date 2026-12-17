@@ -7,8 +7,9 @@
 namespace unfurl
 {
     /** Parameter IDs. Never rename one or change its range once v0.1 ships: saved sessions
-        and automation refer to them. A new parameter's default must be how the plugin
-        played before it existed. */
+        and automation refer to them. A session that doesn't mention a parameter must play as
+        the plug-in did before it existed: either the default is that, or legacyNormalised()
+        says what it was (for an improvement that new instances get by default). */
     namespace ids
     {
         inline constexpr auto amount = "amount";
@@ -52,6 +53,14 @@ namespace unfurl
     /** The saved value of a parameter in a parameter tree (APVTS form), normalised; the
         parameter's default if the tree doesn't mention it. */
     float normalisedFromTree (const juce::RangedAudioParameter& parameter, const juce::ValueTree& tree);
+
+    /** How a session or preset that doesn't mention a parameter plays it: the value the
+        plug-in had before the parameter existed, or before its default changed. For most
+        parameters that is the default. The improvements that new instances get by default
+        (Steady, Long-term with Full reach, Precise and Band fit, and Clean) were off in every
+        build before they became the default, so a session without them keeps them off and
+        sounds as it did. */
+    float legacyNormalised (const juce::RangedAudioParameter& parameter);
 
     /** The parameters' current values, read lock-free on the audio thread. */
     class ParameterReader

@@ -87,7 +87,7 @@ TEST_CASE ("The session keeps A/B and the editor's size", "[state]")
     REQUIRE (editor.getHeight() == 700);
 }
 
-TEST_CASE ("Sessions missing newer parameters load them at their defaults", "[state][compatibility]")
+TEST_CASE ("Sessions missing newer parameters load them as the plug-in played before them", "[state][compatibility]")
 {
     unfurl::UnfurlProcessor p;
     p.state().getParameter (unfurl::ids::delta)->setValueNotifyingHost (1.0f);
@@ -483,4 +483,46 @@ TEST_CASE ("Captured curves in a session are read with care", "[state][capture]"
     for (int i = 1; i <= 65; ++i)
         tooMany << i * 100 << ":0 ";
     REQUIRE (P::parseCapturedTarget (tooMany).empty());
+}
+
+TEST_CASE ("New instances get the improvements; sessions saved before them keep their sound", "[state][compatibility]")
+{
+    const auto on = { unfurl::ids::steadyLevel, unfurl::ids::longTermMatch, unfurl::ids::fullReach,
+                      unfurl::ids::preciseMatch, unfurl::ids::bandFit, unfurl::ids::clean };
+
+    // A new instance: all on.
+    unfurl::UnfurlProcessor fresh;
+    for (const auto* id : on)
+    {
+        INFO (id);
+        REQUIRE_THAT (fresh.state().getRawParameterValue (id)->load(), WithinAbs (1.0, 1.0e-6));
+    }
+
+    // The first beta's session (none of them saved): all off, as it played.
+    const juce::File file (juce::String (UNFURL_SESSIONS_DIR) + "/beta-1.xml");
+    juce::MemoryBlock block;
+    juce::AudioProcessor::copyXmlToBinary (*juce::parseXML (file), block);
+    unfurl::UnfurlProcessor old;
+    load (old, block);
+    for (const auto* id : on)
+    {
+        INFO (id);
+        REQUIRE_THAT (old.state().getRawParameterValue (id)->load(), WithinAbs (0.0, 1.0e-6));
+    }
+
+    // A session that saved them, either way, keeps what it saved.
+    fresh.state().getParameter (unfurl::ids::clean)->setValueNotifyingHost (0.0f);
+    unfurl::UnfurlProcessor reloaded;
+    load (reloaded, save (fresh));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::clean)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::steadyLevel)->load(), WithinAbs (1.0, 1.0e-6));
+
+    // A user preset from before them plays them off too; the Default factory preset turns them on.
+    old.presetManager().loadFactoryPreset (0);
+    for (const auto* id : { unfurl::ids::steadyLevel, unfurl::ids::longTermMatch, unfurl::ids::fullReach,
+                            unfurl::ids::preciseMatch, unfurl::ids::bandFit })
+    {
+        INFO (id);
+        REQUIRE_THAT (old.state().getRawParameterValue (id)->load(), WithinAbs (1.0, 1.0e-6));
+    }
 }

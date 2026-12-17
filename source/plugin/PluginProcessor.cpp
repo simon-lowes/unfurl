@@ -398,8 +398,8 @@ namespace unfurl
                                     : root;   // early builds saved the parameter tree on its own
 
         // Nothing changes unless the session holds Unfurl's parameters. A session from a newer
-        // build loads what this one knows: unknown parameters are ignored, missing ones take
-        // their defaults.
+        // build loads what this one knows: unknown parameters are ignored, missing ones play as
+        // they did before they existed (legacyNormalised).
         if (! params.hasType (parameters.state.getType()))
             return;
 
@@ -424,10 +424,12 @@ namespace unfurl
         // Every parameter set explicitly from the session, so each one's value is exactly what
         // was saved (replaceState skips one whose stored value already reads the same, which
         // leaves a switch at, say, 0.28 rather than 0). Parameters a session doesn't mention
-        // take their defaults, which are how the plugin played before they existed.
+        // play as the plug-in did before they existed, or before their default changed
+        // (legacyNormalised). Read from the session as loaded, not from `cleaned`: the
+        // parameter tree now shares it, and has added the missing parameters at their defaults.
         for (auto* p : getParameters())
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
-                ranged->setValueNotifyingHost (normalisedFromTree (*ranged, cleaned));
+                ranged->setValueNotifyingHost (normalisedFromTree (*ranged, params));
 
         history.clear();
         presets.noteExternalChange();

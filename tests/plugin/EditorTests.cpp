@@ -103,92 +103,63 @@ TEST_CASE ("Every knob drives its parameter", "[editor]")
     }
 }
 
-TEST_CASE ("The Steady switch drives its parameter and starts off", "[editor][steady]")
+TEST_CASE ("The Steady switch drives its parameter and starts on", "[editor][steady]")
 {
     unfurl::UnfurlProcessor processor;
     unfurl::UnfurlEditor editor (processor);
 
-    REQUIRE_FALSE (editor.steadyButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::steadyLevel), WithinAbs (0.0, 1.0e-6));
-
-    editor.steadyButton().setToggleState (true, juce::sendNotificationSync);
     REQUIRE (editor.steadyButton().getToggleState());
     REQUIRE_THAT (value (processor, unfurl::ids::steadyLevel), WithinAbs (1.0, 1.0e-6));
+
+    editor.steadyButton().setToggleState (false, juce::sendNotificationSync);
+    REQUIRE_FALSE (editor.steadyButton().getToggleState());
+    REQUIRE_THAT (value (processor, unfurl::ids::steadyLevel), WithinAbs (0.0, 1.0e-6));
 }
 
-TEST_CASE ("The Long-term switch drives its parameter and starts off", "[editor][longterm]")
+TEST_CASE ("Long-term is one switch: it starts on and takes Full reach, Precise and Band fit with it", "[editor][longterm]")
 {
     unfurl::UnfurlProcessor processor;
     unfurl::UnfurlEditor editor (processor);
+    const auto all = { unfurl::ids::longTermMatch, unfurl::ids::fullReach, unfurl::ids::preciseMatch, unfurl::ids::bandFit };
 
-    REQUIRE_FALSE (editor.longTermButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::longTermMatch), WithinAbs (0.0, 1.0e-6));
-
-    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
     REQUIRE (editor.longTermButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::longTermMatch), WithinAbs (1.0, 1.0e-6));
-}
+    for (const auto* id : all)
+        REQUIRE_THAT (value (processor, id), WithinAbs (1.0, 1.0e-6));
 
-TEST_CASE ("The Full reach switch drives its parameter, starts off and is dimmed while Long-term is off", "[editor][fullreach]")
-{
-    unfurl::UnfurlProcessor processor;
-    unfurl::UnfurlEditor editor (processor);
+    // The three ride with Long-term: no buttons of their own.
+    REQUIRE_FALSE (editor.fullReachButton().isVisible());
+    REQUIRE_FALSE (editor.preciseButton().isVisible());
+    REQUIRE_FALSE (editor.bandFitButton().isVisible());
 
-    REQUIRE_FALSE (editor.fullReachButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::fullReach), WithinAbs (0.0, 1.0e-6));
-    REQUIRE (editor.fullReachButton().getAlpha() < 1.0f);
+    editor.longTermButton().setToggleState (false, juce::sendNotificationSync);   // as a click does
+    REQUIRE_FALSE (editor.longTermButton().getToggleState());
+    for (const auto* id : all)
+        REQUIRE_THAT (value (processor, id), WithinAbs (0.0, 1.0e-6));
 
-    editor.fullReachButton().setToggleState (true, juce::sendNotificationSync);
+    // One click, one undo step.
+    processor.undoHistory().undo();
+    for (const auto* id : all)
+        REQUIRE_THAT (value (processor, id), WithinAbs (1.0, 1.0e-6));
+    REQUIRE (editor.longTermButton().getToggleState());
+
+    // A host (or an older session) turning Long-term off alone shows on the switch.
+    set (processor, unfurl::ids::longTermMatch, 0.0f);
+    REQUIRE_FALSE (editor.longTermButton().getToggleState());
     REQUIRE_THAT (value (processor, unfurl::ids::fullReach), WithinAbs (1.0, 1.0e-6));
-
-    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
-    REQUIRE (editor.fullReachButton().getAlpha() > 0.99f);
 }
 
-TEST_CASE ("The Precise switch drives its parameter, starts off and is dimmed while Long-term is off", "[editor][precise]")
+TEST_CASE ("The Clean switch drives its parameter, starts on and fits beside Phase at every width", "[editor][clean]")
 {
     unfurl::UnfurlProcessor processor;
     unfurl::UnfurlEditor editor (processor);
 
-    REQUIRE_FALSE (editor.preciseButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::preciseMatch), WithinAbs (0.0, 1.0e-6));
-    REQUIRE (editor.preciseButton().getAlpha() < 1.0f);
-
-    editor.preciseButton().setToggleState (true, juce::sendNotificationSync);
-    REQUIRE_THAT (value (processor, unfurl::ids::preciseMatch), WithinAbs (1.0, 1.0e-6));
-
-    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
-    REQUIRE (editor.preciseButton().getAlpha() > 0.99f);
-}
-
-TEST_CASE ("The Band fit switch drives its parameter, starts off and is dimmed while Long-term is off", "[editor][bandfit]")
-{
-    unfurl::UnfurlProcessor processor;
-    unfurl::UnfurlEditor editor (processor);
-
-    REQUIRE_FALSE (editor.bandFitButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::bandFit), WithinAbs (0.0, 1.0e-6));
-    REQUIRE (editor.bandFitButton().getAlpha() < 1.0f);
-
-    editor.bandFitButton().setToggleState (true, juce::sendNotificationSync);
-    REQUIRE_THAT (value (processor, unfurl::ids::bandFit), WithinAbs (1.0, 1.0e-6));
-
-    editor.longTermButton().setToggleState (true, juce::sendNotificationSync);
-    REQUIRE (editor.bandFitButton().getAlpha() > 0.99f);
-}
-
-TEST_CASE ("The Clean switch drives its parameter, starts off and fits beside Phase at every width", "[editor][clean]")
-{
-    unfurl::UnfurlProcessor processor;
-    unfurl::UnfurlEditor editor (processor);
-
-    REQUIRE_FALSE (editor.cleanButton().getToggleState());
-    REQUIRE_THAT (value (processor, unfurl::ids::clean), WithinAbs (0.0, 1.0e-6));
-
-    editor.cleanButton().setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (editor.cleanButton().getToggleState());
     REQUIRE_THAT (value (processor, unfurl::ids::clean), WithinAbs (1.0, 1.0e-6));
+
+    editor.cleanButton().setToggleState (false, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::clean), WithinAbs (0.0, 1.0e-6));
     unfurl::ParameterReader reader (processor.state());
-    REQUIRE (reader.read().clean);
+    REQUIRE_FALSE (reader.read().clean);
 
     for (const auto width : { unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::defaultWidth })
     {
