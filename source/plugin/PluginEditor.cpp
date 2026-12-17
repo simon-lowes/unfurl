@@ -73,9 +73,10 @@ namespace unfurl
         for (auto [button, id, tip] : { std::tuple { &autoGain, ids::autoGain, "Match the processed loudness to the input's, so you compare tone, not level." },
                                         std::tuple { &delta, ids::delta, "Hear only what Unfurl changes." },
                                         std::tuple { &steady, ids::steadyLevel, "Keep the overall level steady over a second or two rather than moment by moment, "
-                                                                                "so a kick or a bass note can't lift the top end with it. Off: as before." },
+                                                                                "so a kick or a bass note can't lift the top end with it. On in new instances; off is how earlier betas played." },
                                         std::tuple { &longTerm, ids::longTermMatch, "Aim at the balance over several seconds, not just the moment, so the mix as a whole "
-                                                                                    "ends up where Amount says. Takes a few seconds to settle. Off: as before." },
+                                                                                    "ends up where Amount says, using the whole boost and cut range band by band. Takes a "
+                                                                                    "few seconds to settle. On in new instances; off is how earlier betas played." },
                                         std::tuple { &captured, ids::useCaptured, "Aim at the balance you captured (Capture) instead of the Target choice. "
                                                                                   "Turns on by itself when a capture finishes. Off: the Target choice, as before." },
                                         std::tuple { &fullReach, ids::fullReach, "With Long-term on: let the long-term balance use the whole boost and cut range, so "
@@ -89,7 +90,7 @@ namespace unfurl
                                         std::tuple { &clean, ids::clean, "Clean. Normal and High: apply the EQ so a steady tone comes out without the faint "
                                                                          "added tones (about 85 dB down) the standard way leaves, at about twice the processing. "
                                                                          "The EQ curve is a touch smoother. Low latency ignores it. Changing it while playing "
-                                                                         "leaves a short gap. Off: as before." },
+                                                                         "leaves a short gap. On in new instances; off is how earlier betas played." },
                                         std::tuple { &sidechain, ids::sidechain, "Listen to the sidechain input instead: another track's balance sets the EQ this one gets, "
                                                                                  "and Capture learns from it, so a reference can be captured without routing it through. "
                                                                                  "Route a track to Unfurl's sidechain in your DAW; with nothing routed, Unfurl hears its own input. Off: as before." } })
@@ -102,22 +103,20 @@ namespace unfurl
         autoGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::autoGain, autoGain);
         deltaAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::delta, delta);
         steadyAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::steadyLevel, steady);
-        longTermAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::longTermMatch, longTerm);
+        longTermDisplay = std::make_unique<juce::ParameterAttachment> (*processor.state().getParameter (ids::longTermMatch),
+                                                                       [this] (float v) { longTerm.setToggleState (v > 0.5f, juce::dontSendNotification); });
+        longTermDisplay->sendInitialUpdate();
+        longTerm.onClick = [this] { setLongTerm (longTerm.getToggleState()); };
         capturedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::useCaptured, captured);
         fullReachAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::fullReach, fullReach);
         sidechainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::sidechain, sidechain);
         preciseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::preciseMatch, precise);
         bandFitAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::bandFit, bandFit);
         cleanAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::clean, clean);
-        // Full reach, Precise and Band fit refine Long-term match: dim them while that is off (they can still be set).
-        longTerm.onStateChange = [this]
-        {
-            const auto alpha = longTerm.getToggleState() ? 1.0f : 0.5f;
-            fullReach.setAlpha (alpha);
-            precise.setAlpha (alpha);
-            bandFit.setAlpha (alpha);
-        };
-        longTerm.onStateChange();
+        // Full reach, Precise and Band fit ride with Long-term (setLongTerm), so they have no
+        // buttons of their own; hosts still list them.
+        for (auto* b : { &fullReach, &precise, &bandFit })
+            b->setVisible (false);
         quality.setTooltip ("Low latency: no delay, for tracking. Normal: spectral, about 43 ms. High: finer, about 85 ms. "
                             "Changing it while playing leaves a short gap.");
 
@@ -229,6 +228,18 @@ namespace unfurl
         }
 
         selectCurrentPreset();
+    }
+
+    void UnfurlEditor::setLongTerm (bool on)
+    {
+        const UndoHistory::Scope step (processor.undoHistory());
+        for (const auto* id : { ids::longTermMatch, ids::fullReach, ids::preciseMatch, ids::bandFit })
+        {
+            auto* parameter = processor.state().getParameter (id);
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost (on ? 1.0f : 0.0f);
+            parameter->endChangeGesture();
+        }
     }
 
     void UnfurlEditor::selectCurrentPreset()
@@ -523,12 +534,6 @@ namespace unfurl
             phaseLabel.setBounds (strip.removeFromRight (42));
             strip.removeFromRight (4);
             clean.setBounds (strip.removeFromRight (44));
-            strip.removeFromRight (6);
-            fullReach.setBounds (strip.removeFromRight (66));
-            strip.removeFromRight (4);
-            precise.setBounds (strip.removeFromRight (52));
-            strip.removeFromRight (4);
-            bandFit.setBounds (strip.removeFromRight (36));
             strip.removeFromRight (6);
             sidechain.setBounds (strip.removeFromRight (64));
         }

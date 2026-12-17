@@ -71,7 +71,7 @@ namespace unfurl
     {
         const auto value = static_cast<double> (saved);
         if (! std::isfinite (value))
-            return parameter.getDefaultValue();
+            return legacyNormalised (parameter);
 
         const auto& range = parameter.getNormalisableRange();
         const auto clamped = juce::jlimit (range.start, range.end, static_cast<float> (value));
@@ -83,6 +83,16 @@ namespace unfurl
         const auto child = tree.getChildWithProperty ("id", parameter.getParameterID());
         if (child.isValid() && child.hasProperty ("value"))
             return normalisedFromSaved (parameter, child.getProperty ("value"));
+        return legacyNormalised (parameter);
+    }
+
+    float legacyNormalised (const juce::RangedAudioParameter& parameter)
+    {
+        // On by default since PR #31 (after beta build 29); off (0) in every session saved before.
+        for (const auto* id : { ids::steadyLevel, ids::longTermMatch, ids::fullReach, ids::preciseMatch, ids::bandFit, ids::clean })
+            if (parameter.getParameterID() == id)
+                return 0.0f;
+
         return parameter.getDefaultValue();
     }
 
@@ -143,9 +153,11 @@ namespace unfurl
         layout.add (decibelParameter (ids::output, "Output", -24.0f, 24.0f, 0.0f));
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::autoGain, version }, "Auto gain", false));
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::delta, version }, "Delta", false));
-        // Added after the first beta: off is how the plug-in played before it.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", false));
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, version }, "Long-term match", false));
+        // Added after the first beta. Steady level, Long-term match (with Full reach, Precise
+        // and Band fit) and Clean are on in new instances; a session that doesn't mention
+        // them plays them off, as it did (legacyNormalised).
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, version }, "Long-term match", true));
         // Universal is the one target every earlier session used. Append new profiles at the
         // end only (TargetProfile's values are saved).
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::targetProfile, version }, "Target",
@@ -153,20 +165,20 @@ namespace unfurl
         // Linear is how Normal and High played before; Low latency ignores it.
         layout.add (std::make_unique<Choice> (juce::ParameterID { ids::phase, version }, "Phase",
                                               juce::StringArray { "Linear", "Minimum" }, 0));
-        // Off is how Long-term match played before; it does nothing without Long-term match.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::fullReach, version }, "Full reach", false));
+        // Refines Long-term match; does nothing without it.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::fullReach, version }, "Full reach", true));
         // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
         // the Target parameter's steps (and any automation of it) stay as they were.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::useCaptured, version }, "Captured target", false));
         // Off analyses the input, as before; on with nothing routed to the sidechain input
         // (or the host offering none) analyses the input too.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::sidechain, version }, "Sidechain", false));
-        // Off is how Long-term match played before; it does nothing without Long-term match.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::preciseMatch, version }, "Precise match", false));
-        // Off is how Long-term match played before; it does nothing without Long-term match.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::bandFit, version }, "Band fit", false));
-        // Off is how Normal and High applied their gains before; Low latency ignores it.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::clean, version }, "Clean", false));
+        // Refines Long-term match; does nothing without it.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::preciseMatch, version }, "Precise match", true));
+        // Refines Long-term match; does nothing without it.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::bandFit, version }, "Band fit", true));
+        // Low latency ignores it.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::clean, version }, "Clean", true));
         // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
         // the Target parameter's steps (and any automation of it) stay as they were; the
         // editor shows it as Drums in the Target menu. Captured target, when on, wins.
