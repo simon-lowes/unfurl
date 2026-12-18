@@ -925,9 +925,127 @@ namespace unfurl::measure
         return {};
     }
 
+    bool writeWavMono (const std::string& path, const Signal& signal, double sampleRate)
+    {
+        std::ofstream file (path, std::ios::binary);
+        if (! file)
+            return false;
+
+        const auto put16 = [&] (std::uint32_t v) { const unsigned char b[2] { static_cast<unsigned char> (v), static_cast<unsigned char> (v >> 8) }; file.write (reinterpret_cast<const char*> (b), 2); };
+        const auto put32 = [&] (std::uint32_t v) { put16 (v & 0xFFFF); put16 (v >> 16); };
+
+        const auto dataBytes = static_cast<std::uint32_t> (signal.size() * sizeof (float));
+        const auto rate = static_cast<std::uint32_t> (std::lround (sampleRate));
+        file.write ("RIFF", 4);
+        put32 (36 + dataBytes);
+        file.write ("WAVEfmt ", 8);
+        put32 (16);
+        put16 (3);                  // IEEE float
+        put16 (1);                  // mono
+        put32 (rate);
+        put32 (rate * 4);
+        put16 (4);
+        put16 (32);
+        file.write ("data", 4);
+        put32 (dataBytes);
+        for (const auto s : signal)
+        {
+            std::uint32_t word;
+            std::memcpy (&word, &s, sizeof word);
+            put32 (word);
+        }
+        return static_cast<bool> (file);
+    }
+
     std::string realCorpusDirectory()
     {
         return UNFURL_REAL_CORPUS_DIR;
+    }
+
+    std::vector<RenderSetting> renderSettings()
+    {
+        std::vector<RenderSetting> settings;
+        settings.push_back ({ "default", "the defaults (Amount 50%, Medium, Normal), as earlier betas and old sessions play", defaults() });
+        settings.push_back ({ "newinstance", "a new instance's settings (Steady, the long-term options, Clean), Amount 50%", newInstance (0.5f) });
+        settings.push_back ({ "newinstance100", "a new instance's settings at Amount 100%", newInstance (1.0f) });
+
+        auto fast = defaults();
+        fast.speed = Speed::fast;
+        settings.push_back ({ "fast", "the defaults with Speed Fast", fast });
+
+        settings.push_back ({ "lowlat", "the defaults in Low latency", defaults (Quality::lowLatency) });
+        settings.push_back ({ "high", "the defaults in High", defaults (Quality::high) });
+
+        auto minimum = defaults();
+        minimum.phase = Phase::minimum;
+        settings.push_back ({ "minphase", "the defaults with Phase Minimum", minimum });
+
+        auto squash = defaults();
+        squash.squashDb = 6.0f;
+        settings.push_back ({ "squash6", "the defaults with Squash 6 dB", squash });
+
+        auto steady = defaults();
+        steady.steadyLevel = true;
+        settings.push_back ({ "steady", "the defaults with Steady", steady });
+
+        // A new instance's options one group at a time, to tell which one a score comes from.
+        auto longTerm = defaults();
+        longTerm.longTermMatch = longTerm.fullReach = longTerm.preciseMatch = longTerm.bandFit = true;
+        settings.push_back ({ "longterm", "the defaults with Long-term match, Full reach, Precise and Band fit", longTerm });
+
+        auto clean = defaults();
+        clean.clean = true;
+        settings.push_back ({ "clean", "the defaults with Clean", clean });
+        return settings;
+    }
+
+    int renderPairs (const std::string& directory, bool quick)
+    {
+        const double rate = 48000.0;
+        const double seconds = quick ? 6.0 : 12.0;
+
+        // Each source is rendered for twice the length written; only the second half is
+        // written, dry and processed alike, so slow trims have settled and both line up.
+        struct Source { std::string id; Signal twice; };
+        std::vector<Source> sources;
+
+        const std::pair<const char*, const char*> reals[] { { "real_vocal", "real_vocal.wav" }, { "real_drums", "real_drums.wav" },
+                                                            { "real_bass", "real_bass.wav" }, { "real_mix", "real_mix.wav" } };
+        for (const auto& [id, file] : reals)
+        {
+            double fileRate = 0.0;
+            const auto excerpt = readWavMono (realCorpusDirectory() + "/" + file, fileRate);
+            if (excerpt.empty() || fileRate != rate)
+                continue;
+            Signal looped (excerpt);
+            looped.insert (looped.end(), excerpt.begin(), excerpt.end());
+            sources.push_back ({ id, std::move (looped) });
+        }
+
+        sources.push_back ({ "vocal", corpus::vocal (rate, 2.0 * seconds) });
+        sources.push_back ({ "drums", corpus::drums (rate, 2.0 * seconds) });
+        sources.push_back ({ "bass", corpus::bass (rate, 2.0 * seconds) });
+        sources.push_back ({ "mix", corpus::mix (rate, 2.0 * seconds) });
+
+        int written = 0;
+        const auto secondHalf = [] (const Signal& s) { return Signal (s.begin() + static_cast<std::ptrdiff_t> (s.size() / 2), s.end()); };
+        const auto write = [&] (const std::string& name, const Signal& s)
+        {
+            if (! writeWavMono (directory + "/" + name, s, rate))
+                return false;
+            ++written;
+            return true;
+        };
+
+        for (const auto& source : sources)
+        {
+            if (! write (source.id + ".dry.wav", secondHalf (source.twice)))
+                return -1;
+            for (const auto& setting : renderSettings())
+                if (! write (source.id + "." + setting.id + ".wav", secondHalf (render ({ source.twice }, rate, setting.parameters)[0])))
+                    return -1;
+        }
+        return written;
     }
 
     std::vector<Figure> measureAll (bool quick)

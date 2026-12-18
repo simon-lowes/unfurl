@@ -810,6 +810,47 @@ TEST_CASE ("The WAV reader reads 16-bit and float files and mixes channels to mo
     std::filesystem::remove (floatPath);
 }
 
+TEST_CASE ("The WAV writer writes what the reader reads, to the bit", "[measure]")
+{
+    const auto path = (std::filesystem::temp_directory_path() / "unfurl_measure_written.wav").string();
+    const ms::Signal written { 0.0f, 1.0e-30f, -0.333333f, 0.999f, -1.0f, 0.5f };
+
+    REQUIRE (ms::writeWavMono (path, written, 48000.0));
+    double sr = 0.0;
+    CHECK (ms::readWavMono (path, sr) == written);
+    CHECK (sr == 48000.0);
+    std::filesystem::remove (path);
+}
+
+TEST_CASE ("The perceptual renders start from the defaults old sessions play with", "[measure]")
+{
+    const auto settings = ms::renderSettings();
+    REQUIRE (settings.size() >= 3);
+    CHECK (settings[0].id == "default");
+
+    const unfurl::ToneShaperParameters plain;
+    const auto& p = settings[0].parameters;
+    CHECK (p.amount == plain.amount);
+    CHECK (p.quality == plain.quality);
+    CHECK (p.speed == plain.speed);
+    CHECK (p.phase == plain.phase);
+    CHECK (! p.steadyLevel);
+    CHECK (! p.longTermMatch);
+    CHECK (! p.clean);
+    CHECK (p.squashDb == 0.0f);
+    CHECK (p.colour == 0.0f);
+
+    // A new instance's settings are rendered too, as the scorecard describes them.
+    const auto fresh = std::find_if (settings.begin(), settings.end(), [] (const auto& s) { return s.id == "newinstance"; });
+    REQUIRE (fresh != settings.end());
+    CHECK (fresh->parameters.steadyLevel);
+    CHECK (fresh->parameters.longTermMatch);
+    CHECK (fresh->parameters.fullReach);
+    CHECK (fresh->parameters.preciseMatch);
+    CHECK (fresh->parameters.bandFit);
+    CHECK (fresh->parameters.clean);
+}
+
 TEST_CASE ("The real recordings are present, 12 s at 48 kHz and not silent", "[measure]")
 {
     for (const char* name : { "real_vocal.wav", "real_drums.wav", "real_bass.wav", "real_mix.wav" })
