@@ -645,6 +645,29 @@ TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; U
         }
     }
 
+    // At a new instance's settings (Steady, the four long-term options and Clean), Amount
+    // 100%, the vocal and the bass end at least 1 dB closer to their own curves through
+    // their own profiles than through Universal (scorecard row 16).
+    for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass })
+    {
+        const auto source = profile == unfurl::TargetProfile::vocal ? ms::corpus::vocal (rate, 20.0)
+                                                                    : ms::corpus::bass (rate, 20.0);
+        const auto own = ms::targetBands (rate, {}, profile);
+        const auto dry = ms::longTermBands (source, rate, 5.0);
+        const auto score = [&] (const unfurl::ToneShaperParameters& p)
+        { return ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 5.0), own, centres, &dry); };
+
+        unfurl::ToneShaperParameters p;
+        p.amount = 1.0f;
+        p.steadyLevel = true;
+        p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+        p.clean = true;
+        const auto universal = score (p);
+        p.profile = profile;
+        const auto chosen = score (p);
+        CHECK (chosen < universal - 1.0);
+    }
+
     // Universal is the default, and the target every earlier session used.
     unfurl::ToneShaperParameters defaults;
     REQUIRE (defaults.profile == unfurl::TargetProfile::universal);

@@ -107,6 +107,19 @@ namespace unfurl::measure
             p.quality = q;
             return p;
         }
+
+        // A new instance's settings (decided 2026-12-17): Steady, Long-term match with Full
+        // reach, Precise and Band fit, and Clean, at the given Amount and target.
+        ToneShaperParameters newInstance (float amount, TargetProfile profile = TargetProfile::universal)
+        {
+            auto p = defaults();
+            p.amount = amount;
+            p.profile = profile;
+            p.steadyLevel = true;
+            p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+            p.clean = true;
+            return p;
+        }
     } // namespace
 
     Channels render (const Channels& input, double sampleRate, const ToneShaperParameters& parameters,
@@ -796,6 +809,16 @@ namespace unfurl::measure
                 add (std::string ("target.") + s.id + ".profile.amount100", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%", ownFull, "dB RMS");
                 add (std::string ("target.") + s.id + ".profile.amount100.longterm", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match", ownLongFull, "dB RMS");
                 add (std::string ("target.") + s.id + ".profile.amount100.longterm.fullreach", std::string ("Target error against its own profile, ") + s.name + ", Amount 100%, Long-term match and Full reach", ownReachLongFull, "dB RMS");
+
+                // Row 16 at a new instance's settings: through Universal and through its own
+                // profile, both scored against its own profile.
+                for (const auto amount : { 1.0f, 0.5f })
+                {
+                    const std::string tag = amount > 0.75f ? "100" : "50";
+                    const std::string label = amount > 0.75f ? "Amount 100%" : "Amount 50%";
+                    add (std::string ("target.") + s.id + ".profile.viauniversal" + tag + ".newinstance", std::string ("Target error against its own profile, ") + s.name + " through Universal, " + label + ", a new instance's settings", scoreOwn (newInstance (amount)), "dB RMS");
+                    add (std::string ("target.") + s.id + ".profile.amount" + tag + ".newinstance", std::string ("Target error against its own profile, ") + s.name + " through its profile, " + label + ", a new instance's settings", scoreOwn (newInstance (amount, s.profile)), "dB RMS");
+                }
             }
 
             // The Drums target (its own switch, so it stays out of the corpus means above,
@@ -826,6 +849,13 @@ namespace unfurl::measure
                 add ("target.drums.drumsprofile.amount100", "Target error against the Drums profile, drums through Drums, Amount 100%", ownFull, "dB RMS");
                 add ("target.drums.drumsprofile.amount100.longterm.fullreach.precise.bandfit", "Target error against the Drums profile, drums through Drums, Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
                 add ("target.drums.drumsprofile.floor", "Least error against the Drums profile any band gains within Unfurl's limits could leave, drums", floorOf (dryBands, own), "dB RMS");
+                for (const auto amount : { 1.0f, 0.5f })
+                {
+                    const std::string tag = amount > 0.75f ? "100" : "50";
+                    const std::string label = amount > 0.75f ? "Amount 100%" : "Amount 50%";
+                    add ("target.drums.drumsprofile.viauniversal" + tag + ".newinstance", "Target error against the Drums profile, drums through Universal, " + label + ", a new instance's settings", scoreOwn (newInstance (amount)), "dB RMS");
+                    add ("target.drums.drumsprofile.amount" + tag + ".newinstance", "Target error against the Drums profile, drums through Drums, " + label + ", a new instance's settings", scoreOwn (newInstance (amount, TargetProfile::drums)), "dB RMS");
+                }
             }
 
             const auto n = static_cast<double> (sources.size());
@@ -1073,6 +1103,13 @@ namespace unfurl::measure
                     add ("target.real.drums.drumsprofile.amount100", "Target error against the Drums profile, real drums through Drums, Amount 100%", ownFull, "dB RMS");
                     add ("target.real.drums.drumsprofile.amount100.longterm.fullreach.precise.bandfit", "Target error against the Drums profile, real drums through Drums, Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
                     add ("target.real.drums.drumsprofile.floor", "Least error against the Drums profile any band gains within Unfurl's limits could leave, real drums", reachableFloor (dryBands, own, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb), "dB RMS");
+                    for (const auto amount : { 1.0f, 0.5f })
+                    {
+                        const std::string tag = amount > 0.75f ? "100" : "50";
+                        const std::string label = amount > 0.75f ? "Amount 100%" : "Amount 50%";
+                        add ("target.real.drums.drumsprofile.viauniversal" + tag + ".newinstance", "Target error against the Drums profile, real drums through Universal, " + label + ", a new instance's settings", scoreOwn (newInstance (amount)), "dB RMS");
+                        add ("target.real.drums.drumsprofile.amount" + tag + ".newinstance", "Target error against the Drums profile, real drums through Drums, " + label + ", a new instance's settings", scoreOwn (newInstance (amount, TargetProfile::drums)), "dB RMS");
+                    }
                 }
 
                 // Loudness independence and gain movement on the real mix and drums.
