@@ -58,7 +58,8 @@ namespace unfurl
         addAndMakeVisible (captureFile);
         captureFile.setTooltip ("Capture from a file: choose a reference track on disk (WAV, AIFF, FLAC, Ogg or MP3; AAC too on macOS "
                                 "and Windows) and its balance becomes the Captured target, as if you had played it through Capture. "
-                                "You can also drop a file anywhere on Unfurl. Kept with the session.");
+                                "Choose several, or drop several or a folder, and their balances are averaged into one target, "
+                                "each track counting the same. You can also drop a file anywhere on Unfurl. Kept with the session.");
         captureFile.onClick = [this] { chooseReferenceFile(); };
         updateCaptureButton();
         addChoice (phase, phaseLabel, ids::phase, "Phase", phaseAttachment);
@@ -342,18 +343,28 @@ namespace unfurl
 
     void UnfurlEditor::chooseReferenceFile()
     {
-        chooser = std::make_unique<juce::FileChooser> ("Capture from a file", juce::File(), referenceFileWildcards());
-        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        chooser = std::make_unique<juce::FileChooser> ("Capture from a file (several are averaged into one target)", juce::File(), referenceFileWildcards());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::canSelectMultipleItems,
                               [this] (const juce::FileChooser& fc)
                               {
-                                  if (fc.getResult() != juce::File())
-                                      captureFromFile (fc.getResult());
+                                  juce::Array<juce::File> files;
+                                  for (const auto& f : fc.getResults())
+                                      if (f != juce::File())
+                                          files.add (f);
+                                  if (! files.isEmpty())
+                                      captureFromFiles (files);
                               });
     }
 
     bool UnfurlEditor::captureFromFile (const juce::File& file)
     {
-        if (! processor.captureFromFile (file))
+        return captureFromFiles (juce::Array<juce::File> { file });
+    }
+
+    bool UnfurlEditor::captureFromFiles (const juce::Array<juce::File>& files)
+    {
+        if (! processor.captureFromFiles (files))
             return false;
 
         awaitingFile = true;
@@ -363,7 +374,7 @@ namespace unfurl
 
     bool UnfurlEditor::isInterestedInFileDrag (const juce::StringArray& files)
     {
-        return files.size() == 1 && isReferenceFileCandidate (juce::File (files[0]));
+        return ! referenceFilesIn (files).isEmpty();
     }
 
     void UnfurlEditor::fileDragEnter (const juce::StringArray&, int, int)
@@ -382,8 +393,8 @@ namespace unfurl
     {
         fileDragOver = false;
         repaint();
-        if (files.size() == 1)
-            captureFromFile (juce::File (files[0]));
+        if (const auto references = referenceFilesIn (files); ! references.isEmpty())
+            captureFromFiles (references);
     }
 
     void UnfurlEditor::updateTargetBox()

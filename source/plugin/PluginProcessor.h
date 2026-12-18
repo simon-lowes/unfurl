@@ -111,6 +111,11 @@ namespace unfurl
             Capture listens or another file is being read. Nothing is heard differently while
             it reads. */
         bool captureFromFile (const juce::File& file);
+        /** Capture from several files at once (captureReferenceFiles()): their curves
+            averaged into one target, each file counting the same. One file is exactly
+            captureFromFile(). If any file makes no curve, nothing changes and
+            takeFileCaptureError() names it. */
+        bool captureFromFiles (const juce::Array<juce::File>& files);
         /** True from captureFromFile() until the worker has finished with the file. */
         bool isReadingFile() const noexcept { return readingFile.load (std::memory_order_acquire); }
         /** Why the last file made no curve; empty if it made one. Cleared once read. */

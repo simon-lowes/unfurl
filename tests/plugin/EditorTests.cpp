@@ -578,7 +578,7 @@ TEST_CASE ("Capture from a file: the File button and a dropped file, never while
     REQUIRE (editor.captureFileButton().isEnabled());
     REQUIRE (editor.getLocalBounds().contains (editor.captureFileButton().getBoundsInParent()));
 
-    // Only one audio file at a time is taken.
+    // An audio file is taken; a text file isn't.
     auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("unfurl-drop-test.wav");
     {
         juce::WavAudioFormat format;
@@ -593,7 +593,11 @@ TEST_CASE ("Capture from a file: the File button and a dropped file, never while
     REQUIRE (text.replaceWithText ("not audio"));
     REQUIRE (editor.isInterestedInFileDrag ({ wav.getFullPathName() }));
     REQUIRE_FALSE (editor.isInterestedInFileDrag ({ text.getFullPathName() }));
-    REQUIRE_FALSE (editor.isInterestedInFileDrag ({ wav.getFullPathName(), wav.getFullPathName() }));
+    // Several files, or a folder holding one, are taken too (averaged into one target);
+    // nothing readable is refused.
+    REQUIRE (editor.isInterestedInFileDrag ({ wav.getFullPathName(), text.getFullPathName() }));
+    REQUIRE (editor.isInterestedInFileDrag ({ wav.getParentDirectory().getFullPathName() }));
+    REQUIRE_FALSE (editor.isInterestedInFileDrag ({ text.getFullPathName(), text.getFullPathName() }));
 
     // While Capture listens the File button is off and a drop is refused.
     editor.captureButton().onClick();

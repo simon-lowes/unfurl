@@ -337,3 +337,94 @@ TEST_CASE ("Capture from a file needs a second of sound and takes any number of 
         REQUIRE_THAT (a[i].db, WithinAbs (b[i].db, 1.0e-4));
     REQUIRE (wide.secondsHeard() > 2.5);
 }
+
+namespace
+{
+    std::vector<unfurl::TargetCurve::Point> averageOf (const std::vector<std::vector<unfurl::TargetCurve::Point>>& curves)
+    {
+        std::vector<unfurl::TargetCurve::Point> points (unfurl::TargetCapture::maxPoints);
+        points.resize (unfurl::averageCapturedCurves (curves, points.data(), points.size()));
+        return points;
+    }
+} // namespace
+
+TEST_CASE ("Several captured curves average into one target", "[capture]")
+{
+    const auto pink = captureOf (testing::pinkNoise (static_cast<std::size_t> (rate * 4.0), 7, 0.3f));
+    const auto mix = captureOf (testing::programme::mix (rate, 6.0));
+    REQUIRE (pink.size() == 32);
+    REQUIRE (mix.size() == 32);
+
+    SECTION ("One curve comes back exactly as it went in")
+    {
+        const auto one = averageOf ({ mix });
+        REQUIRE (one.size() == mix.size());
+        for (std::size_t i = 0; i < mix.size(); ++i)
+        {
+            REQUIRE (one[i].hz == mix[i].hz);
+            REQUIRE (one[i].db == mix[i].db);
+        }
+    }
+
+    SECTION ("Empty curves are skipped, and none at all makes no curve")
+    {
+        REQUIRE (averageOf ({}).empty());
+        REQUIRE (averageOf ({ {}, {} }).empty());
+        const auto withEmpty = averageOf ({ {}, mix, {} });
+        REQUIRE (withEmpty.size() == mix.size());
+        for (std::size_t i = 0; i < mix.size(); ++i)
+            REQUIRE (withEmpty[i].db == mix[i].db);
+    }
+
+    SECTION ("Two curves: the mean of their shapes, whatever their levels")
+    {
+        auto louder = mix;
+        for (auto& p : louder)
+            p.db += 20.0f;
+        const auto both = averageOf ({ pink, louder });
+        REQUIRE (both.size() == 32);
+
+        // The plain mean of the two (both have their median at 0), its median taken out.
+        std::vector<float> mean;
+        for (std::size_t i = 0; i < 32; ++i)
+            mean.push_back (0.5f * (pink[i].db + mix[i].db));
+        auto sorted = mean;
+        std::nth_element (sorted.begin(), sorted.begin() + 16, sorted.end());
+        for (std::size_t i = 0; i < 32; ++i)
+        {
+            REQUIRE (both[i].hz == pink[i].hz);
+            REQUIRE_THAT (both[i].db, WithinAbs (mean[i] - sorted[16], 1.0e-4));
+        }
+
+        // Order makes no difference.
+        const auto other = averageOf ({ louder, pink });
+        for (std::size_t i = 0; i < 32; ++i)
+            REQUIRE_THAT (other[i].db, WithinAbs (both[i].db, 1.0e-4));
+    }
+
+    SECTION ("A curve with fewer points is read at the other's band centres")
+    {
+        // A lower-rate reference has fewer bands; a straight line in log frequency reads
+        // back as the same line.
+        std::vector<unfurl::TargetCurve::Point> line;
+        for (const auto hz : { 100.0f, 1000.0f, 10000.0f })
+            line.push_back ({ hz, -3.0f * std::log2 (hz / 1000.0f) });
+        const auto both = averageOf ({ line, pink });
+        REQUIRE (both.size() == pink.size());
+
+        // The line, held flat past its ends, averaged with pink: compare one in-range point.
+        const auto i = static_cast<std::size_t> (std::distance (pink.begin(), std::find_if (pink.begin(), pink.end(), [] (const auto& p) { return p.hz > 900.0f; })));
+        const auto lineAt = -3.0f * std::log2 (pink[i].hz / 1000.0f);
+        const auto twice = averageOf ({ line, line, pink, pink });
+        REQUIRE_THAT (twice[i].db, WithinAbs (both[i].db, 1.0e-4));
+        REQUIRE (std::abs (both[i].db - 0.5f * (lineAt + pink[i].db)) < 3.0f); // up to the result's median shift
+    }
+
+    SECTION ("The average is floored 30 dB under its median, as a capture is")
+    {
+        const auto sine = captureOf (testing::sine (static_cast<std::size_t> (rate * 3.0), 1000.0, rate, 0.5f));
+        const auto both = averageOf ({ sine, sine, mix });
+        for (const auto& p : both)
+            REQUIRE (p.db >= -unfurl::TargetCapture::floorBelowMedianDb - 1.0e-3f);
+    }
+}

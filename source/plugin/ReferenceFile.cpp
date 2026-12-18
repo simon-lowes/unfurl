@@ -2,6 +2,8 @@
 
 #include <unfurl/TargetCapture.h>
 
+#include <vector>
+
 namespace unfurl
 {
     namespace
@@ -19,11 +21,19 @@ namespace unfurl
         return formats.getWildcardForAllFormats();
     }
 
+    namespace
+    {
+        bool readable (juce::AudioFormatManager& formats, const juce::File& file)
+        {
+            return file.existsAsFile() && formats.findFormatForFileExtension (file.getFileExtension()) != nullptr;
+        }
+    } // namespace
+
     bool isReferenceFileCandidate (const juce::File& file)
     {
         juce::AudioFormatManager formats;
         registerFormats (formats);
-        return file.existsAsFile() && formats.findFormatForFileExtension (file.getFileExtension()) != nullptr;
+        return readable (formats, file);
     }
 
     ReferenceFileCurve captureReferenceFile (const juce::File& file, const std::function<bool()>& shouldStop)
@@ -75,5 +85,63 @@ namespace unfurl
                          + " s of sound: Capture needs at least that.";
 
         return result;
+    }
+
+    ReferenceFileCurve captureReferenceFiles (const juce::Array<juce::File>& files, const std::function<bool()>& shouldStop)
+    {
+        if (files.size() == 1)
+            return captureReferenceFile (files.getReference (0), shouldStop);
+
+        ReferenceFileCurve result;
+        if (files.isEmpty())
+        {
+            result.error = "No audio file was chosen.";
+            return result;
+        }
+
+        std::vector<std::vector<TargetCurve::Point>> curves;
+        for (const auto& file : files)
+        {
+            auto one = captureReferenceFile (file, shouldStop);
+            if (one.points.empty())
+            {
+                result.error = one.error + " Nothing was captured from the " + juce::String (files.size()) + " files.";
+                return result;
+            }
+
+            result.seconds += one.seconds;
+            curves.push_back (std::move (one.points));
+        }
+
+        result.points.resize (TargetCurve::maxCapturedPoints);
+        result.points.resize (averageCapturedCurves (curves, result.points.data(), result.points.size()));
+        if (result.points.empty())
+            result.error = "Unfurl couldn't make one curve from these files.";
+        return result;
+    }
+
+    juce::Array<juce::File> referenceFilesIn (const juce::StringArray& paths)
+    {
+        juce::AudioFormatManager formats;
+        registerFormats (formats);
+        juce::Array<juce::File> found;
+        for (const auto& path : paths)
+        {
+            const juce::File item (path);
+            if (item.isDirectory())
+            {
+                auto inside = item.findChildFiles (juce::File::findFiles, false);
+                inside.sort();
+                for (const auto& f : inside)
+                    // Hidden files (macOS's "._" companions among them) are never references.
+                    if (! f.isHidden() && ! f.getFileName().startsWithChar ('.') && readable (formats, f))
+                        found.addIfNotAlreadyThere (f);
+            }
+            else if (readable (formats, item))
+            {
+                found.addIfNotAlreadyThere (item);
+            }
+        }
+        return found;
     }
 } // namespace unfurl
