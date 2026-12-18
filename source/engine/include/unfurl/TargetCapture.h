@@ -73,6 +73,18 @@ namespace unfurl
         }
     }
 
+    /** One target from several captured curves (Capture from several reference files): each
+        curve's median is taken out, so every reference counts the same whatever its level
+        or length, and the curves are averaged in dB at the band centres of the one with the
+        most points (the others read there, interpolated in log frequency and held flat past
+        their ends). The result is normalised and floored as TargetCapture::finish() leaves
+        a curve: its median at 0 dB, nothing more than floorBelowMedianDb under it.
+
+        Empty curves are skipped; with none left it returns 0. One curve comes back exactly
+        as it went in. Not for the audio thread (it allocates). */
+    std::size_t averageCapturedCurves (const std::vector<std::vector<TargetCurve::Point>>& curves,
+                                       TargetCurve::Point* points, std::size_t maxCount);
+
     /** Capture from a recording read in pieces of any size (a reference file): the curve
         TargetCapture learns from it, exactly as Capture learns it from the same audio played
         through ToneShaper at that sample rate (the same downmix, analysis and averaging), so

@@ -114,3 +114,77 @@ namespace unfurl
         }
     }
 } // namespace unfurl
+
+namespace unfurl
+{
+    namespace
+    {
+        // The median as TargetCapture::finish() takes it: the element at count / 2 in order.
+        float curveMedian (std::vector<float> values)
+        {
+            std::nth_element (values.begin(), values.begin() + static_cast<std::ptrdiff_t> (values.size() / 2), values.end());
+            return values[values.size() / 2];
+        }
+
+        // curve's dB at hz, linear in log frequency between points, flat past the ends.
+        float readCurve (const std::vector<TargetCurve::Point>& curve, float hz)
+        {
+            if (hz <= curve.front().hz)
+                return curve.front().db;
+            if (hz >= curve.back().hz)
+                return curve.back().db;
+
+            const auto upper = std::lower_bound (curve.begin(), curve.end(), hz,
+                                                 [] (const TargetCurve::Point& p, float f) { return p.hz < f; });
+            const auto lower = upper - 1;
+            if (upper->hz == hz)
+                return upper->db;
+
+            const auto t = std::log (hz / lower->hz) / std::log (upper->hz / lower->hz);
+            return lower->db + static_cast<float> (t) * (upper->db - lower->db);
+        }
+    } // namespace
+
+    std::size_t averageCapturedCurves (const std::vector<std::vector<TargetCurve::Point>>& curves,
+                                       TargetCurve::Point* points, std::size_t maxCount)
+    {
+        const std::vector<TargetCurve::Point>* grid = nullptr;
+        for (const auto& c : curves)
+            if (! c.empty() && (grid == nullptr || c.size() > grid->size()))
+                grid = &c;
+
+        if (grid == nullptr || maxCount == 0)
+            return 0;
+
+        const auto count = std::min (grid->size(), maxCount);
+        std::vector<double> sums (count, 0.0);
+        std::vector<float> values;
+        std::size_t used = 0;
+
+        for (const auto& c : curves)
+        {
+            if (c.empty())
+                continue;
+
+            values.clear();
+            for (const auto& p : c)
+                values.push_back (p.db);
+            const auto median = curveMedian (values);
+
+            for (std::size_t i = 0; i < count; ++i)
+                sums[i] += static_cast<double> (readCurve (c, (*grid)[i].hz) - median);
+            ++used;
+        }
+
+        values.assign (count, 0.0f);
+        for (std::size_t i = 0; i < count; ++i)
+            values[i] = static_cast<float> (sums[i] / static_cast<double> (used));
+
+        const auto median = curveMedian (values);
+        const auto floor = median - TargetCapture::floorBelowMedianDb;
+        for (std::size_t i = 0; i < count; ++i)
+            points[i] = { (*grid)[i].hz, std::max (values[i], floor) - median };
+
+        return count;
+    }
+} // namespace unfurl

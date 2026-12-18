@@ -1303,6 +1303,44 @@ namespace unfurl::measure
             }
 
             add ("capture.file.curvediff", "Largest difference between a curve captured from a file and the same reference played through Capture (every pair's reference)", fileDiff, "dB");
+
+            // Several references averaged into one target (averageCapturedCurves(), as the
+            // plug-in does for several files): the vocal matched to the mix and the drums
+            // together, scored against the mean of the two references' long-term spectra
+            // (each with its median taken out, so both count the same).
+            {
+                const auto refA = corpus::mix (rate, seconds);
+                const auto refB = corpus::drums (rate, seconds);
+                const auto source = corpus::vocal (rate, seconds);
+                const auto curveA = captureFileCurve (refA, rate);
+                std::vector<TargetCurve::Point> averaged (TargetCurve::maxCapturedPoints);
+                averaged.resize (averageCapturedCurves ({ curveA, captureFileCurve (refB, rate) }, averaged.data(), averaged.size()));
+
+                const auto bandsA = longTermBands (refA, rate, settle);
+                const auto bandsB = longTermBands (refB, rate, settle);
+                const auto medianA = median (bandsA), medianB = median (bandsB);
+                std::vector<double> meanBands (bandsA.size());
+                for (std::size_t b = 0; b < meanBands.size(); ++b)
+                    meanBands[b] = 0.5 * ((bandsA[b] - medianA) + (bandsB[b] - medianB));
+
+                const auto dryBands = longTermBands (source, rate, settle);
+                const auto scoreWith = [&] (ToneShaperParameters q, const std::vector<TargetCurve::Point>& curve)
+                {
+                    q.profile = TargetProfile::captured;
+                    const auto wet = render ({ source }, rate, q, 256, true, {}, curve)[0];
+                    return targetError (longTermBands (wet, rate, settle), meanBands, centres, &dryBands);
+                };
+
+                const auto dry = targetError (dryBands, meanBands, centres, &dryBands);
+                const auto plain = scoreWith ([] { auto d = defaults(); d.amount = 1.0f; return d; }(), averaged);
+                const auto fresh = scoreWith (newInstance (1.0f), averaged);
+                const auto oneOnly = scoreWith (newInstance (1.0f), curveA);
+                add ("capture.multi.dry", "Error against the mean of two references (the mix and the drums), vocal, unprocessed", dry, "dB RMS");
+                add ("capture.multi.amount100", "Error against the mean of two references, vocal, Captured target averaged from both, Amount 100%", plain, "dB RMS");
+                add ("capture.multi.amount100.newinstance", "Error against the mean of two references, vocal, Captured target averaged from both, Amount 100%, a new instance's settings", fresh, "dB RMS");
+                add ("capture.multi.reduction100.newinstance", "Share of the error against the mean of two references removed, averaged target, Amount 100%, a new instance's settings", 100.0 * (1.0 - fresh / dry), "%");
+                add ("capture.multi.oneref.newinstance", "Error against the mean of two references, vocal, Captured target from the mix alone, Amount 100%, a new instance's settings", oneOnly, "dB RMS");
+            }
         }
 
         // 1c. Sidechain: with a key, the gains are the key's (as if it were the input), the
@@ -1863,6 +1901,31 @@ namespace unfurl::measure
                         h[i - from] = lc[i] - la[i];
                     add ("prering.filter" + suffix + name, "Pre-ringing energy of the filter alone (a click 20 dB down)" + what + label,
                          impulseFigures (h, clickAt - from, rate).preRingEnergyDb, "dB");
+                }
+
+                // Pre-ringing with a new instance's settings (Steady, the four long-term
+                // options and Clean), and with Steady alone, in each phase: Steady changes how
+                // far a click's frame moves the gains, which is most of what arrives early in
+                // Minimum phase.
+                if (variant.clean && q != Quality::lowLatency)
+                {
+                    for (const auto all : { false, true })
+                    {
+                        auto ni = all ? newInstance (0.5f) : defaults (q);
+                        ni.quality = q;
+                        ni.phase = variant.phase;
+                        ni.clean = true;
+                        ni.steadyLevel = true;
+                        ni.speed = Speed::slow;
+                        const auto na = render ({ noise }, rate, ni)[0];
+                        const auto nb = render ({ clicked }, rate, ni)[0];
+                        for (std::size_t i = from; i < to; ++i)
+                            h[i - from] = nb[i] - na[i];
+                        const std::string tag = all ? ".newinstance." : ".steady.";
+                        const std::string what = all ? ", a new instance's settings, " : ", Steady level, ";
+                        add ("prering.energy" + tag + name, "Pre-ringing energy (share arriving before the click)" + what + label,
+                             impulseFigures (h, clickAt - from, rate).preRingEnergyDb, "dB");
+                    }
                 }
 
                 // Latency: the measured delay of the raw output against the input, less the

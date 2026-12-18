@@ -163,15 +163,20 @@ namespace unfurl
 
     bool UnfurlProcessor::captureFromFile (const juce::File& file)
     {
+        return captureFromFiles (juce::Array<juce::File> { file });
+    }
+
+    bool UnfurlProcessor::captureFromFiles (const juce::Array<juce::File>& files)
+    {
         if (isCapturing() || readingFile.exchange (true, std::memory_order_acq_rel))
             return false;
 
         fileError = {};
         if (fileReader == nullptr)
             fileReader = std::make_unique<juce::ThreadPool> (juce::ThreadPoolOptions {}.withThreadName ("Unfurl reference file").withNumberOfThreads (1));
-        fileReader->addJob ([this, file]
+        fileReader->addJob ([this, files]
         {
-            auto curve = captureReferenceFile (file, [this] { return stopReadingFile.load(); });
+            auto curve = captureReferenceFiles (files, [this] { return stopReadingFile.load(); });
             {
                 const std::lock_guard<std::mutex> lock (fileResultLock);
                 fileResult = std::move (curve);

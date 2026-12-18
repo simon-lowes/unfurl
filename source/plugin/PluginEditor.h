@@ -52,13 +52,17 @@ namespace unfurl
         juce::TextButton& captureFileButton() noexcept { return captureFile; }
 
         /** Capture from a file: an audio file dropped anywhere on the window, or chosen with
-            the File button, becomes the Captured target (UnfurlProcessor::captureFromFile()). */
+            the File button, becomes the Captured target (UnfurlProcessor::captureFromFile()).
+            Several files, or a folder of them, are averaged into one target
+            (UnfurlProcessor::captureFromFiles()). */
         bool isInterestedInFileDrag (const juce::StringArray& files) override;
         void fileDragEnter (const juce::StringArray&, int, int) override;
         void fileDragExit (const juce::StringArray&) override;
         void filesDropped (const juce::StringArray& files, int, int) override;
         /** Starts reading file (message thread); false if Unfurl is busy capturing. */
         bool captureFromFile (const juce::File& file);
+        /** Starts reading several files, averaged into one target (message thread). */
+        bool captureFromFiles (const juce::Array<juce::File>& files);
         juce::TextButton& capturedButton() noexcept { return captured; }
         juce::ComboBox& stereoBox() noexcept { return stereo; }
         juce::ComboBox& qualityBox() noexcept { return quality; }

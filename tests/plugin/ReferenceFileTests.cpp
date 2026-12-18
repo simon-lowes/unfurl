@@ -171,3 +171,81 @@ TEST_CASE ("Capture from a file waits while Capture listens, and one file at a t
     REQUIRE (unfurl::referenceFileWildcards().contains ("*.wav"));
     file.deleteFile();
 }
+
+TEST_CASE ("Capture from several files averages them into one target", "[plugin][capture][file]")
+{
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("unfurl-reference-folder");
+    folder.deleteRecursively();
+    REQUIRE (folder.createDirectory());
+
+    // Two references at different rates, levels and lengths: noise, and the same made brighter.
+    auto dark = stereoNoise (48000 * 3);
+    auto bright = stereoNoise (44100 * 5);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* x = bright.getWritePointer (ch);
+        for (int i = bright.getNumSamples() - 1; i > 0; --i)
+            x[i] = 0.2f * (x[i] - 0.9f * x[i - 1]);
+    }
+    const auto a = writeWav (dark, 48000.0, "unfurl-reference-folder/a.wav");
+    const auto b = writeWav (bright, 44100.0, "unfurl-reference-folder/b.wav");
+    REQUIRE (folder.getChildFile ("notes.txt").replaceWithText ("not audio"));
+    REQUIRE (folder.getChildFile ("._a.wav").replaceWithText ("a macOS companion file"));
+
+    SECTION ("A folder's readable files, in name order; hidden and other files left out")
+    {
+        const auto found = unfurl::referenceFilesIn ({ folder.getFullPathName() });
+        REQUIRE (found.size() == 2);
+        REQUIRE (found[0] == a);
+        REQUIRE (found[1] == b);
+        REQUIRE (unfurl::referenceFilesIn ({ a.getFullPathName(), a.getFullPathName(), folder.getChildFile ("notes.txt").getFullPathName() }).size() == 1);
+        REQUIRE (unfurl::referenceFilesIn ({ folder.getChildFile ("notes.txt").getFullPathName() }).isEmpty());
+    }
+
+    SECTION ("One file is exactly Capture from a file")
+    {
+        const auto one = unfurl::captureReferenceFiles ({ a });
+        const auto single = unfurl::captureReferenceFile (a);
+        REQUIRE (one.points.size() == single.points.size());
+        for (std::size_t i = 0; i < one.points.size(); ++i)
+            REQUIRE (one.points[i].db == single.points[i].db);
+    }
+
+    SECTION ("Two files: the average of their curves, kept in the session")
+    {
+        const auto ca = unfurl::captureReferenceFile (a), cb = unfurl::captureReferenceFile (b);
+        REQUIRE_FALSE (ca.points.empty());
+        REQUIRE_FALSE (cb.points.empty());
+        std::vector<unfurl::TargetCurve::Point> expected (unfurl::TargetCurve::maxCapturedPoints);
+        expected.resize (unfurl::averageCapturedCurves ({ ca.points, cb.points }, expected.data(), expected.size()));
+
+        unfurl::UnfurlProcessor p;
+        p.prepareToPlay (48000.0, 512);
+        REQUIRE (p.captureFromFiles (unfurl::referenceFilesIn ({ folder.getFullPathName() })));
+        waitForFile (p);
+        REQUIRE (p.takeFileCaptureError().isEmpty());
+        REQUIRE (useCaptured (p) > 0.5f);
+        REQUIRE (sessionCurve (p) == unfurl::UnfurlProcessor::formatCapturedTarget (expected.data(), expected.size()));
+
+        // Not either reference's own curve.
+        REQUIRE (sessionCurve (p) != unfurl::UnfurlProcessor::formatCapturedTarget (ca.points.data(), ca.points.size()));
+        REQUIRE (sessionCurve (p) != unfurl::UnfurlProcessor::formatCapturedTarget (cb.points.data(), cb.points.size()));
+    }
+
+    SECTION ("A file that makes no curve stops the lot, and is named")
+    {
+        unfurl::UnfurlProcessor p;
+        p.prepareToPlay (48000.0, 512);
+        const auto bad = folder.getChildFile ("c.wav");
+        REQUIRE (bad.replaceWithText ("This is not a WAV file."));
+        REQUIRE (p.captureFromFiles ({ a, bad, b }));
+        waitForFile (p);
+        const auto error = p.takeFileCaptureError().toStdString();
+        REQUIRE_THAT (error, Catch::Matchers::ContainsSubstring ("c.wav"));
+        REQUIRE_THAT (error, Catch::Matchers::ContainsSubstring ("3 files"));
+        REQUIRE (sessionCurve (p).isEmpty());
+        REQUIRE (useCaptured (p) < 0.5f);
+    }
+
+    folder.deleteRecursively();
+}
