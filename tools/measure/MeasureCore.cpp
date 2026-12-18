@@ -1314,6 +1314,111 @@ namespace unfurl::measure
             }
         }
 
+        // 3b. The settings a new instance has (Steady, and Long-term with Full reach, Precise
+        //     and Band fit): pumping once Long-term match has settled, and how long it takes
+        //     to settle after a reset (as when the plug-in is prepared, which hosts usually do before an offline bounce).
+        {
+            const auto allLongTerm = [&] (Speed speed, bool longTerm)
+            {
+                auto p = defaults();
+                p.speed = speed;
+                p.steadyLevel = true;
+                p.longTermMatch = longTerm;
+                p.fullReach = longTerm;
+                p.preciseMatch = longTerm;
+                p.bandFit = longTerm;
+                return p;
+            };
+
+            // The noise and kick for twice as long, scored on the second half only. The pump.*
+            // figures above start 5 s in, while Long-term match is still settling, so with it
+            // on they count its settling as well as what the kick does.
+            const auto kickNoise = corpus::noiseAndKick (rate, 2.0 * seconds);
+            struct Case { const char* id; const char* what; Speed speed; bool longTerm; };
+            const Case cases[] {
+                { "pump.medium.steady.settled", "Pumping once settled: second half of a noise and kick twice as long (Medium, Steady level)", Speed::medium, false },
+                { "pump.fast.steady.settled", "Pumping once settled: second half of a noise and kick twice as long (Fast, Steady level)", Speed::fast, false },
+                { "pump.medium.steady.longterm.fullreach.precise.bandfit.settled", "Pumping once settled: second half of a noise and kick twice as long (Medium, Steady level, Long-term match, Full reach, Precise and Band fit)", Speed::medium, true },
+                { "pump.fast.steady.longterm.fullreach.precise.bandfit.settled", "Pumping once settled: second half of a noise and kick twice as long (Fast, Steady level, Long-term match, Full reach, Precise and Band fit)", Speed::fast, true },
+            };
+
+            for (const auto& c : cases)
+            {
+                std::vector<double> track;
+                std::size_t blocks = 0;
+                const auto skipBlocks = static_cast<std::size_t> (seconds * rate / 256.0);
+                render ({ kickNoise }, rate, allLongTerm (c.speed, c.longTerm), 256, true, [&] (const ToneShaper& s)
+                {
+                    if (++blocks < skipBlocks)
+                        return;
+                    const auto& core = s.activePath().core();
+                    const auto& gains = core.bandGainsDb();
+                    const auto& hz = core.layout().centresHz();
+                    double sum = 0.0;
+                    int n = 0;
+                    for (std::size_t b = 0; b < gains.size(); ++b)
+                        if (hz[b] >= 1000.0f && hz[b] <= 16000.0f)
+                        {
+                            sum += gains[b];
+                            ++n;
+                        }
+                    track.push_back (n > 0 ? sum / n : 0.0);
+                });
+
+                const auto [lo, hi] = std::minmax_element (track.begin(), track.end());
+                add (c.id, c.what, track.empty() ? 0.0 : *hi - *lo, "dB p-p");
+            }
+
+            // Settling: drums from a reset, each band's gain averaged over each second. The
+            // settled balance is the mean of the last quarter; the figure is when the last
+            // second with any scored band more than 1 dB from it ends (0 if none).
+            const auto drumsSeconds = quick ? 24.0 : 40.0;
+            const auto drums = corpus::drums (rate, drumsSeconds);
+            for (const auto longTerm : { false, true })
+            for (const auto speed : { Speed::medium, Speed::fast })
+            {
+                const auto blocksPerSecond = static_cast<std::size_t> (rate / 256.0);
+                std::vector<std::vector<double>> seconds1;
+                std::vector<double> sum;
+                std::vector<float> hz;
+                std::size_t blocks = 0;
+                render ({ drums }, rate, allLongTerm (speed, longTerm), 256, true, [&] (const ToneShaper& s)
+                {
+                    const auto& core = s.activePath().core();
+                    const auto& gains = core.bandGainsDb();
+                    hz = core.layout().centresHz();
+                    sum.resize (gains.size(), 0.0);
+                    for (std::size_t b = 0; b < gains.size(); ++b)
+                        sum[b] += gains[b];
+                    if (++blocks % blocksPerSecond == 0)
+                    {
+                        for (auto& v : sum)
+                            v /= static_cast<double> (blocksPerSecond);
+                        seconds1.push_back (sum);
+                        std::fill (sum.begin(), sum.end(), 0.0);
+                    }
+                });
+
+                const auto lastQuarter = seconds1.size() - seconds1.size() / 4;
+                std::vector<double> settled (hz.size(), 0.0);
+                for (std::size_t t = lastQuarter; t < seconds1.size(); ++t)
+                    for (std::size_t b = 0; b < settled.size(); ++b)
+                        settled[b] += seconds1[t][b] / static_cast<double> (seconds1.size() - lastQuarter);
+
+                std::size_t settledAfter = 0;
+                for (std::size_t t = 0; t < lastQuarter; ++t)
+                    for (std::size_t b = 0; b < settled.size(); ++b)
+                        if (inScoredRange (hz[b]) && std::abs (seconds1[t][b] - settled[b]) > 1.0)
+                            settledAfter = t + 1;
+
+                const auto* speedName = speed == Speed::fast ? "Fast" : "Medium";
+                add (std::string ("settle.drums.") + (speed == Speed::fast ? "fast" : "medium") + ".steady" + (longTerm ? ".longterm.fullreach.precise.bandfit" : ""),
+                     std::string ("Settling after a reset: seconds until every band's 1 s mean gain stays within 1 dB of its settled value, drums (")
+                         + speedName + ", Steady level" + (longTerm ? ", Long-term match, Full reach, Precise and Band fit" : "") + ")",
+                     static_cast<double> (settledAfter), "s");
+            }
+        }
+
         // 4. Artefacts per Quality mode: THD+N, inharmonic spurs (aliasing) with Colour, pre-ringing
         //    and phase, null at Amount 0, latency.
         {
