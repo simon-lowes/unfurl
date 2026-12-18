@@ -47,7 +47,13 @@ and run as a separate program, never linked; GPL-3.0),
 MIT), [Inno Setup](https://jrsoftware.org/isinfo.php) (Windows installer; its own licence
 allows commercial use), Apple's `pkgbuild`/`productbuild`, and
 [pandoc](https://pandoc.org) (run as a separate program to turn the user guide into HTML;
-its output is our own text; GPL).
+its output is our own text; GPL), and, for the perceptual score in `tools/measure/perceptual.py`
+(installed with pip in CI, never vendored): [visqol-python](https://github.com/talker93/visqol-python)
+3.8.0 (a Python port of Google's [ViSQOL](https://github.com/google/visqol), with its trained
+audio model; Apache-2.0), [NumPy](https://numpy.org) and [SciPy](https://scipy.org) (BSD-3-Clause),
+[soundfile](https://github.com/bastibe/python-soundfile) (BSD-3-Clause),
+[libsvm](https://github.com/cjlin1/libsvm) (BSD-3-Clause) and [Numba](https://numba.pydata.org)
+(BSD-2-Clause). Never its `fftw` extra: pyFFTW is GPL.
 
 Test material, used only by the measurement harness and its tests (`tools/measure/corpus/`),
 never shipped: four 12 s excerpts from the song "No More Mr Nice Guy" in **AlbumDB** (Tom
@@ -74,6 +80,9 @@ Designed from public DSP literature only (see the clean-room rules in `docs/PLAN
 - Polyphase IIR half-band filters: Valenzuela and Constantinides, "Digital signal
   processing schemes for efficient interpolation and decimation", IEE Proceedings (1983).
 - Pink noise generation for tests: Paul Kellett's published filter (tests only).
+- ViSQOL v3 (measurement only): Chinen, Lim, Skoglund, Gureev, O'Gorman and Hines,
+  "ViSQOL v3: An Open Source Production Ready Objective Speech and Audio Metric", QoMEX
+  2020.
 
 ==============================================================================
 CLAP

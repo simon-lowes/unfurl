@@ -119,8 +119,34 @@ namespace unfurl::measure
         Empty if the file can't be read or isn't one of those formats. */
     Signal readWavMono (const std::string& path, double& sampleRate);
 
+    /** Writes a mono 32-bit float WAV file. False if it couldn't be written. */
+    bool writeWavMono (const std::string& path, const Signal& signal, double sampleRate);
+
     /** The folder holding the corpus of real recordings (corpus/README.md here). */
     std::string realCorpusDirectory();
+
+    /** One setting renderPairs() renders every source through. */
+    struct RenderSetting
+    {
+        std::string id;        // file name part: <source>.<id>.wav
+        std::string what;
+        ToneShaperParameters parameters;
+    };
+
+    /** The settings renderPairs() uses: the defaults earlier betas and old sessions play
+        with, a new instance's settings at Amount 50% and 100%, and one change from the
+        defaults at a time (Fast, Low latency, High, Phase Minimum, Squash 6 dB, Steady, the four
+        long-term options together, Clean). */
+    std::vector<RenderSetting> renderSettings();
+
+    /** Writes, for the perceptual score (perceptual.py here), each source unprocessed
+        (<source>.dry.wav) and through every renderSettings() setting (<source>.<id>.wav),
+        48 kHz mono, latency taken out. Sources: the four real recordings (each excerpt played
+        twice, the second pass written, so the slow options have settled) and the synthetic
+        vocal, drums, bass and mix (rendered for twice the length written, the second half
+        written). quick shortens the synthetic material. Returns how many files it wrote, or
+        -1 if one couldn't be written. */
+    int renderPairs (const std::string& directory, bool quick = false);
 
     /** Every figure the scorecard uses. quick shortens the material (for CI). */
     std::vector<Figure> measureAll (bool quick = false);

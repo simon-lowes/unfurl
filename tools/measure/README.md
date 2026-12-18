@@ -10,6 +10,12 @@ cmake --build build --target unfurl_measure
 ./build/tools/measure/unfurl_measure            # full figures (about 30 s)
 ./build/tools/measure/unfurl_measure --quick    # shorter material, as CI runs it
 ./build/tools/measure/unfurl_measure --out figures.md
+
+# the perceptual score (row 14): WAV pairs, then ViSQOL on them (about 4 minutes)
+pip install "visqol-python[accel]==3.8.0"   # Apache-2.0; never the fftw extra (GPL)
+./build/tools/measure/unfurl_measure --render renders
+python3 tools/measure/perceptual.py renders --out perceptual.md
+python3 tools/measure/perceptual.py --selftest renders   # checks the method itself
 ```
 
 CI runs the quick version on macOS, Windows and Linux and puts the table on each job's
@@ -47,6 +53,7 @@ and Colour off) unless a row says otherwise.
 | Capture (`capture.`) | A reference's curve learned as the plug-in's Capture learns it (`captureCurve()`: the reference through a ToneShaper with capturing on, then off), then another source rendered with the Captured target at Amount 100%, alone and with Long-term match and Full reach, scored as the target figures are but against the reference's own long-term spectrum (so how faithfully Capture learned it counts too). Pairs: vocal, drums and bass to the mix; the mix to the vocal. `cpu.normal.capturing` is the CPU figure while Capture listens. `capture.*.sidechain` capture the reference from the sidechain while the source plays as the input (Sidechain on), as a reference on another track would be; `capture.sidechain.curvediff` is how far that curve is from the one captured with the reference as the input. `capture.file.curvediff` is how far a curve learned as Capture from a file learns it (`ReferenceCapture`, fed in the plug-in's 65536-sample pieces) is from the same reference played through Capture, over every pair's reference. |
 | Several references (`capture.multi.`) | Two references (the synthetic mix and drums) each learned as a file is, then averaged into one target as the plug-in averages several files (`averageCapturedCurves()`); the vocal rendered with that target at Amount 100%, by default and with a new instance's settings, and scored against the mean of the two references' long-term spectra (each with its median taken out, so both count the same). `oneref` is the same with the mix's curve alone, to show what averaging buys. |
 | Sidechain (`sidechain.`) | The mix as the input with the vocal on the sidechain, Amount 100%, per mode. `gains.maxdiff`: the largest band-gain difference, over every block, between that and the vocal rendered as the input (0 means the key is analysed exactly as an input would be, over the same stretch of time). `null.off`: the output with the vocal routed but Sidechain off, against no sidechain at all. `cpu.normal.sidechain` is the CPU figure with a stereo sidechain (it includes copying the key into the harness's padded buffers). |
+| Perceptual score (`perceptual.`, `perceptual.py`) | ViSQOL v3 in audio mode (visqol-python, a Python port of Google's ViSQOL; MOS-LQO, 1 to 5, whose top at 48 kHz is 4.732) of Unfurl's output against a reference that has the same long-term balance but no adaptation: the dry signal through **one fixed linear-phase EQ** (8192 taps) whose magnitude is the long-term change Unfurl made to that source (Welch power spectra of output and input, their ratio smoothed over 1/12 octave, within ±30 dB). Scored against the dry signal itself, ViSQOL would mark the intended tonal change down (`*.vsdry`: the real bass at a new instance's settings reads 1.66); against the fixed EQ, a processor that lands the same balance with a static EQ scores the top, and what is left is what adapting over time added: pumping, smeared transients, modulation, distortion, pre-ringing. Sources: the four real recordings and the synthetic vocal, drums, bass and mix, each rendered for twice its length and the second half scored (`unfurl_measure --render`: the defaults, a new instance's settings at Amount 50% and 100%, and Fast, Low latency, High, Phase Minimum, Squash 6 dB, Steady, the long-term options and Clean one at a time); 0.25 s trimmed at each end. Anchors give the scale: the dry real vocal and mix with a 2 Hz gain wobble of 1 and 6 dB peak to peak, and 3 dB at 8 Hz (`perceptual.anchor.*`). `--selftest` checks the method: a known fixed EQ (a minimum-phase bump and tilt, not the reference's own filter) scores within 0.05 of the top (it scores the top exactly), and the wobbles score below it, more wobble lower. Squash and Colour change dynamics and harmonics on purpose, so their scores count intended change as well as artefacts. |
 | Null (`null.`) | Amount 0 against the input, latency removed. |
 | Latency (`latency.`) | Cross-correlation lag of the raw output against the input, minus the reported latency, worst of 44.1, 48 and 96 kHz. |
 | CPU (`cpu.`) | Wall time to process 20 s of stereo mix (Squash 6 dB, Colour 30%) as a share of real time on one core, the fastest of three renders (single renders moved by up to a point between runs on a busy machine). `cpu.*.plain` repeats it with Squash and Colour off, which isolates each mode's apply path (`cpu.lowlat.mono.plain` on one channel, as a mono track or each channel of L/R and M/S runs): Colour's oversampled saturation is the same in every mode and costs more than any path. Depends on the machine: compare figures from the same machine only. |
@@ -57,9 +64,11 @@ and Colour off) unless a row says otherwise.
   not the detail of real recordings. The real corpus is one song, one singer and one
   engineer's recording chain; more songs and genres (CC0 or CC BY, recorded in `NOTICE.md`)
   would make the real figures less particular to it.
-- No perceptual score yet. ViSQOL (Apache-2.0; the pure-Python port needs no Bazel) is the
-  only permissively licensed candidate found, but it was trained on codec and network
-  degradations and compares against a reference: for a tone shaper the dry signal is not
-  the ideal output, so a score against it would only measure how much changed.
+- The perceptual score is ViSQOL, trained on codec and network degradations, not on dynamic
+  EQ: it is far less sensitive to slow gain movement than to codec damage (a 6 dB, 2 Hz
+  wobble on the real vocal costs 0.17 of the scale), so compare its figures with each other
+  and with the anchors, not with published MOS figures for codecs. Its reference (a fixed EQ
+  with the same long-term change) assumes the ideal tone shaper is static over the excerpt;
+  for material whose balance should change within 12 s that assumption is too strict.
 - Never measure another product with this tool. Comparisons with other processors are
   Simon's, by ear or with `tools/compare`, under the clean-room rules in `docs/PLAN.md`.

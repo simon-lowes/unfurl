@@ -133,6 +133,24 @@ jobs:
           "$BIN" --quick --out "measurements-${{ runner.os }}.md" > /dev/null
           { echo "## Measurements (quick, ${{ matrix.name }})"; echo; cat "measurements-${{ runner.os }}.md"; } >> "$GITHUB_STEP_SUMMARY"
 
+      # The perceptual score (scorecard row 14, tools/measure/perceptual.py): ViSQOL
+      # (visqol-python, Apache-2.0, pinned; never its GPL fftw extra) against the dry signal
+      # through a fixed EQ with Unfurl's long-term change. Linux only: the scores don't
+      # depend on the OS. The self-test (a known fixed EQ scores the ceiling, pumping
+      # anchors score below it) fails the job; the scores go to the summary.
+      - name: Perceptual score
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          apt-get install -y --no-install-recommends python3-venv > /dev/null
+          python3 -m venv perceptual-venv
+          perceptual-venv/bin/pip install --quiet "visqol-python[accel]==3.8.0"
+          mkdir -p perceptual-renders
+          build/tools/measure/unfurl_measure --quick --render perceptual-renders
+          perceptual-venv/bin/python tools/measure/perceptual.py --selftest perceptual-renders
+          perceptual-venv/bin/python tools/measure/perceptual.py perceptual-renders --out measurements-perceptual.md > /dev/null
+          { echo "## Perceptual score (quick, ViSQOL against a fixed-EQ reference)"; echo; cat measurements-perceptual.md; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload measurements
         uses: actions/upload-artifact@v7
         with:
