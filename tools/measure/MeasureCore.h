@@ -64,6 +64,26 @@ namespace unfurl::measure
     double reachableFloor (const std::vector<double>& dryDb, const std::vector<double>& targetDb,
                            const std::vector<float>& centresHz, double maxBoostDb, double maxCutDb);
 
+    /** The long-term power spectrum, bin by bin (the analysis's 4096-point FFT, power-averaged
+        over every frame after skipSeconds): longTermBands() is this read through the bands. */
+    std::vector<double> longTermBinPowers (const Signal& signal, double sampleRate, double skipSeconds);
+
+    /** Band levels in dB after fixed band gains (one per band, dB) applied to a long-term
+        spectrum (longTermBinPowers()) through the curve Unfurl draws between band centres,
+        read as the analysis reads a band. */
+    std::vector<double> bandsAfterGains (const std::vector<double>& binPowers, const std::vector<double>& gainsDb,
+                                         double sampleRate);
+
+    /** Like reachableFloor(), but the band gains reach the spectrum as Unfurl applies them: as
+        a curve drawn between band centres, so a band's reading follows its neighbours' gains
+        too and can't always be set on its own. The least error found by a bounded Levenberg-
+        Marquardt search over fixed gains (each within -maxCutDb to +maxBoostDb), scored by
+        targetError() on the bands dryBinPowers has. It is never below reachableFloor() (every
+        band reading moves by a mix of gains within the limits) and, being found by a search,
+        may sit slightly above the true least error. */
+    double curveFloor (const std::vector<double>& dryBinPowers, const std::vector<double>& targetDb,
+                       double sampleRate, double maxBoostDb, double maxCutDb);
+
     /** THD+N of a steady sine at a known frequency, in dB relative to the fundamental: least-
         squares fit of the sine (and DC) over the signal, residual RMS over fitted RMS. */
     double thdPlusNoiseDb (const Signal& signal, double frequency, double sampleRate);

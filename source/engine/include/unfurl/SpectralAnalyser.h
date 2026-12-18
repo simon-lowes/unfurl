@@ -91,6 +91,9 @@ namespace unfurl
         const std::vector<float>& levels() const noexcept { return follower.levels(); }
         bool hasLevels() const noexcept { return follower.hasLevels(); }
 
+        /** The latest frame's bin powers (its band levels are these read through layout()). */
+        const std::vector<float>& frameBinPowers() const noexcept { return analysis.binPowers(); }
+
         const BandLayout& layout() const noexcept { return bands; }
         std::size_t hopSize() const noexcept { return hop; }
 
