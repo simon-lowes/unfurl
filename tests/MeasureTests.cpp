@@ -242,6 +242,42 @@ TEST_CASE ("Scorecard: Steady level stops a kick pumping the top end, and change
     }
 }
 
+TEST_CASE ("Scorecard: a new instance's settings don't pump the top end once Long-term match has settled", "[measure][scorecard][longterm][steady]")
+{
+    // Steady, and Long-term with Full reach, Precise and Band fit, as a new instance has them.
+    // Long-term match takes about ten seconds to settle after a reset, so only the second
+    // half of 24 s is scored.
+    const auto kickNoise = ms::corpus::noiseAndKick (rate, 24.0);
+
+    for (const auto speed : { unfurl::Speed::fast, unfurl::Speed::medium })
+    {
+        unfurl::ToneShaperParameters p;
+        p.speed = speed;
+        p.steadyLevel = p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+
+        std::vector<double> track;
+        std::size_t blocks = 0;
+        ms::render ({ kickNoise }, rate, p, 256, true, [&] (const unfurl::ToneShaper& s) {
+            if (++blocks < static_cast<std::size_t> (12.0 * rate / 256.0))
+                return;
+            const auto& core = s.activePath().core();
+            const auto& gains = core.bandGainsDb();
+            const auto& hz = core.layout().centresHz();
+            double sum = 0.0;
+            int n = 0;
+            for (std::size_t b = 0; b < gains.size(); ++b)
+                if (hz[b] >= 1000.0f && hz[b] <= 16000.0f)
+                {
+                    sum += gains[b];
+                    ++n;
+                }
+            track.push_back (sum / n);
+        });
+        const auto [lo, hi] = std::minmax_element (track.begin(), track.end());
+        CHECK (*hi - *lo < (speed == unfurl::Speed::fast ? 1.0 : 0.5));
+    }
+}
+
 TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes nothing when off", "[measure][scorecard][longterm]")
 {
     const auto target = ms::targetBands (rate);
