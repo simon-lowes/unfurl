@@ -348,6 +348,297 @@ namespace unfurl::measure
         return best;
     }
 
+    std::vector<double> longTermBinPowers (const Signal& signal, double sampleRate, double skipSeconds)
+    {
+        SpectralAnalyser analyser;
+        SpectralAnalyser::Config c;
+        c.sampleRate = sampleRate;
+        c.fftSize = analysisFft;
+        analyser.prepare (c);
+
+        const auto bins = analyser.layout().numBins();
+        std::vector<double> sum (bins, 0.0);
+        int frames = 0;
+        const auto hop = analyser.hopSize();
+        const auto skip = static_cast<std::size_t> (skipSeconds * sampleRate);
+
+        for (std::size_t i = 0; i + hop <= signal.size(); i += hop)
+        {
+            if (analyser.push (signal.data() + i, hop) > 0 && i >= skip)
+            {
+                for (std::size_t k = 0; k < bins; ++k)
+                    sum[k] += analyser.frameBinPowers()[k];
+                ++frames;
+            }
+        }
+
+        for (auto& s : sum)
+            s /= std::max (frames, 1);
+
+        return sum;
+    }
+
+    std::vector<double> bandsAfterGains (const std::vector<double>& binPowers, const std::vector<double>& gainsDb,
+                                         double sampleRate)
+    {
+        BandLayout layout;
+        layout.prepare (sampleRate, analysisFft, {});
+        std::vector<float> gains (gainsDb.begin(), gainsDb.end()), binGains (layout.numBins()), powers (layout.numBins());
+        std::vector<float> densities (layout.numBands());
+        layout.bandGainsToBinGains (gains.data(), binGains.data());
+        for (std::size_t k = 0; k < powers.size(); ++k)
+            powers[k] = static_cast<float> (binPowers[k] * std::pow (10.0, binGains[k] / 10.0));
+        layout.binPowersToBandDensities (powers.data(), densities.data());
+
+        std::vector<double> out (densities.size());
+        for (std::size_t b = 0; b < out.size(); ++b)
+            out[b] = 10.0 * std::log10 (std::max (static_cast<double> (densities[b]), 1.0e-30));
+        return out;
+    }
+
+    namespace
+    {
+        /** The applied curve and the band reading as sparse linear maps, worked out once by
+            probing BandLayout (both are linear: bin gains in dB from band gains, band
+            densities from bin powers), so the search can take exact derivatives. */
+        struct CurveModel
+        {
+            struct Entry { std::size_t index; double weight; };
+            std::vector<std::vector<Entry>> binFromBands;  // per bin: band gains it interpolates
+            std::vector<std::vector<Entry>> bandFromBins;  // per band: bins it reads
+
+            explicit CurveModel (const BandLayout& layout)
+            {
+                const auto bands = layout.numBands(), bins = layout.numBins();
+                binFromBands.resize (bins);
+                bandFromBins.resize (bands);
+
+                std::vector<float> unit (bands, 0.0f), binGains (bins);
+                for (std::size_t j = 0; j < bands; ++j)
+                {
+                    unit[j] = 1.0f;
+                    layout.bandGainsToBinGains (unit.data(), binGains.data());
+                    unit[j] = 0.0f;
+                    for (std::size_t k = 0; k < bins; ++k)
+                        if (binGains[k] != 0.0f)
+                            binFromBands[k].push_back ({ j, binGains[k] });
+                }
+
+                std::vector<float> impulse (bins, 0.0f), densities (bands);
+                for (std::size_t k = 0; k < bins; ++k)
+                {
+                    impulse[k] = 1.0f;
+                    layout.binPowersToBandDensities (impulse.data(), densities.data());
+                    impulse[k] = 0.0f;
+                    for (std::size_t b = 0; b < bands; ++b)
+                        if (densities[b] != 0.0f)
+                            bandFromBins[b].push_back ({ k, densities[b] });
+                }
+            }
+
+            /** Band readings in dB after gains, and (if jacobian isn't null) d reading / d gain,
+                bands x bands, row by row. */
+            void read (const std::vector<double>& powers, const std::vector<double>& gains,
+                       std::vector<double>& readings, std::vector<double>* jacobian) const
+            {
+                const auto bands = bandFromBins.size(), bins = binFromBands.size();
+                std::vector<double> after (bins);
+                for (std::size_t k = 0; k < bins; ++k)
+                {
+                    double g = 0.0;
+                    for (const auto& e : binFromBands[k])
+                        g += e.weight * gains[e.index];
+                    after[k] = powers[k] * std::pow (10.0, g / 10.0);
+                }
+
+                readings.assign (bands, 0.0);
+                if (jacobian != nullptr)
+                    jacobian->assign (bands * bands, 0.0);
+
+                for (std::size_t b = 0; b < bands; ++b)
+                {
+                    double density = 0.0;
+                    for (const auto& e : bandFromBins[b])
+                        density += e.weight * after[e.index];
+                    density = std::max (density, 1.0e-30);
+                    readings[b] = 10.0 * std::log10 (density);
+
+                    // d (10 log10 D) / d g_j = sum_k w_bk Q_k dG_k/dg_j / D: the band's power-
+                    // weighted mix of how each of its bins follows each band gain.
+                    if (jacobian != nullptr)
+                        for (const auto& e : bandFromBins[b])
+                            for (const auto& f : binFromBands[e.index])
+                                (*jacobian)[b * bands + f.index] += e.weight * after[e.index] * f.weight / density;
+                }
+            }
+        };
+
+        /** Solves a x = y for a small dense system (Gaussian elimination, partial pivoting).
+            Returns false if a is singular. */
+        bool solveDense (std::vector<double> a, std::vector<double>& x, std::size_t n)
+        {
+            for (std::size_t c = 0; c < n; ++c)
+            {
+                auto pivot = c;
+                for (auto r = c + 1; r < n; ++r)
+                    if (std::abs (a[r * n + c]) > std::abs (a[pivot * n + c]))
+                        pivot = r;
+                if (std::abs (a[pivot * n + c]) < 1.0e-12)
+                    return false;
+                if (pivot != c)
+                {
+                    for (std::size_t k = 0; k < n; ++k)
+                        std::swap (a[c * n + k], a[pivot * n + k]);
+                    std::swap (x[c], x[pivot]);
+                }
+                for (auto r = c + 1; r < n; ++r)
+                {
+                    const auto f = a[r * n + c] / a[c * n + c];
+                    for (auto k = c; k < n; ++k)
+                        a[r * n + k] -= f * a[c * n + k];
+                    x[r] -= f * x[c];
+                }
+            }
+            for (auto c = n; c-- > 0;)
+            {
+                for (auto k = c + 1; k < n; ++k)
+                    x[c] -= a[c * n + k] * x[k];
+                x[c] /= a[c * n + c];
+            }
+            return true;
+        }
+    }
+
+    double curveFloor (const std::vector<double>& dryBinPowers, const std::vector<double>& targetDb,
+                       double sampleRate, double maxBoostDb, double maxCutDb)
+    {
+        BandLayout layout;
+        layout.prepare (sampleRate, analysisFft, {});
+        const CurveModel model (layout);
+        const auto& centres = layout.centresHz();
+        const auto bands = layout.numBands();
+
+        std::vector<double> dryBands, readings, jacobian;
+        model.read (dryBinPowers, std::vector<double> (bands, 0.0), dryBands, nullptr);
+        const auto score = [&] (const std::vector<double>& gains)
+        {
+            model.read (dryBinPowers, gains, readings, nullptr);
+            return targetError (readings, targetDb, centres, &dryBands);
+        };
+
+        // The bands targetError() scores, and those whose median sets the level.
+        std::vector<std::size_t> inRange, scored;
+        std::vector<double> diff;
+        for (std::size_t b = 0; b < bands; ++b)
+            if (inScoredRange (centres[b]))
+            {
+                inRange.push_back (b);
+                diff.push_back (targetDb[b] - dryBands[b]);
+            }
+        const auto dryOffset = median (diff);
+        for (std::size_t i = 0; i < inRange.size(); ++i)
+            if (diff[i] - dryOffset <= 30.0)
+                scored.push_back (inRange[i]);
+        if (scored.empty())
+            return 0.0;
+
+        const auto clampGain = [&] (double g) { return std::clamp (g, -maxCutDb, maxBoostDb); };
+
+        // Bounded Levenberg-Marquardt on the scored bands' deviations, the level offset (the
+        // median) held for each step and every step judged by the real score.
+        const auto search = [&] (std::vector<double> gains)
+        {
+            auto current = score (gains);
+            double lambda = 1.0e-2;
+            for (int iteration = 0; iteration < 400 && lambda < 1.0e8; ++iteration)
+            {
+                model.read (dryBinPowers, gains, readings, &jacobian);
+                std::vector<double> levelDiff;
+                for (const auto b : inRange)
+                    levelDiff.push_back (targetDb[b] - readings[b]);
+                const auto offset = median (levelDiff);
+
+                // Gradient and Gauss-Newton matrix of the sum of squared deviations.
+                std::vector<double> gradient (bands, 0.0), normal (bands * bands, 0.0);
+                for (const auto b : scored)
+                {
+                    const auto e = readings[b] - targetDb[b] + offset;
+                    const auto* row = jacobian.data() + b * bands;
+                    for (std::size_t i = 0; i < bands; ++i)
+                    {
+                        gradient[i] += row[i] * e;
+                        for (std::size_t j = 0; j < bands; ++j)
+                            normal[i * bands + j] += row[i] * row[j];
+                    }
+                }
+
+                // A gain at a limit and pushed past it stays put this step.
+                std::vector<std::size_t> movable;
+                for (std::size_t i = 0; i < bands; ++i)
+                {
+                    const auto atCut = gains[i] <= -maxCutDb + 1.0e-9 && gradient[i] > 0.0;
+                    const auto atBoost = gains[i] >= maxBoostDb - 1.0e-9 && gradient[i] < 0.0;
+                    if (! atCut && ! atBoost)
+                        movable.push_back (i);
+                }
+                if (movable.empty())
+                    break;
+
+                const auto n = movable.size();
+                std::vector<double> a (n * n), step (n);
+                for (std::size_t r = 0; r < n; ++r)
+                {
+                    for (std::size_t c = 0; c < n; ++c)
+                        a[r * n + c] = normal[movable[r] * bands + movable[c]];
+                    a[r * n + r] += lambda * (normal[movable[r] * bands + movable[r]] + 1.0e-6);
+                    step[r] = -gradient[movable[r]];
+                }
+                if (! solveDense (a, step, n))
+                {
+                    lambda *= 4.0;
+                    continue;
+                }
+
+                auto trial = gains;
+                for (std::size_t r = 0; r < n; ++r)
+                    trial[movable[r]] = clampGain (trial[movable[r]] + step[r]);
+                const auto trialScore = score (trial);
+                if (trialScore < current - 1.0e-9)
+                {
+                    gains = trial;
+                    lambda = std::max (lambda / 3.0, 1.0e-7);
+                    current = trialScore;
+                }
+                else
+                {
+                    lambda *= 4.0;
+                }
+            }
+            return current;
+        };
+
+        // Start where reachableFloor() would put each band (its need, the window slid to where
+        // the curve scores best), and from no gains at all; keep the better.
+        std::vector<double> need (bands);
+        for (std::size_t b = 0; b < bands; ++b)
+            need[b] = targetDb[b] - dryBands[b] - dryOffset;
+        std::vector<double> start (bands), bestStart (bands, 0.0);
+        auto bestStartScore = score (bestStart);
+        for (double shift = -40.0; shift <= 40.0; shift += 0.5)
+        {
+            for (std::size_t b = 0; b < bands; ++b)
+                start[b] = clampGain (need[b] + shift);
+            const auto s = score (start);
+            if (s < bestStartScore)
+            {
+                bestStartScore = s;
+                bestStart = start;
+            }
+        }
+
+        return std::min (search (bestStart), search (std::vector<double> (bands, 0.0)));
+    }
+
     double thdPlusNoiseDb (const Signal& signal, double frequency, double sampleRate)
     {
         // Least squares for a cos + b sin + c: the normal equations, 3x3.
@@ -665,7 +956,7 @@ namespace unfurl::measure
             double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0, steadyHalfMean = 0.0, steadyFullMean = 0.0;
             double longHalfMean = 0.0, longFullMean = 0.0, bothFullMean = 0.0;
             double profileDryMean = 0.0, profileHalfMean = 0.0, profileFullMean = 0.0, profileLongFullMean = 0.0;
-            double floorMean = 0.0;
+            double floorMean = 0.0, curveFloorMean = 0.0;
             double reachBothFullMean = 0.0, reachLongHalfMean = 0.0, reachLongFullMean = 0.0, profileReachLongFullMean = 0.0;
             double fitHalfMean = 0.0, fitFullMean = 0.0, profileFitFullMean = 0.0;
             double cleanHalfMean = 0.0, cleanFullMean = 0.0, cleanFitFullMean = 0.0;
@@ -767,6 +1058,9 @@ namespace unfurl::measure
                 const auto floor = floorOf (dryBands, target);
                 floorMean += floor;
                 add (std::string ("target.") + s.id + ".floor", std::string ("Least target error any band gains within Unfurl's limits could leave, ") + s.name, floor, "dB RMS");
+                const auto curve = curveFloor (longTermBinPowers (s.signal, rate, settle), target, rate, GainComputer::maxBoostDb, GainComputer::maxCutDb);
+                curveFloorMean += curve;
+                add (std::string ("target.") + s.id + ".curvefloor", std::string ("Least target error found for fixed band gains applied as Unfurl's curve between band centres, within its limits, ") + s.name, curve, "dB RMS");
 
                 // With the source's own profile chosen, scored against that profile (sources
                 // without one repeat the Universal figures).
@@ -892,6 +1186,10 @@ namespace unfurl::measure
             add ("target.mean.reduction50.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 50%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (1.0 - fitHalfMean / dryMean), "%");
             add ("target.mean.reduction100.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (1.0 - fitFullMean / dryMean), "%");
             add ("target.mean.reachable100.longterm.fullreach.precise.bandfit", "Share of the reachable target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (dryMean - fitFullMean) / (dryMean - floorMean), "%");
+            add ("target.mean.curvefloor", "Least target error found for fixed band gains applied as Unfurl's curve, within its limits, corpus mean", curveFloorMean / n, "dB RMS");
+            add ("target.mean.curvereachable100", "Share of the target error the curve can reach (unprocessed less curve floor) removed at Amount 100% (corpus mean)", 100.0 * (dryMean - fullMean) / (dryMean - curveFloorMean), "%");
+            add ("target.mean.curvereachable100.longterm.fullreach.precise.bandfit", "Share of the target error the curve can reach removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (dryMean - fitFullMean) / (dryMean - curveFloorMean), "%");
+            add ("target.mean.curvereachable100.longterm.fullreach.precise.bandfit.clean", "Share of the target error the curve can reach removed at Amount 100%, Long-term match, Full reach, Precise, Band fit and Clean (corpus mean)", 100.0 * (dryMean - cleanFitFullMean) / (dryMean - curveFloorMean), "%");
             add ("target.mean.reduction100.profile.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 100%, each source with its own profile, Long-term match, Full reach, Precise and Band fit (corpus mean)", 100.0 * (1.0 - profileFitFullMean / profileDryMean), "%");
             add ("target.mean.reduction100.steady.longterm", "Share of the target error removed at Amount 100%, Steady level and Long-term match (corpus mean)", 100.0 * (1.0 - bothFullMean / dryMean), "%");
         }
@@ -908,7 +1206,7 @@ namespace unfurl::measure
             pairs.push_back ({ "bass", "bass to the mix", corpus::bass (rate, seconds), mixReference });
             pairs.push_back ({ "mix", "mix to the vocal", corpus::mix (rate, seconds), corpus::vocal (rate, seconds) });
 
-            double dryMean = 0.0, fullMean = 0.0, reachMean = 0.0, floorMean = 0.0, fineMean = 0.0, fitMean = 0.0;
+            double dryMean = 0.0, fullMean = 0.0, reachMean = 0.0, floorMean = 0.0, fineMean = 0.0, fitMean = 0.0, curveFloorMean = 0.0;
             for (auto& pr : pairs)
             {
                 const auto curve = captureCurve (pr.reference, rate);
@@ -945,6 +1243,9 @@ namespace unfurl::measure
                 add (std::string ("capture.") + pr.id + ".amount100", std::string ("Error against the captured reference, ") + pr.name + ", Captured target, Amount 100%", full, "dB RMS");
                 add (std::string ("capture.") + pr.id + ".amount100.longterm.fullreach", std::string ("Error against the captured reference, ") + pr.name + ", Captured target, Amount 100%, Long-term match and Full reach", reach, "dB RMS");
                 add (std::string ("capture.") + pr.id + ".floor", std::string ("Least error against the reference any band gains within Unfurl's limits could leave, ") + pr.name, floor, "dB RMS");
+                const auto curveLeft = curveFloor (longTermBinPowers (pr.source, rate, settle), referenceBands, rate, GainComputer::maxBoostDb, GainComputer::maxCutDb);
+                curveFloorMean += curveLeft;
+                add (std::string ("capture.") + pr.id + ".curvefloor", std::string ("Least error against the reference found for fixed band gains applied as Unfurl's curve, within its limits, ") + pr.name, curveLeft, "dB RMS");
             }
 
             const auto n = static_cast<double> (pairs.size());
@@ -956,6 +1257,8 @@ namespace unfurl::measure
             add ("capture.mean.reduction100.longterm.fullreach.precise", "Share of the error against the reference removed at Amount 100%, Long-term match, Full reach and Precise (mean of the pairs)", 100.0 * (1.0 - fineMean / dryMean), "%");
             add ("capture.mean.reduction100.longterm.fullreach.precise.bandfit", "Share of the error against the reference removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (mean of the pairs)", 100.0 * (1.0 - fitMean / dryMean), "%");
             add ("capture.mean.reachable100.longterm.fullreach.precise.bandfit", "Share of the reachable error against the reference removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (mean of the pairs)", 100.0 * (dryMean - fitMean) / (dryMean - floorMean), "%");
+            add ("capture.mean.curvefloor", "Least error against the reference found for fixed band gains applied as Unfurl's curve, within its limits, mean of the pairs", curveFloorMean / n, "dB RMS");
+            add ("capture.mean.curvereachable100.longterm.fullreach.precise.bandfit", "Share of the error against the reference the curve can reach removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (mean of the pairs)", 100.0 * (dryMean - fitMean) / (dryMean - curveFloorMean), "%");
             add ("capture.mean.reachable100.longterm.fullreach.precise", "Share of the reachable error against the reference removed at Amount 100%, Long-term match, Full reach and Precise (mean of the pairs)", 100.0 * (dryMean - fineMean) / (dryMean - floorMean), "%");
 
             // The same, the reference captured from the sidechain while the source plays
@@ -1041,7 +1344,7 @@ namespace unfurl::measure
             const Real reals[] { { "vocal", "real vocal", "real_vocal.wav" }, { "drums", "real drums", "real_drums.wav" },
                                  { "bass", "real bass", "real_bass.wav" }, { "mix", "real mix", "real_mix.wav" } };
 
-            double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0, longFullMean = 0.0, allFullMean = 0.0, allHalfMean = 0.0, floorMean = 0.0;
+            double dryMean = 0.0, halfMean = 0.0, fullMean = 0.0, longFullMean = 0.0, allFullMean = 0.0, allHalfMean = 0.0, floorMean = 0.0, curveFloorMean = 0.0;
             std::size_t found = 0;
 
             for (const auto& r : reals)
@@ -1081,6 +1384,9 @@ namespace unfurl::measure
                 add (id + ".amount50.longterm.fullreach.precise.bandfit", name + ", Amount 50%, Long-term match, Full reach, Precise and Band fit", allHalf, "dB RMS");
                 add (id + ".amount100.longterm.fullreach.precise.bandfit", name + ", Amount 100%, Long-term match, Full reach, Precise and Band fit", allFull, "dB RMS");
                 add (id + ".floor", std::string ("Least target error any band gains within Unfurl's limits could leave, ") + r.name, floor, "dB RMS");
+                const auto curve = curveFloor (longTermBinPowers (looped, rate, skip), target, rate, GainComputer::maxBoostDb, GainComputer::maxCutDb);
+                curveFloorMean += curve;
+                add (id + ".curvefloor", std::string ("Least target error found for fixed band gains applied as Unfurl's curve, within its limits, ") + r.name, curve, "dB RMS");
 
                 dryMean += dry; halfMean += half; fullMean += full; longFullMean += longFull;
                 allFullMean += allFull; allHalfMean += allHalf; floorMean += floor;
@@ -1189,6 +1495,8 @@ namespace unfurl::measure
                 add ("target.real.mean.reduction100.longterm.fullreach.precise.bandfit", "Share of the target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (real recordings mean)", 100.0 * (1.0 - allFullMean / dryMean), "%");
                 add ("target.real.mean.reachable100", "Share of the reachable target error removed at Amount 100% (real recordings mean)", 100.0 * (dryMean - fullMean) / (dryMean - floorMean), "%");
                 add ("target.real.mean.reachable100.longterm.fullreach.precise.bandfit", "Share of the reachable target error removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (real recordings mean)", 100.0 * (dryMean - allFullMean) / (dryMean - floorMean), "%");
+                add ("target.real.mean.curvefloor", "Least target error found for fixed band gains applied as Unfurl's curve, within its limits, real recordings mean", curveFloorMean / n, "dB RMS");
+                add ("target.real.mean.curvereachable100.longterm.fullreach.precise.bandfit", "Share of the target error the curve can reach removed at Amount 100%, Long-term match, Full reach, Precise and Band fit (real recordings mean)", 100.0 * (dryMean - allFullMean) / (dryMean - curveFloorMean), "%");
             }
         }
 

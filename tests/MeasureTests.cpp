@@ -1,3 +1,4 @@
+#include "ProgrammeMaterial.h"
 #include "TestHelpers.h"
 
 #include <CompareCore.h>
@@ -73,6 +74,41 @@ TEST_CASE ("The reachable floor is zero within the gain limits and counts only w
     CHECK (floor > 0.1);
     CHECK (floor < ms::targetError (dry, target, centres));
     CHECK (ms::reachableFloor (dry, target, centres, 30.0, 30.0) < 0.01);
+}
+
+TEST_CASE ("The long-term bin spectrum reads as the long-term bands do", "[measure]")
+{
+    const auto vocal = testing::programme::vocal (rate, 4.0);
+    const auto bands = ms::longTermBands (vocal, rate, 1.0);
+    const auto bins = ms::longTermBinPowers (vocal, rate, 1.0);
+    const auto read = ms::bandsAfterGains (bins, std::vector<double> (bands.size(), 0.0), rate);
+    REQUIRE (read.size() == bands.size());
+    for (std::size_t b = 0; b < bands.size(); ++b)
+        CHECK_THAT (read[b], WithinAbs (bands[b], 0.01));
+}
+
+TEST_CASE ("The curve floor: no lower than the band floor, zero where the curve can reach", "[measure]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto target = ms::targetBands (rate);
+    const auto vocal = testing::programme::vocal (rate, 4.0);
+    const auto bins = ms::longTermBinPowers (vocal, rate, 1.0);
+    const auto dry = ms::bandsAfterGains (bins, std::vector<double> (centres.size(), 0.0), rate);
+
+    // Every band reading moves by a mix of gains within the limits, so the curve can never do
+    // better than bands set one by one; and the search must improve on doing nothing.
+    const auto bandFloor = ms::reachableFloor (dry, target, centres, 9.0, 12.0);
+    const auto curve = ms::curveFloor (bins, target, rate, 9.0, 12.0);
+    CHECK (curve >= bandFloor - 0.01);
+    CHECK (curve < ms::targetError (dry, target, centres, &dry));
+
+    // A target that is the dry spectrum through some gains within the limits is reachable
+    // exactly, however its readings follow the neighbours' gains.
+    std::vector<double> gains (centres.size());
+    for (std::size_t b = 0; b < gains.size(); ++b)
+        gains[b] = (b % 4 == 0) ? 8.0 : (b % 4 == 2 ? -10.0 : 0.0);
+    const auto reachable = ms::bandsAfterGains (bins, gains, rate);
+    CHECK (ms::curveFloor (bins, reachable, rate, 9.0, 12.0) < 0.05);
 }
 
 TEST_CASE ("THD+N reads a known distortion", "[measure]")
