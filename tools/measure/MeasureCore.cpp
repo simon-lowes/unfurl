@@ -973,6 +973,22 @@ namespace unfurl::measure
         fast.speed = Speed::fast;
         settings.push_back ({ "fast", "the defaults with Speed Fast", fast });
 
+        // Fast as a new instance plays it, and with Steady alone, to tell whether Fast's
+        // score comes from its own times or from the level offset Steady holds still.
+        auto fastNew = newInstance (0.5f);
+        fastNew.speed = Speed::fast;
+        settings.push_back ({ "fastnewinstance", "a new instance's settings with Speed Fast", fastNew });
+
+        // Fast nudged slower with Speed fine at -33% (its times x1.41: 85 ms attack, 255 ms
+        // release, still a third of Medium's), the existing control for a gentler Fast.
+        auto fastFine = fastNew;
+        fastFine.speedFine = -1.0f / 3.0f;
+        settings.push_back ({ "fastfine", "a new instance's settings with Speed Fast and Fine -33%", fastFine });
+
+        auto fastSteady = fast;
+        fastSteady.steadyLevel = true;
+        settings.push_back ({ "faststeady", "the defaults with Speed Fast and Steady", fastSteady });
+
         settings.push_back ({ "lowlat", "the defaults in Low latency", defaults (Quality::lowLatency) });
         settings.push_back ({ "high", "the defaults in High", defaults (Quality::high) });
 

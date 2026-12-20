@@ -849,6 +849,34 @@ TEST_CASE ("The perceptual renders start from the defaults old sessions play wit
     CHECK (fresh->parameters.preciseMatch);
     CHECK (fresh->parameters.bandFit);
     CHECK (fresh->parameters.clean);
+
+    // Fast is rendered as old sessions, a new instance and a new instance nudged slower play it.
+    const auto find = [&] (const char* id)
+    {
+        const auto it = std::find_if (settings.begin(), settings.end(), [id] (const auto& s) { return s.id == id; });
+        REQUIRE (it != settings.end());
+        return it->parameters;
+    };
+    const auto fastNew = find ("fastnewinstance");
+    CHECK (fastNew.speed == unfurl::Speed::fast);
+    CHECK (fastNew.steadyLevel);
+    CHECK (fastNew.longTermMatch);
+    CHECK (fastNew.clean);
+    CHECK (fastNew.speedFine == 0.0f);
+
+    const auto fastFine = find ("fastfine");
+    CHECK (fastFine.speed == unfurl::Speed::fast);
+    CHECK (fastFine.longTermMatch);
+    CHECK (fastFine.speedFine < 0.0f);
+    const auto times = unfurl::analysisTimes (fastFine.speed, fastFine.speedFine);
+    const auto medium = unfurl::analysisTimes (unfurl::Speed::medium, 0.0f);
+    CHECK (times.releaseSeconds > unfurl::analysisTimes (unfurl::Speed::fast, 0.0f).releaseSeconds);
+    CHECK (times.releaseSeconds < medium.releaseSeconds);
+
+    const auto fastSteady = find ("faststeady");
+    CHECK (fastSteady.speed == unfurl::Speed::fast);
+    CHECK (fastSteady.steadyLevel);
+    CHECK (! fastSteady.longTermMatch);
 }
 
 TEST_CASE ("The real recordings are present, 12 s at 48 kHz and not silent", "[measure]")
