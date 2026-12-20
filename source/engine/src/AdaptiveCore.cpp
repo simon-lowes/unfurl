@@ -121,7 +121,7 @@ namespace unfurl
         longTerm.setFocusWeights (focus.data());
     }
 
-    void AdaptiveCore::update() noexcept
+    void AdaptiveCore::updateBands() noexcept
     {
         analysis.finish (frameDb.data());
         const auto analysed = follower.process (frameDb.data());
@@ -175,7 +175,34 @@ namespace unfurl
 
         for (std::size_t b = 0; b < combinedDb.size(); ++b)
             combinedDb[b] = balance[b] + reduction[b] * focus[b];
+    }
 
+    void AdaptiveCore::link (AdaptiveCore& a, AdaptiveCore& b, float amount) noexcept
+    {
+        amount = std::clamp (amount, 0.0f, 1.0f);
+        if (amount <= 0.0f || a.combinedDb.size() != b.combinedDb.size())
+            return;
+
+        // Each moves the amount of the way to the mean; at 1 both are the mean exactly.
+        for (std::size_t k = 0; k < a.combinedDb.size(); ++k)
+        {
+            const auto x = a.combinedDb[k], y = b.combinedDb[k];
+            const auto mean = 0.5f * (x + y);
+
+            if (amount >= 1.0f)
+            {
+                a.combinedDb[k] = b.combinedDb[k] = mean;
+            }
+            else
+            {
+                a.combinedDb[k] = x + amount * (mean - x);
+                b.combinedDb[k] = y + amount * (mean - y);
+            }
+        }
+    }
+
+    void AdaptiveCore::updateBins() noexcept
+    {
         if (! binGainsWanted)
             return;
 

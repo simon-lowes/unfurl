@@ -30,6 +30,19 @@ namespace unfurl
         addChoice (speed, speedLabel, ids::speed, "Speed", speedAttachment);
         addChoice (quality, qualityLabel, ids::quality, "Quality", qualityAttachment);
         addChoice (stereo, stereoLabel, ids::stereo, "Stereo", stereoAttachment);
+        // Stereo link sits beside the Stereo choice, not in the row of knobs.
+        addKnob (ids::stereoLink, "Link");
+        knobOrder.pop_back();
+        {
+            auto& link = knob (ids::stereoLink)->slider;
+            link.setSliderStyle (juce::Slider::LinearBar);
+            link.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 0, 0);
+            link.setTooltip ("Left/Right and Mid/Side: how far the two channels share their EQ. 0 %: each its own (as before); "
+                             "100 %: the same EQ on both, so the image can't lean. Linked, Mid only and Side only ignore it.");
+        }
+        stereoDisplay = std::make_unique<juce::ParameterAttachment> (*processor.state().getParameter (ids::stereo),
+                                                                     [this] (float mode) { updateLinkEnabled (juce::roundToInt (mode)); });
+        stereoDisplay->sendInitialUpdate();
         // The Target menu shows the Target choice and the Drums target switch as one list:
         // Drums is a separate parameter so the Target parameter's steps stay as they were.
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processor.state().getParameter (ids::targetProfile)))
@@ -189,6 +202,18 @@ namespace unfurl
         addAndMakeVisible (k->label);
         knobOrder.push_back (id);
         knobs[id] = std::move (k);
+    }
+
+    void UnfurlEditor::updateLinkEnabled (int mode)
+    {
+        // Link means something only while the two channels are analysed apart.
+        const auto apart = mode == static_cast<int> (StereoMode::leftRight) || mode == static_cast<int> (StereoMode::midSide);
+        if (auto* link = knob (ids::stereoLink))
+        {
+            link->slider.setEnabled (apart);
+            link->label.setEnabled (apart);
+            link->label.setAlpha (apart ? 1.0f : 0.5f);
+        }
     }
 
     void UnfurlEditor::addChoice (juce::ComboBox& box, juce::Label& label, const char* id, const juce::String& name,
@@ -565,7 +590,17 @@ namespace unfurl
         };
 
         placeChoice (topRow.removeFromLeft (116), quality, qualityLabel);
-        placeChoice (topRow, stereo, stereoLabel);
+        {
+            // Stereo, with Link to its right.
+            auto cell = topRow.reduced (4, 4);
+            auto linkCell = cell.removeFromRight (50);
+            cell.removeFromRight (4);
+            stereoLabel.setBounds (cell.removeFromTop (16));
+            stereo.setBounds (cell.removeFromTop (26));
+            auto* link = knob (ids::stereoLink);
+            link->label.setBounds (linkCell.removeFromTop (16));
+            link->slider.setBounds (linkCell.removeFromTop (26));
+        }
         placeChoice (bottomRow.removeFromLeft (116), speed, speedLabel);
 
         // The switches two by two: what you hear with (Auto gain, Delta) above how it works

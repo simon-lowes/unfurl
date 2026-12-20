@@ -65,8 +65,23 @@ namespace unfurl
         void beginFrame() noexcept { analysis.clear(); }
         void addSpectrum (const float* spectrum, float weight) noexcept { analysis.addSpectrum (spectrum, weight); }
 
-        /** Finishes the frame: measures it, follows the levels and recomputes the gains. */
-        void update() noexcept;
+        /** Finishes the frame: measures it, follows the levels and recomputes the gains.
+            The same as updateBands() then updateBins(). */
+        void update() noexcept { updateBands(); updateBins(); }
+
+        /** The first half of update(): the band gains (bandGainsDb()), not yet the per-bin
+            gains. Between the two halves link() may pull two cores' band gains together. */
+        void updateBands() noexcept;
+
+        /** The second half of update(): the per-bin gains from the band gains (when wanted). */
+        void updateBins() noexcept;
+
+        /** Stereo link: moves each core's applied band gains (bandGainsDb()) the given share
+            of the way to the two cores' mean, in dB: 0 leaves both as they are (nothing is
+            touched), 1 gives both the mean. Call between updateBands() and updateBins(). Only
+            the gains applied change; what each core measures and learns (levels, the long-term
+            trim) stays its own. */
+        static void link (AdaptiveCore& a, AdaptiveCore& b, float amount) noexcept;
 
         const BandLayout& layout() const noexcept { return bands; }
         const TargetCurve& targetCurve() const noexcept { return target; }
