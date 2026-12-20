@@ -295,3 +295,121 @@ TEST_CASE ("Delta plus dry nulls against the output", "[delta]")
         REQUIRE (peak < 1.0e-5);
     }
 }
+
+namespace
+{
+    /** Renders a bumped left and a plain right through L/R (or M/S) at a link amount and
+        returns the largest band-gain difference between the two channels' cores, over the
+        frames of the last two seconds. */
+    float largestChannelDifference (unfurl::Quality quality, unfurl::StereoMode mode, float link)
+    {
+        unfurl::ToneShaper shaper;
+        shaper.prepare (rate, 512, 2);
+        auto p = params (mode);
+        p.quality = quality;
+        p.stereoLink = link;
+        shaper.setParameters (p);
+        shaper.reset();
+
+        auto left = withPeak (testing::pinkNoise (static_cast<std::size_t> (rate * 4), 1, 0.25f), 1000.0, 7.0);
+        auto right = withPeak (testing::pinkNoise (left.size(), 2, 0.25f), 4000.0, -6.0);
+
+        float largest = 0.0f;
+        for (std::size_t i = 0; i < left.size(); i += 512)
+        {
+            float* ch[] = { left.data() + i, right.data() + i };
+            shaper.process (ch, 2, static_cast<int> (std::min<std::size_t> (512, left.size() - i)));
+
+            if (i < left.size() / 2)
+                continue;
+
+            const auto& a = shaper.activePath().core (0).bandGainsDb();
+            const auto& b = shaper.activePath().core (1).bandGainsDb();
+            for (std::size_t k = 0; k < a.size(); ++k)
+                largest = std::max (largest, std::abs (a[k] - b[k]));
+        }
+        return largest;
+    }
+}
+
+TEST_CASE ("Stereo link pulls the two channels' gains together", "[stereo][link]")
+{
+    const auto quality = GENERATE (unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high);
+    const auto mode = GENERATE (unfurl::StereoMode::leftRight, unfurl::StereoMode::midSide);
+    INFO ("quality " << static_cast<int> (quality) << ", mode " << static_cast<int> (mode));
+
+    const auto apart = largestChannelDifference (quality, mode, 0.0f);
+    REQUIRE (apart > 1.5f);   // the bumps make the channels want different gains
+
+    // Each core's own gains don't depend on the link (it analyses the input, not the
+    // output), so a link of a share leaves that share less of the difference.
+    REQUIRE_THAT (largestChannelDifference (quality, mode, 0.5f), WithinAbs (0.5 * apart, 1.0e-3));
+    REQUIRE_THAT (largestChannelDifference (quality, mode, 0.75f), WithinAbs (0.25 * apart, 1.0e-3));
+    REQUIRE (largestChannelDifference (quality, mode, 1.0f) == 0.0f);
+}
+
+TEST_CASE ("Stereo link at 100 % gives both channels the same EQ", "[stereo][link]")
+{
+    const auto quality = GENERATE (unfurl::Quality::lowLatency, unfurl::Quality::normal, unfurl::Quality::high);
+    INFO ("quality " << static_cast<int> (quality));
+
+    unfurl::ToneShaper shaper;
+    shaper.prepare (rate, 512, 2);
+    auto p = params (unfurl::StereoMode::leftRight);
+    p.quality = quality;
+    p.stereoLink = 1.0f;
+    shaper.setParameters (p);
+    shaper.reset();
+
+    // Different balances, so unlinked the two would get different gains.
+    auto left = withPeak (testing::pinkNoise (static_cast<std::size_t> (rate * 3), 5, 0.25f), 1500.0, 8.0);
+    auto right = withPeak (testing::pinkNoise (left.size(), 6, 0.25f), 300.0, -8.0);
+    const auto dryLeft = left, dryRight = right;
+    renderStereo (shaper, left, right);
+
+    // The left on both channels, the right 6 dB down: with the same gains on both (an exact
+    // halving commutes with every step), the right comes out exactly half the left.
+    unfurl::ToneShaper same;
+    same.prepare (rate, 512, 2);
+    same.setParameters (p);
+    same.reset();
+    auto a = dryLeft, b = dryRight;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        b[i] = 0.5f * a[i];
+    renderStereo (same, a, b);
+
+    double worst = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        worst = std::max (worst, static_cast<double> (std::abs (b[i] - 0.5f * a[i])));
+    REQUIRE (worst < 1.0e-6);
+
+    // And the bumped pair did get one EQ: its gains are the same on both channels.
+    const auto& g0 = shaper.activePath().core (0).bandGainsDb();
+    const auto& g1 = shaper.activePath().core (1).bandGainsDb();
+    REQUIRE (std::equal (g0.begin(), g0.end(), g1.begin()));
+}
+
+TEST_CASE ("Stereo link changes nothing where the channels aren't analysed apart", "[stereo][link]")
+{
+    const auto quality = GENERATE (unfurl::Quality::lowLatency, unfurl::Quality::normal);
+    const auto mode = GENERATE (unfurl::StereoMode::linked, unfurl::StereoMode::midOnly, unfurl::StereoMode::sideOnly);
+    INFO ("quality " << static_cast<int> (quality) << ", mode " << static_cast<int> (mode));
+
+    const auto render = [&] (float link)
+    {
+        unfurl::ToneShaper shaper;
+        shaper.prepare (rate, 512, 2);
+        auto p = params (mode);
+        p.quality = quality;
+        p.stereoLink = link;
+        shaper.setParameters (p);
+        shaper.reset();
+        auto left = withPeak (testing::pinkNoise (static_cast<std::size_t> (rate * 2), 7, 0.25f), 1000.0, 7.0);
+        auto right = testing::pinkNoise (left.size(), 8, 0.25f);
+        renderStereo (shaper, left, right);
+        left.insert (left.end(), right.begin(), right.end());
+        return left;
+    };
+
+    REQUIRE (render (0.0f) == render (1.0f));
+}

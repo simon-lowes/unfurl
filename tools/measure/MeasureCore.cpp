@@ -1477,6 +1477,68 @@ namespace unfurl::measure
             }
         }
 
+        // 1d. Stereo link: a vocal panned hard left over a centred mix, through Left/Right and
+        //     Mid/Side at Amount 100%. Unlinked, each channel gets its own EQ; the RMS over
+        //     40 Hz to 16 kHz of the difference between the two channels' long-term EQ (output
+        //     less input per band, left against right, or mid against side) is how far the
+        //     image leans (L/R) or the width changes with frequency (M/S). Link pulls it to 0.
+        {
+            const auto length = quick ? 6.0 : 12.0;
+            const auto mixSignal = corpus::mix (rate, length);
+            const auto vocalSignal = corpus::vocal (rate, length);
+            Channels input { mixSignal, mixSignal };
+            for (std::size_t i = 0; i < mixSignal.size(); ++i)
+                input[0][i] += vocalSignal[i];
+
+            const auto centres = bandCentres (rate);
+            const auto settle = length / 3.0;
+            const auto encode = [] (const Channels& c, bool midSide)
+            {
+                if (! midSide)
+                    return c;
+                Channels ms { c[0], c[1] };
+                for (std::size_t i = 0; i < c[0].size(); ++i)
+                {
+                    ms[0][i] = 0.5f * (c[0][i] + c[1][i]);
+                    ms[1][i] = 0.5f * (c[0][i] - c[1][i]);
+                }
+                return ms;
+            };
+
+            for (const auto midSide : { false, true })
+            {
+                const auto dry = encode (input, midSide);
+                const auto dryA = longTermBands (dry[0], rate, settle), dryB = longTermBands (dry[1], rate, settle);
+
+                for (const auto link : { 0.0f, 0.5f, 1.0f })
+                {
+                    auto p = defaults();
+                    p.amount = 1.0f;
+                    p.stereo = midSide ? StereoMode::midSide : StereoMode::leftRight;
+                    p.stereoLink = link;
+                    const auto wet = encode (render (input, rate, p), midSide);
+                    const auto wetA = longTermBands (wet[0], rate, settle), wetB = longTermBands (wet[1], rate, settle);
+
+                    double sum = 0.0;
+                    std::size_t n = 0;
+                    for (std::size_t b = 0; b < centres.size(); ++b)
+                    {
+                        if (centres[b] < 40.0f || centres[b] > 16000.0f)
+                            continue;
+                        const auto d = (wetA[b] - dryA[b]) - (wetB[b] - dryB[b]);
+                        sum += d * d;
+                        ++n;
+                    }
+
+                    const auto pct = std::to_string (std::lround (link * 100.0f));
+                    add (std::string ("stereo.eqdiff.") + (midSide ? "ms" : "lr") + ".link" + pct,
+                         std::string ("Difference between the two channels' long-term EQ, vocal panned left over a mix, ")
+                             + (midSide ? "Mid/Side" : "Left/Right") + ", Amount 100%, Link " + pct + "%",
+                         n > 0 ? std::sqrt (sum / static_cast<double> (n)) : 0.0, "dB RMS");
+                }
+            }
+        }
+
         // 1c. Sidechain: with a key, the gains are the key's (as if it were the input), the
         // audio shaped is the input, and a key with the switch off changes nothing.
         {

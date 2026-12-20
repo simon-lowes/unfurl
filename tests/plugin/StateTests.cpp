@@ -103,6 +103,7 @@ TEST_CASE ("Sessions missing newer parameters load them as the plug-in played be
     p.state().getParameter (unfurl::ids::bandFit)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::clean)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::drumsTarget)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::stereoLink)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -123,6 +124,7 @@ TEST_CASE ("Sessions missing newer parameters load them as the plug-in played be
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::bandFit)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::clean)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::drumsTarget)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::stereoLink)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_FALSE (p.hasCapturedTarget());
 }
 
@@ -301,6 +303,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::bandFit, 0.0f },            // off: how Long-term match played before it
         { unfurl::ids::clean, 0.0f },              // off: how Normal and High applied their gains before it
         { unfurl::ids::drumsTarget, 0.0f },        // off: the Target choice, as the first beta had
+        { unfurl::ids::stereoLink, 0.0f },         // 0 %: each channel's gains its own, as the first beta had
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -363,6 +366,8 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE_FALSE (engineAfter (unfurl::ids::bandFit, 0.0f).bandFit);
     REQUIRE (engineAfter (unfurl::ids::clean, 1.0f).clean);
     REQUIRE_FALSE (engineAfter (unfurl::ids::clean, 0.0f).clean);
+    REQUIRE_THAT (engineAfter (unfurl::ids::stereoLink, 0.4f).stereoLink, WithinAbs (0.4, 1.0e-6));
+    REQUIRE_THAT (engineAfter (unfurl::ids::stereoLink, 0.0f).stereoLink, WithinAbs (0.0, 1.0e-6));
     REQUIRE (engineAfter (unfurl::ids::sidechain, 1.0f).sidechain);
     REQUIRE_FALSE (engineAfter (unfurl::ids::sidechain, 0.0f).sidechain);
     REQUIRE (engineAfter (unfurl::ids::phase, 0.0f).phase == unfurl::Phase::linear);

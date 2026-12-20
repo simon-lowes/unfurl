@@ -39,6 +39,13 @@ namespace unfurl
         void setLinked (bool shouldLink) noexcept { linked = shouldLink; }
         bool isLinked() const noexcept { return linked; }
 
+        /** Stereo link, for channels analysed apart (not linked): 0 (the default, as before)
+            leaves each channel's gains its own; 1 gives both the mean of the two, in dB; in
+            between, each moves that share of the way to it (AdaptiveCore::link()). Linked
+            channels and one channel are unaffected. */
+        void setStereoLink (float amount) noexcept { stereoLink = amount; }
+        float stereoLinkAmount() const noexcept { return stereoLink; }
+
         void setTimes (AnalysisTimes times) noexcept { for (auto& c : cores) c.setTimes (times); }
         void setAmount (float amount) noexcept { for (auto& c : cores) c.setAmount (amount); }
         void setHandles (const TargetHandles& handles) noexcept { for (auto& c : cores) c.setHandles (handles); }
@@ -64,8 +71,23 @@ namespace unfurl
         AdaptiveCore& coreFor (std::size_t ch) noexcept { return cores[linked ? 0 : ch]; }
         std::size_t numGroups (std::size_t numChannels) const noexcept { return linked ? 1 : numChannels; }
 
+        /** Finishes the frame in each group's core (AdaptiveCore::update()), with the stereo
+            link applied between its two halves when two groups are analysed apart. */
+        void updateCores (std::size_t groups) noexcept
+        {
+            for (std::size_t g = 0; g < groups; ++g)
+                cores[g].updateBands();
+
+            if (groups == 2 && stereoLink > 0.0f)
+                AdaptiveCore::link (cores[0], cores[1], stereoLink);
+
+            for (std::size_t g = 0; g < groups; ++g)
+                cores[g].updateBins();
+        }
+
         std::array<AdaptiveCore, maxChannels> cores;
         std::size_t frameCount = 0;
         bool linked = true;
+        float stereoLink = 0.0f;
     };
 } // namespace unfurl

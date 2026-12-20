@@ -179,13 +179,11 @@ namespace unfurl
             fft->forward (windowed.data(), spectrum[ch].data());
         }
 
-        for (std::size_t g = 0; g < groups; ++g)
-        {
-            cores[g].update();
+        updateCores (groups);
 
-            if (minimumPhase)
+        if (minimumPhase)
+            for (std::size_t g = 0; g < groups; ++g)
                 makeMinimumPhase (cores[g].binGainsInDb(), complexGains[g]);
-        }
 
         // Square-root Hann twice is Hann, which overlap-adds to 2 at this hop.
         constexpr float overlapGain = 0.5f;
@@ -260,11 +258,10 @@ namespace unfurl
             coreFor (ch).addSpectrum (analysisSpectrum.data(), analysisWeight);
         }
 
+        updateCores (groups);
+
         for (std::size_t g = 0; g < groups; ++g)
-        {
-            cores[g].update();
             prepareCleanFilter (g);
-        }
 
         ++frameCount;
     }

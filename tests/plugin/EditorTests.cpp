@@ -103,6 +103,30 @@ TEST_CASE ("Every knob drives its parameter", "[editor]")
     }
 }
 
+TEST_CASE ("Link sits by Stereo, drives Stereo link and is live only for Left/Right and Mid/Side", "[editor][link]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+
+    auto* link = editor.knob (unfurl::ids::stereoLink);
+    REQUIRE (link != nullptr);
+    REQUIRE_THAT (value (processor, unfurl::ids::stereoLink), WithinAbs (0.0, 1.0e-6));
+
+    link->slider.setValue (0.6, juce::sendNotificationSync);
+    REQUIRE_THAT (value (processor, unfurl::ids::stereoLink), WithinAbs (0.6, 1.0e-3));
+
+    // Linked (a new instance's mode) has no use for it.
+    REQUIRE_FALSE (link->slider.isEnabled());
+
+    auto* stereo = processor.state().getParameter (unfurl::ids::stereo);
+    for (const auto& [mode, live] : { std::pair { 1, true }, std::pair { 2, true }, std::pair { 3, false }, std::pair { 4, false }, std::pair { 0, false } })
+    {
+        stereo->setValueNotifyingHost (stereo->convertTo0to1 (static_cast<float> (mode)));
+        INFO ("mode " << mode);
+        REQUIRE (link->slider.isEnabled() == live);
+    }
+}
+
 TEST_CASE ("The Steady switch drives its parameter and starts on", "[editor][steady]")
 {
     unfurl::UnfurlProcessor processor;

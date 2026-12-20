@@ -50,6 +50,7 @@ namespace unfurl
         float colour = 0.0f;          // 0 (off) to 1
         Quality quality = Quality::normal;
         StereoMode stereo = StereoMode::linked;
+        float stereoLink = 0.0f;      // Left/Right and Mid/Side: 0 each channel's gains its own (as before), 1 the same gains on both
         float focusLowHz = 20.0f;     // the range Unfurl works in
         float focusHighHz = 20000.0f;
         float mix = 1.0f;             // 0 (dry) to 1 (wet)

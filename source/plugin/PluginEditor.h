@@ -81,6 +81,7 @@ namespace unfurl
     private:
         void timerCallback() override;
         void addKnob (const char* id, const juce::String& name);
+        void updateLinkEnabled (int stereoMode);
         void addChoice (juce::ComboBox& box, juce::Label& label, const char* id, const juce::String& name,
                         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& attachment);
         void choosePreset (int itemId);
@@ -106,6 +107,7 @@ namespace unfurl
         static constexpr int drumsTargetItem = 100;
         void chooseTarget (int itemId);
         std::unique_ptr<juce::ParameterAttachment> longTermDisplay;   // Long-term sets four parameters (setLongTerm)
+        std::unique_ptr<juce::ParameterAttachment> stereoDisplay; // greys Link out where it does nothing
         juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, bandFit { "Fit" }, sidechain { "Sidechain" }, clean { "Clean" };
         juce::TextButton capture { "Capture" }, captured { "Captured" }, captureFile { "File" };   // before the attachments, which must go first
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment;

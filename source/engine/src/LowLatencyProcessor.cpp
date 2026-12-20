@@ -121,9 +121,10 @@ namespace unfurl
             coreFor (ch).addSpectrum (spectrum.data(), weight);
         }
 
+        updateCores (groups);
+
         for (std::size_t g = 0; g < groups; ++g)
         {
-            cores[g].update();
             design.solve (cores[g].bandGainsDb().data(), filterGains.data());
 
             for (std::size_t ch = 0; ch < numChannels; ++ch)

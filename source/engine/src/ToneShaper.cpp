@@ -180,6 +180,7 @@ namespace unfurl
             sp->setFullReach (p.fullReach);
             sp->setPreciseMatch (p.preciseMatch);
             sp->setBandFit (p.bandFit);
+            sp->setStereoLink (std::clamp (p.stereoLink, 0.0f, 1.0f));
         }
 
         normal.setMinimumPhase (p.phase == Phase::minimum);

@@ -222,54 +222,60 @@ hear changes while it reads.</p>
 <td>Linked</td>
 </tr>
 <tr class="odd">
+<td>Link</td>
+<td>Beside Stereo. In Left/Right and Mid/Side, how far the two channels share their EQ. At 0 % each gets its own, as before. At 100 % both get the same EQ (the average of what each would get), so a part panned to one side can’t make the image lean, and in Mid/Side the width stays the same at every frequency. In between, each channel moves that far towards the shared EQ. Try a low setting on mixes with hard-panned parts, higher on a full stereo mix. Linked, Mid only and Side only ignore it (it is greyed out). Called <em>Stereo link</em> in your host. 0 % plays exactly as earlier betas did.</td>
+<td>0–100 %</td>
+<td>0 %</td>
+</tr>
+<tr class="even">
 <td>Auto gain</td>
 <td>Matches the processed loudness to the input’s, so A/B comparisons are about tone.</td>
 <td>On, off</td>
 <td>Off</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Delta</td>
 <td>Plays only what Unfurl changes (the output minus the original). Add the original back and you get the output exactly.</td>
 <td>On, off</td>
 <td>Off</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Steady</td>
 <td>Unfurl keeps your overall level where it was while it rebalances. With Steady off it does that moment by moment, so a loud kick or bass note that it turns down also nudges every other band up for that moment. With Steady on it keeps the level over a second or two instead, so the top end stays put under a kick. Called <em>Steady level</em> in your host. On in new instances; off plays exactly as earlier betas did, and sessions saved before it was the default keep it off.</td>
 <td>On, off</td>
 <td>On</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Full reach</td>
 <td>Works with Long-term (it does nothing while Long-term is off). Unfurl lifts a band at most 9 dB and cuts one at most 12 dB against the others, and it keeps your overall level. Normally those limits are measured after the level is kept, so when Unfurl turns the loud bands down and lifts everything to make up for it, the quiet bands can’t rise as far as they should. With Full reach on, Long-term may use the whole range however the level falls, so Amount 100 % gets much closer to the target. At Fast, a kick can move the top end a little more with it on; turn on Steady too if you hear that. It has no button of its own: the <strong>Long-term</strong> switch turns it on and off along with Long-term (your host lists it separately). On in new instances; off plays exactly as earlier betas did.</td>
 <td>On, off (with Long-term)</td>
 <td>On</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Precise</td>
 <td>Works with Long-term (it does nothing while Long-term is off). Called <em>Precise match</em> in your host. Unfurl blends each band’s correction a little with its neighbours’, so its moment-to-moment EQ never cuts a narrow notch. With Precise on, the slow, long-term part of the correction isn’t blended: each band’s balance over a song lands on its own part of the target, so a narrow dip or bump in the target (or in a captured reference) is followed more closely. The moment-to-moment gains stay as smooth as before. It has no button of its own: the <strong>Long-term</strong> switch turns it on and off along with Long-term (your host lists it separately). On in new instances; off plays exactly as earlier betas did.</td>
 <td>On, off (with Long-term)</td>
 <td>On</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Fit</td>
 <td>Works with Long-term (it does nothing while Long-term is off). Called <em>Band fit</em> in your host. Unfurl sets a gain for each of its bands and draws a smooth EQ curve between them. Where a band’s sound sits close to a neighbouring band (a strong harmonic near the edge of a band, say), part of that band’s correction lands on its neighbour’s gain instead, so over a song the band ends short of where Long-term aimed it. With Fit on, Unfurl watches the long-term spectrum and works out every band’s gain together so each band’s long-term change lands as aimed, as nearly as the smooth curve allows; a band that can’t be reached is left alone rather than pushed to its limit. The moment-to-moment gains stay as before. It has no button of its own: the <strong>Long-term</strong> switch turns it on and off along with Long-term (your host lists it separately). On in new instances; off plays exactly as earlier betas did.</td>
 <td>On, off (with Long-term)</td>
 <td>On</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Captured</td>
 <td>Aim at the balance you captured with Capture (above the display, on the right) instead of the Target choice. Turns on by itself when a capture finishes. Until you capture something it is the Universal curve. Off plays exactly as earlier betas did.</td>
 <td>On, off</td>
 <td>Off</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Sidechain</td>
 <td>Listen to the sidechain input instead of the track itself: another track’s balance sets the EQ this one gets, and Capture learns from the sidechain. Route a track (or a bus) to Unfurl’s sidechain in your DAW first; with nothing routed, Unfurl simply hears its own input. Unfurl hears the sidechain over exactly the same moments as the audio it shapes, so its EQ lines up as it does without one. In Mid/Side and the other stereo modes the sidechain is split the same way as the track; a mono sidechain feeds both channels. The display shows the sidechain’s spectrum while it is on. Off plays exactly as earlier betas did.</td>
 <td>On, off</td>
 <td>Off</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Long-term</td>
 <td>Unfurl works out its gains from the last moments of your audio, and it turns a band down hardest exactly when that band is loudest, so over a whole song the balance can end up short of (or past) where Amount aims. With Long-term on it also keeps track of your audio’s balance over several seconds and trims its gains slowly so that, taken as a whole, the result lands where Amount says. It takes a few seconds to settle after you start playback. Called <em>Long-term match</em> in your host. The switch also turns Full reach, Precise and Fit on and off with it, as one step. On in new instances; off plays exactly as earlier betas did, and sessions saved before it was the default keep it off.</td>
 <td>On, off</td>

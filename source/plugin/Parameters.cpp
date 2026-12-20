@@ -183,6 +183,9 @@ namespace unfurl
         // the Target parameter's steps (and any automation of it) stay as they were; the
         // editor shows it as Drums in the Target menu. Captured target, when on, wins.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::drumsTarget, version }, "Drums target", false));
+        // Left/Right and Mid/Side only. 0 % keeps each channel's gains its own, as before;
+        // 100 % gives both channels the same gains.
+        layout.add (percentParameter (ids::stereoLink, "Stereo link", 0.0f));
         return layout;
     }
 
@@ -215,7 +218,8 @@ namespace unfurl
           preciseMatch (state.getRawParameterValue (ids::preciseMatch)),
           bandFit (state.getRawParameterValue (ids::bandFit)),
           clean (state.getRawParameterValue (ids::clean)),
-          drumsTarget (state.getRawParameterValue (ids::drumsTarget))
+          drumsTarget (state.getRawParameterValue (ids::drumsTarget)),
+          stereoLink (state.getRawParameterValue (ids::stereoLink))
     {
     }
 
@@ -247,6 +251,7 @@ namespace unfurl
         p.bandFit = bandFit->load (std::memory_order_relaxed) > 0.5f;
         p.clean = clean->load (std::memory_order_relaxed) > 0.5f;
         p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
+        p.stereoLink = stereoLink->load (std::memory_order_relaxed);
         if (drumsTarget->load (std::memory_order_relaxed) > 0.5f)
             p.profile = TargetProfile::drums;
         if (useCaptured->load (std::memory_order_relaxed) > 0.5f)
