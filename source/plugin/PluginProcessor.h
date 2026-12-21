@@ -80,7 +80,6 @@ namespace unfurl
         {
         public:
             AtomicPoint() noexcept = default;
-            explicit AtomicPoint (int width, int height) noexcept { store ({ width, height }); }
             explicit AtomicPoint (juce::Point<int> p) noexcept { store (p); }
             AtomicPoint (const AtomicPoint&) = delete;
             AtomicPoint& operator= (const AtomicPoint&) = delete;
@@ -116,7 +115,7 @@ namespace unfurl
         };
 
         /** The editor's size, kept with the session. */
-        AtomicPoint editorSize { 0, 0 };
+        AtomicPoint editorSize;
 
         /** Which build this is, for bug reports: "Unfurl 0.1.0 beta, build 57 (abc1234)". */
         static juce::String aboutThisBuild();
