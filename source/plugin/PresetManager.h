@@ -6,11 +6,14 @@
 
 #include <atomic>
 #include <functional>
+#include <mutex>
 
 namespace unfurl
 {
     /** Factory presets, user presets as files, and the A/B comparison. Each load or flip is
-        one undo step, and reaches the host as a gesture per parameter. Message thread only. */
+        one undo step, and reaches the host as a gesture per parameter. Non-audio thread state
+        is synchronised so hosts calling getStateInformation()/setStateInformation() off the
+        message thread never race with the interface. */
     class PresetManager
     {
     public:
@@ -31,7 +34,7 @@ namespace unfurl
 
         int numFactoryPresets() const noexcept { return static_cast<int> (factoryPresets().size()); }
         void loadFactoryPreset (int index);
-        int currentFactoryPreset() const noexcept { return current; }
+        int currentFactoryPreset() const;
 
         /** User presets: an XML file of the parameter state. */
         static juce::File userPresetFolder();
@@ -42,23 +45,33 @@ namespace unfurl
 
         /** A/B: two states to flip between. The current settings belong to the active slot. */
         enum class Slot { a, b };
-        Slot activeSlot() const noexcept { return slot; }
+        Slot activeSlot() const;
         void selectSlot (Slot newSlot);
         void copyActiveToOther();
 
-        const juce::String& currentName() const noexcept { return name; }
+        juce::String currentName() const;
 
         /** The inactive slot's settings, for saving with the session, and putting them back. */
-        juce::ValueTree otherSlotState() const { return other; }
+        juce::ValueTree otherSlotState() const;
         void restoreSlots (Slot active, const juce::ValueTree& otherState);
 
         /** The preset last loaded, as saved with the session, and putting it back. */
         void restoreCurrent (int factoryIndex, const juce::String& presetName);
 
+        struct StateSnapshot
+        {
+            Slot slot = Slot::a;
+            int factoryIndex = 0;
+            juce::String name;
+            juce::ValueTree other;
+        };
+
+        StateSnapshot snapshotState() const;
+
         /** Something outside the preset manager changed the settings (a host loading a
             session or choosing a program), so the interface knows to catch up. */
-        int changeCount() const noexcept { return changes.load(); }
-        void noteExternalChange() noexcept { ++changes; }
+        int changeCount() const noexcept { return changes.load (std::memory_order_acquire); }
+        void noteExternalChange() noexcept { changes.fetch_add (1, std::memory_order_acq_rel); }
     private:
         void applyValues (const std::vector<std::pair<const char*, float>>& values);
         void replaceState (const juce::ValueTree& tree);
@@ -68,6 +81,7 @@ namespace unfurl
         juce::AudioProcessorValueTreeState& state;
         UndoHistory& history;
         std::atomic<int> changes { 0 };
+        mutable std::mutex lock;
         juce::ValueTree other;   // the inactive A/B slot's state
         Slot slot = Slot::a;
         int current = 0;

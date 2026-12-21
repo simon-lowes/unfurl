@@ -2,12 +2,19 @@
 
 #include <unfurl/TargetCapture.h>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace unfurl
 {
     namespace
     {
+        constexpr double minSampleRate = 8000.0;
+        constexpr double maxSampleRate = 768000.0;
+        constexpr unsigned int maxReferenceChannels = 64;
+        constexpr float maxSampleMagnitude = 1.0e6f;
+
         void registerFormats (juce::AudioFormatManager& formats)
         {
             formats.registerBasicFormats();
@@ -44,7 +51,10 @@ namespace unfurl
         registerFormats (formats);
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
 
-        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->numChannels == 0)
+        if (reader == nullptr || ! std::isfinite (reader->sampleRate)
+            || reader->sampleRate < minSampleRate || reader->sampleRate > maxSampleRate
+            || reader->numChannels == 0 || reader->numChannels > maxReferenceChannels
+            || reader->lengthInSamples < 0)
         {
             result.error = "Unfurl can't read " + file.getFileName() + " as audio.";
             return result;
@@ -58,7 +68,9 @@ namespace unfurl
         ReferenceCapture capture;
         capture.prepare (reader->sampleRate, static_cast<std::size_t> (channels), static_cast<std::size_t> (piece));
 
-        for (juce::int64 start = 0; start < reader->lengthInSamples; start += piece)
+        juce::int64 start = 0;
+        juce::int64 remaining = reader->lengthInSamples;
+        while (remaining > 0)
         {
             if (shouldStop && shouldStop())
             {
@@ -66,14 +78,24 @@ namespace unfurl
                 return result;
             }
 
-            const auto n = static_cast<int> (juce::jmin<juce::int64> (piece, reader->lengthInSamples - start));
+            const auto n = static_cast<int> (juce::jmin<juce::int64> (piece, remaining));
             if (! reader->read (&buffer, 0, n, start, true, true))
             {
                 result.error = "Unfurl couldn't read all of " + file.getFileName() + ".";
                 return result;
             }
 
+            // Sanitize non-finite and extreme float samples before analysis (as ToneShaper does).
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* samples = buffer.getWritePointer (ch);
+                for (int i = 0; i < n; ++i)
+                    samples[i] = std::isfinite (samples[i]) ? std::clamp (samples[i], -maxSampleMagnitude, maxSampleMagnitude) : 0.0f;
+            }
+
             capture.push (buffer.getArrayOfReadPointers(), static_cast<std::size_t> (channels), static_cast<std::size_t> (n));
+            start += n;
+            remaining -= n;
         }
 
         result.seconds = capture.secondsHeard();

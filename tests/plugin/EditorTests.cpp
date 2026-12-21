@@ -5,6 +5,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <cmath>
+#include <limits>
+
 using Catch::Matchers::WithinAbs;
 
 namespace
@@ -331,6 +334,49 @@ TEST_CASE ("Dragging a target handle sets its parameter and the handle follows",
         display.setHandleFromY (h, start.y + 1000.0f);
         REQUIRE_THAT (value (processor, ids[h]), WithinAbs (-6.0, 1.0e-3));
     }
+}
+
+TEST_CASE ("Dragging a handle on a zero-height display never writes NaN", "[editor][handles]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    auto& display = editor.display();
+    display.setBounds (0, 0, 400, 0);
+
+    for (int h = 0; h < unfurl::SpectrumDisplay::numHandles; ++h)
+    {
+        display.setHandleFromY (h, 0.0f);
+        display.setHandleFromY (h, std::numeric_limits<float>::quiet_NaN());
+    }
+
+    for (const auto* id : { unfurl::ids::weight, unfurl::ids::body, unfurl::ids::presence, unfurl::ids::air })
+    {
+        const auto v = value (processor, id);
+        REQUIRE (std::isfinite (v));
+        REQUIRE_THAT (v, WithinAbs (0.0, 1.0e-6));
+    }
+}
+
+TEST_CASE ("The display follows the Captured target when Captured is on", "[editor][capture]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    auto& display = editor.display();
+
+    const auto defaultPos = display.handlePosition (0);
+
+    const unfurl::TargetCurve::Point tilted[] { { 20.0f, 24.0f }, { 20000.0f, -24.0f } };
+    processor.state().state.setProperty (unfurl::UnfurlProcessor::capturedTargetProperty,
+                                         unfurl::UnfurlProcessor::formatCapturedTarget (tilted, 2),
+                                         nullptr);
+    set (processor, unfurl::ids::useCaptured, 1.0f);
+
+    const auto capturedPos = display.handlePosition (0);
+    REQUIRE (std::isfinite (capturedPos.y));
+    REQUIRE (capturedPos.y < defaultPos.y - 5.0f);
+
+    set (processor, unfurl::ids::useCaptured, 0.0f);
+    REQUIRE_THAT (display.handlePosition (0).y, WithinAbs (defaultPos.y, 1.0e-3));
 }
 
 TEST_CASE ("The display gets frames from the audio thread", "[editor][display]")

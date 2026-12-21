@@ -68,7 +68,11 @@ namespace unfurl
             if (q < end && *q != ' ')
                 return false;
 
-            out = static_cast<float> (sign * value);
+            const auto result = static_cast<float> (sign * value);
+            if (! std::isfinite (result))
+                return false;
+
+            out = result;
             p = q;
             return true;
         }
@@ -76,6 +80,9 @@ namespace unfurl
 
     float TargetCurve::handleShape (int handle, float hz) noexcept
     {
+        if (handle < 0 || handle >= static_cast<int> (handleHz.size()) || ! std::isfinite (hz))
+            return 0.0f;
+
         const auto octaves = std::log2 (std::max (hz, 1.0f) / handleHz[static_cast<std::size_t> (handle)]);
 
         switch (handle)
@@ -133,7 +140,8 @@ namespace unfurl
             if (p != end)
                 throw std::invalid_argument ("Target line has more than two numbers: " + clean);
 
-            if (values[0] <= 0.0f || (! points.empty() && values[0] <= points.back().hz))
+            if (! std::isfinite (values[0]) || ! std::isfinite (values[1])
+                || values[0] <= 0.0f || (! points.empty() && values[0] <= points.back().hz))
                 throw std::invalid_argument ("Target frequencies must be positive and rising");
 
             points.push_back ({ values[0], values[1] });
@@ -169,18 +177,33 @@ namespace unfurl
         return defaultBase();
     }
 
-    float TargetCurve::readBase (const std::vector<Point>& base, float hz) noexcept
+    float TargetCurve::readBase (const Point* base, std::size_t count, float hz) noexcept
     {
-        if (hz <= base.front().hz)
-            return base.front().db;
+        if (base == nullptr || count == 0)
+            return 0.0f;
 
-        if (hz >= base.back().hz)
-            return base.back().db;
+        if (! std::isfinite (hz) || count == 1 || hz <= base[0].hz)
+            return base[0].db;
 
-        const auto upper = std::upper_bound (base.begin(), base.end(), hz, [] (float f, const Point& p) { return f < p.hz; });
-        const auto lower = upper - 1;
+        if (hz >= base[count - 1].hz)
+            return base[count - 1].db;
+
+        const auto* begin = base;
+        const auto* end = base + count;
+        const auto* upper = std::upper_bound (begin, end, hz, [] (float f, const Point& p) { return f < p.hz; });
+        if (upper == begin)
+            return begin->db;
+        if (upper == end)
+            return (end - 1)->db;
+
+        const auto* lower = upper - 1;
         const auto t = std::log (hz / lower->hz) / std::log (upper->hz / lower->hz);
         return lower->db + t * (upper->db - lower->db);
+    }
+
+    float TargetCurve::readBase (const std::vector<Point>& base, float hz) noexcept
+    {
+        return readBase (base.data(), base.size(), hz);
     }
 
     void TargetCurve::prepare (const BandLayout& layout, std::vector<Point> base)
@@ -189,22 +212,28 @@ namespace unfurl
         const auto bands = centres.size();
         target.resize (bands);
 
+        profilePoints[0] = std::move (base);
+
         for (std::size_t p = 0; p < numTargetProfiles; ++p)
         {
             profileBands[p].resize (bands);
 
             if (p == capturedIndex)
             {
-                // Room for any captured curve, so setting one never allocates; one already
-                // set is kept.
-                profilePoints[p].reserve (maxCapturedPoints);
-                if (! capturedSet)
-                    profilePoints[p].assign (defaultBase().begin(), defaultBase().end());
+                if (capturedSet)
+                {
+                    for (std::size_t b = 0; b < bands; ++b)
+                        profileBands[p][b] = readBase (capturedPoints.data(), capturedPointCount, centres[b]);
+                }
+                else
+                {
+                    profileBands[p] = profileBands[static_cast<std::size_t> (TargetProfile::universal)];
+                }
+                continue;
             }
-            else
-            {
-                profilePoints[p] = p == 0 ? std::move (base) : profileBase (static_cast<TargetProfile> (p));
-            }
+
+            if (p != 0)
+                profilePoints[p] = profileBase (static_cast<TargetProfile> (p));
 
             for (std::size_t b = 0; b < bands; ++b)
                 profileBands[p][b] = readBase (profilePoints[p], centres[b]);
@@ -248,18 +277,14 @@ namespace unfurl
             valid = std::isfinite (points[i].hz) && std::isfinite (points[i].db) && points[i].hz > 0.0f
                     && (i == 0 || points[i].hz > points[i - 1].hz);
 
-        auto& captured = profilePoints[capturedIndex];
-
         if (valid)
         {
-            captured.resize (count);   // within the capacity reserved in prepare()
-            std::copy (points, points + count, captured.begin());
+            std::copy (points, points + count, capturedPoints.begin());
+            capturedPointCount = count;
         }
         else
         {
-            const auto& universal = defaultBase();
-            captured.resize (std::min (universal.size(), captured.capacity()));
-            std::copy (universal.begin(), universal.begin() + static_cast<std::ptrdiff_t> (captured.size()), captured.begin());
+            capturedPointCount = 0;
         }
 
         capturedSet = valid;
@@ -269,8 +294,19 @@ namespace unfurl
     void TargetCurve::readCapturedBands() noexcept
     {
         auto& bands = profileBands[capturedIndex];
-        for (std::size_t b = 0; b < bands.size(); ++b)
-            bands[b] = readBase (profilePoints[capturedIndex], centres[b]);
+        if (capturedSet)
+        {
+            for (std::size_t b = 0; b < bands.size(); ++b)
+                bands[b] = readBase (capturedPoints.data(), capturedPointCount, centres[b]);
+        }
+        else
+        {
+            const auto& universalBands = profileBands[static_cast<std::size_t> (TargetProfile::universal)];
+            if (universalBands.size() == bands.size())
+                std::copy (universalBands.begin(), universalBands.end(), bands.begin());
+            else
+                std::fill (bands.begin(), bands.end(), 0.0f);
+        }
 
         if (currentProfile == TargetProfile::captured)
             setHandles (current);
@@ -286,7 +322,17 @@ namespace unfurl
     float TargetCurve::at (float hz) const noexcept
     {
         const float amounts[] = { current.weight, current.body, current.presence, current.air };
-        auto t = readBase (basePoints(), hz);
+        float t = 0.0f;
+        if (currentProfile == TargetProfile::captured)
+        {
+            t = capturedSet ? readBase (capturedPoints.data(), capturedPointCount, hz)
+                            : readBase (profilePoints[static_cast<std::size_t> (TargetProfile::universal)], hz);
+        }
+        else
+        {
+            t = readBase (profilePoints[static_cast<std::size_t> (currentProfile)], hz);
+        }
+
         for (int h = 0; h < 4; ++h)
             t += std::clamp (amounts[h], -handleRangeDb, handleRangeDb) * handleShape (h, hz);
         return t;

@@ -18,18 +18,25 @@ namespace unfurl
 
     void BandLayout::prepare (double sampleRate, std::size_t fftSize, const Config& config)
     {
-        if (config.numBands < 2 || config.lowHz <= 0.0f || config.highHz <= config.lowHz || fftSize < 4)
+        if (config.numBands < 2 || ! std::isfinite (sampleRate) || sampleRate <= 0.0
+            || ! std::isfinite (static_cast<float> (sampleRate))
+            || ! std::isfinite (config.lowHz) || ! std::isfinite (config.highHz)
+            || config.lowHz <= 0.0f || config.highHz <= config.lowHz || fftSize < 4
+            || sampleRate * 0.5 * 0.98 <= static_cast<double> (config.lowHz))
             throw std::invalid_argument ("BandLayout needs at least two bands over a valid range");
-
-        rate = sampleRate;
-        size = fftSize;
-        binCount = fftSize / 2 + 1;
 
         const auto nyquist = static_cast<float> (sampleRate * 0.5);
         const auto bands = config.numBands;
         const auto lowErb = hzToErbRate (config.lowHz);
         const auto highErb = hzToErbRate (std::min (config.highHz, nyquist * 0.98f));
         const auto step = (highErb - lowErb) / static_cast<float> (bands - 1);
+
+        if (! std::isfinite (step) || step <= 0.0f)
+            throw std::invalid_argument ("BandLayout needs a positive ERB step");
+
+        rate = sampleRate;
+        size = fftSize;
+        binCount = fftSize / 2 + 1;
 
         centres.assign (bands, 0.0f);
         centresErb.assign (bands, 0.0f);

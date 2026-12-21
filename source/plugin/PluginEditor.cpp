@@ -4,7 +4,7 @@
 namespace unfurl
 {
     UnfurlEditor::UnfurlEditor (UnfurlProcessor& p)
-        : AudioProcessorEditor (p), processor (p), spectrum (p.state())
+        : AudioProcessorEditor (p), processor (p), spectrum (p.state(), [&p] { return p.capturedTargetText(); })
     {
         setLookAndFeel (&lookAndFeel);
 
@@ -166,7 +166,7 @@ namespace unfurl
 
         // The size it had in this session, or the default (read first: setting the limits
         // resizes, which records a size).
-        const auto saved = processor.editorSize;
+        const auto saved = processor.editorSize.load();
         setResizable (true, true);
         setResizeLimits (minWidth, minHeight, maxWidth, maxHeight);
 

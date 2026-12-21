@@ -117,9 +117,37 @@ namespace unfurl
         redoExtras.clear();
     }
 
+    bool UndoHistory::canUndo() const
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        return manager.canUndo();
+    }
+
+    bool UndoHistory::canRedo() const
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        return manager.canRedo();
+    }
+
+    bool UndoHistory::undo()
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        return manager.undo();
+    }
+
+    bool UndoHistory::redo()
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        return manager.redo();
+    }
+
     bool UndoHistory::beginScope (std::function<void()> undoExtra, std::function<void()> redoExtra)
     {
-        if (applying || ! juce::MessageManager::existsAndIsCurrentThread())
+        if (! juce::MessageManager::existsAndIsCurrentThread())
+            return false;
+
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        if (applying)
             return false;
 
         opening();
@@ -133,6 +161,7 @@ namespace unfurl
 
     void UndoHistory::endScope()
     {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
         scopes = std::max (0, scopes - 1);
         commitIfClosed();
     }
@@ -140,8 +169,11 @@ namespace unfurl
     void UndoHistory::parameterGestureChanged (int index, bool starting)
     {
         // Gestures come from this plug-in's own interface, on the message thread.
-        if (applying || ! juce::MessageManager::existsAndIsCurrentThread()
-            || ! juce::isPositiveAndBelow (index, static_cast<int> (gesturing.size())))
+        if (! juce::MessageManager::existsAndIsCurrentThread())
+            return;
+
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        if (applying || ! juce::isPositiveAndBelow (index, static_cast<int> (gesturing.size())))
             return;
 
         auto& open = gesturing[static_cast<std::size_t> (index)];
@@ -162,6 +194,7 @@ namespace unfurl
 
     void UndoHistory::endOpenGestures()
     {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
         const auto& parameters = processor.getParameters();
         for (int i = 0; i < parameters.size() && i < static_cast<int> (gesturing.size()); ++i)
             if (gesturing[static_cast<std::size_t> (i)] != 0)
@@ -170,6 +203,7 @@ namespace unfurl
 
     void UndoHistory::clear()
     {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
         std::fill (gesturing.begin(), gesturing.end(), 0);
         scopes = 0;
         undoExtras.clear();

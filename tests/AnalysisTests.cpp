@@ -9,6 +9,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <limits>
 
 using Catch::Matchers::WithinAbs;
 
@@ -69,6 +70,16 @@ TEST_CASE ("Bands are evenly spaced on the ERB-rate scale across the range", "[a
     // Glasberg and Moore's ERB-rate at 1 kHz is about 15.6.
     REQUIRE_THAT (unfurl::BandLayout::hzToErbRate (1000.0f), WithinAbs (15.62, 0.05));
     REQUIRE_THAT (unfurl::BandLayout::erbRateToHz (unfurl::BandLayout::hzToErbRate (3150.0f)), WithinAbs (3150.0, 0.5));
+}
+
+TEST_CASE ("BandLayout rejects invalid or inverted sample rates", "[analysis][bands]")
+{
+    unfurl::BandLayout layout;
+    REQUIRE_THROWS (layout.prepare (0.0, 2048, {}));
+    REQUIRE_THROWS (layout.prepare (-48000.0, 2048, {}));
+    REQUIRE_THROWS (layout.prepare (40.0, 2048, {}));
+    REQUIRE_THROWS (layout.prepare (std::numeric_limits<double>::quiet_NaN(), 2048, {}));
+    REQUIRE_THROWS (layout.prepare (std::numeric_limits<double>::infinity(), 2048, {}));
 }
 
 TEST_CASE ("Band gains interpolate to bins and hold flat beyond the ends", "[analysis][bands]")

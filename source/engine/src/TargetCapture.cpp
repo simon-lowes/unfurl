@@ -43,10 +43,18 @@ namespace unfurl
             {
                 const auto& levels = analyser.frameLevels();
                 double power = 0.0;
+                bool finite = true;
                 for (std::size_t b = 0; b < bands; ++b)
+                {
+                    if (! std::isfinite (levels[b]))
+                    {
+                        finite = false;
+                        break;
+                    }
                     power += std::pow (10.0, 0.1 * static_cast<double> (levels[b])) * static_cast<double> (layout.bandwidthHz (b));
+                }
 
-                if (power > std::pow (10.0, 0.1 * static_cast<double> (silenceDb)))
+                if (finite && std::isfinite (power) && power > std::pow (10.0, 0.1 * static_cast<double> (silenceDb)))
                 {
                     for (std::size_t b = 0; b < bands; ++b)
                         sums[b] += std::pow (10.0, 0.1 * static_cast<double> (levels[b]));

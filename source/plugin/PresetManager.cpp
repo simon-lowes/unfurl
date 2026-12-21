@@ -57,17 +57,59 @@ namespace unfurl
         }
     }
 
+    int PresetManager::currentFactoryPreset() const
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        return current;
+    }
+
+    PresetManager::Slot PresetManager::activeSlot() const
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        return slot;
+    }
+
+    juce::String PresetManager::currentName() const
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        return name;
+    }
+
+    juce::ValueTree PresetManager::otherSlotState() const
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        return other.isValid() ? other.createCopy() : juce::ValueTree();
+    }
+
+    PresetManager::StateSnapshot PresetManager::snapshotState() const
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        return { slot, current, name, other.isValid() ? other.createCopy() : juce::ValueTree() };
+    }
+
     void PresetManager::loadFactoryPreset (int index)
     {
         const auto& presets = factoryPresets();
         if (index < 0 || index >= static_cast<int> (presets.size()))
             return;
 
+        int oldCurrent = 0;
+        juce::String oldName;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            oldCurrent = current;
+            oldName = name;
+        }
+
         const juce::String newName (presets[static_cast<std::size_t> (index)].name);
-        const UndoHistory::Scope step (history, restorer (current, name), restorer (index, newName));
+        const UndoHistory::Scope step (history, restorer (oldCurrent, oldName), restorer (index, newName));
         applyValues (presets[static_cast<std::size_t> (index)].values);
-        current = index;
-        name = newName;
+
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            current = index;
+            name = newName;
+        }
     }
 
     juce::File PresetManager::userPresetFolder()
@@ -105,11 +147,23 @@ namespace unfurl
         if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
             return false;
 
+        int oldCurrent = 0;
+        juce::String oldName;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            oldCurrent = current;
+            oldName = name;
+        }
+
         const auto newName = file.getFileNameWithoutExtension();
-        const UndoHistory::Scope step (history, restorer (current, name), restorer (-1, newName));
+        const UndoHistory::Scope step (history, restorer (oldCurrent, oldName), restorer (-1, newName));
         replaceState (juce::ValueTree::fromXml (*xml));
-        current = -1;
-        name = newName;
+
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            current = -1;
+            name = newName;
+        }
         return true;
     }
 
@@ -122,47 +176,79 @@ namespace unfurl
 
     void PresetManager::selectSlot (Slot newSlot)
     {
-        if (newSlot == slot)
-            return;
+        Slot oldSlot = Slot::a;
+        juce::ValueTree oldOther;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            if (newSlot == slot)
+                return;
+            oldSlot = slot;
+            oldOther = other.isValid() ? other.createCopy() : juce::ValueTree();
+        }
 
         // One undo step, which puts the slots back as well as the values.
         const auto leaving = state.copyState();
-        const auto oldSlot = slot;
-        const auto oldOther = other;
         const UndoHistory::Scope step (history,
-                                       [this, oldSlot, oldOther] { slot = oldSlot; other = oldOther; noteExternalChange(); },
-                                       [this, newSlot, leaving] { slot = newSlot; other = leaving; noteExternalChange(); });
+                                       [this, oldSlot, oldOther]
+                                       {
+                                           {
+                                               const std::lock_guard<std::mutex> guard (lock);
+                                               slot = oldSlot;
+                                               other = oldOther.isValid() ? oldOther.createCopy() : juce::ValueTree();
+                                           }
+                                           noteExternalChange();
+                                       },
+                                       [this, newSlot, leaving]
+                                       {
+                                           {
+                                               const std::lock_guard<std::mutex> guard (lock);
+                                               slot = newSlot;
+                                               other = leaving.isValid() ? leaving.createCopy() : juce::ValueTree();
+                                           }
+                                           noteExternalChange();
+                                       });
 
-        if (other.isValid())
-            replaceState (other);
+        if (oldOther.isValid())
+            replaceState (oldOther);
 
-        other = leaving;
-        slot = newSlot;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            other = leaving;
+            slot = newSlot;
+        }
     }
 
     void PresetManager::restoreSlots (Slot active, const juce::ValueTree& otherState)
     {
+        const std::lock_guard<std::mutex> guard (lock);
         slot = active;
         other = otherState.isValid() ? otherState.createCopy() : juce::ValueTree();
     }
 
     std::function<void()> PresetManager::restorer (int index, const juce::String& presetName)
     {
-        return [this, index, presetName] {
-            current = index;
-            name = presetName;
+        return [this, index, presetName]
+        {
+            {
+                const std::lock_guard<std::mutex> guard (lock);
+                current = index;
+                name = presetName;
+            }
             noteExternalChange();
         };
     }
 
     void PresetManager::restoreCurrent (int factoryIndex, const juce::String& presetName)
     {
+        const std::lock_guard<std::mutex> guard (lock);
         current = juce::isPositiveAndBelow (factoryIndex, numFactoryPresets()) ? factoryIndex : -1;
         name = presetName.isNotEmpty() ? presetName : (current >= 0 ? juce::String (factoryPresets()[static_cast<std::size_t> (current)].name) : juce::String ("Default"));
     }
 
     void PresetManager::copyActiveToOther()
     {
-        other = state.copyState();
+        const auto copy = state.copyState();
+        const std::lock_guard<std::mutex> guard (lock);
+        other = copy;
     }
 } // namespace unfurl

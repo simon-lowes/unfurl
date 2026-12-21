@@ -14,6 +14,7 @@ namespace unfurl
         deviation.assign (numBands, 0.0f);
         allowed.assign (numBands, 0.0f);
         scratch.assign (numBands, 0.0f);
+        powerWeights.assign (numBands, 0.0);
         heldMakeUp = 0.0;
         makeUpPrimed = false;
     }
@@ -47,20 +48,22 @@ namespace unfurl
         // The level offset between the two shapes: the median difference, so a few empty
         // bands (or one huge resonance) can't pull every other band about. The final level
         // is set by the power-keeping offset below; this one only says which bands sit
-        // above or below the target.
+        // above or below the target. Computed in double so extreme finite dB values cannot
+        // overflow to Inf/NaN.
         for (std::size_t b = 0; b < bands; ++b)
-            scratch[b] = targetDb[b] - measuredDb[b];
+            powerWeights[b] = static_cast<double> (targetDb[b]) - static_cast<double> (measuredDb[b]);
 
-        const auto middle = scratch.begin() + static_cast<std::ptrdiff_t> (bands / 2);
-        std::nth_element (scratch.begin(), middle, scratch.end());
+        const auto middle = powerWeights.begin() + static_cast<std::ptrdiff_t> (bands / 2);
+        std::nth_element (powerWeights.begin(), middle, powerWeights.end());
         auto offset = *middle;
 
         if (bands % 2 == 0)
-            offset = 0.5f * (offset + *std::max_element (scratch.begin(), middle));
+            offset = 0.5 * (offset + *std::max_element (powerWeights.begin(), middle));
 
         for (std::size_t b = 0; b < bands; ++b)
         {
-            deviation[b] = targetDb[b] - measuredDb[b] - offset;
+            const auto diff = static_cast<double> (targetDb[b]) - static_cast<double> (measuredDb[b]) - offset;
+            deviation[b] = static_cast<float> (std::clamp (diff, -1.0e6, 1.0e6));
 
             // Full boost up to 30 dB short of the target, none from 45 dB short: such a band
             // is essentially empty, and lifting it would only lift noise.
@@ -82,61 +85,71 @@ namespace unfurl
             gains[b] *= focus[b];
 
         // Keep the power: offset the curve (only where Focus lets it work) so the bands'
-        // powers, weighted by the gains, sum to what they did. With every band in focus the
-        // first estimate is exact; otherwise a few Newton steps finish the job.
+        // powers, weighted by the gains, sum to what they did. Scaling weights relative to
+        // maxMeasuredDb cancels identically in after / before and in Newton's f / slope,
+        // preventing float/double overflow to +Inf for extreme measuredDb inputs.
+        const auto maxMeasuredDb = static_cast<double> (*std::max_element (measuredDb, measuredDb + bands));
         double before = 0.0, after = 0.0;
 
         for (std::size_t b = 0; b < bands; ++b)
         {
-            scratch[b] = static_cast<float> (std::pow (10.0, 0.1 * static_cast<double> (measuredDb[b])) * bandwidths[b]);
-            before += scratch[b];
-            after += scratch[b] * std::pow (10.0, 0.1 * static_cast<double> (gains[b]));
+            const auto weight = std::pow (10.0, 0.1 * (static_cast<double> (measuredDb[b]) - maxMeasuredDb))
+                                * static_cast<double> (bandwidths[b]);
+            powerWeights[b] = weight;
+            before += weight;
+            after += weight * std::pow (10.0, 0.1 * static_cast<double> (gains[b]));
         }
 
-        if (before > 0.0 && after > 0.0)
+        if (before > 0.0 && after > 0.0 && std::isfinite (before) && std::isfinite (after))
         {
             auto makeUp = -10.0 * std::log10 (after / before);
             constexpr double ln10Over10 = 0.23025850929940458;
 
-            for (int step = 0; step < 4; ++step)
+            for (int step = 0; step < 4 && std::isfinite (makeUp); ++step)
             {
                 double f = -before, slope = 0.0;
                 for (std::size_t b = 0; b < bands; ++b)
                 {
-                    const auto p = scratch[b] * std::pow (10.0, 0.1 * (gains[b] + makeUp * focus[b]));
+                    const auto p = powerWeights[b] * std::pow (10.0, 0.1 * (static_cast<double> (gains[b]) + makeUp * static_cast<double> (focus[b])));
                     f += p;
-                    slope += p * ln10Over10 * focus[b];
+                    slope += p * ln10Over10 * static_cast<double> (focus[b]);
                 }
 
-                if (slope <= 0.0 || std::abs (f) < before * 1.0e-6)
+                if (! std::isfinite (f) || ! std::isfinite (slope) || slope <= 0.0 || std::abs (f) < before * 1.0e-6)
                     break;
 
-                makeUp -= f / slope;
+                const auto nextMakeUp = makeUp - f / slope;
+                if (! std::isfinite (nextMakeUp))
+                    break;
+                makeUp = nextMakeUp;
             }
 
-            // Steady level: the offset follows the power over seconds, not frame by frame.
-            // The first offset after a reset is taken as it is.
-            if (levelSmoothing > 0.0f)
+            if (std::isfinite (makeUp))
             {
-                heldMakeUp = makeUpPrimed ? makeUp + static_cast<double> (levelSmoothing) * (heldMakeUp - makeUp) : makeUp;
-                makeUpPrimed = true;
-                makeUp = heldMakeUp;
-            }
-            else
-            {
-                heldMakeUp = makeUp;
-                makeUpPrimed = true;
-            }
+                // Steady level: the offset follows the power over seconds, not frame by frame.
+                // The first offset after a reset is taken as it is.
+                if (levelSmoothing > 0.0f)
+                {
+                    heldMakeUp = makeUpPrimed ? makeUp + static_cast<double> (levelSmoothing) * (heldMakeUp - makeUp) : makeUp;
+                    makeUpPrimed = true;
+                    makeUp = heldMakeUp;
+                }
+                else
+                {
+                    heldMakeUp = makeUp;
+                    makeUpPrimed = true;
+                }
 
-            // The offset is level, not shape. By default the limits apply again after it (as
-            // earlier betas), which can take a whole side of the curve away: when the loud
-            // bands are cut the offset lifts everything, and the boosts hit the ceiling. With
-            // full reach the shape keeps its limits and only a wide guard applies.
-            const auto lowest = fullReach ? -fullReachGuardDb : -maxCutDb;
-            const auto highest = fullReach ? fullReachGuardDb : maxBoostDb;
+                // The offset is level, not shape. By default the limits apply again after it (as
+                // earlier betas), which can take a whole side of the curve away: when the loud
+                // bands are cut the offset lifts everything, and the boosts hit the ceiling. With
+                // full reach the shape keeps its limits and only a wide guard applies.
+                const auto lowest = fullReach ? -fullReachGuardDb : -maxCutDb;
+                const auto highest = fullReach ? fullReachGuardDb : maxBoostDb;
 
-            for (std::size_t b = 0; b < bands; ++b)
-                gains[b] = std::clamp (gains[b] + static_cast<float> (makeUp) * focus[b], lowest, highest);
+                for (std::size_t b = 0; b < bands; ++b)
+                    gains[b] = std::clamp (gains[b] + static_cast<float> (makeUp) * focus[b], lowest, highest);
+            }
         }
     }
 
