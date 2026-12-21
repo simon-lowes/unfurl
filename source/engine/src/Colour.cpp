@@ -25,8 +25,11 @@ namespace unfurl
 
     void Colour::prepare (double sampleRate)
     {
-        rate = sampleRate;
-        const auto high = sampleRate * Oversampler4x::factor;
+        const auto safeRate = (std::isfinite (sampleRate) && sampleRate >= 8000.0 && sampleRate <= 768000.0)
+                                  ? sampleRate
+                                  : 48000.0;
+        rate = safeRate;
+        const auto high = safeRate * Oversampler4x::factor;
 
         for (auto& c : channels)
         {
@@ -45,9 +48,9 @@ namespace unfurl
             c.dryAllpass2.setCoefficients (Biquad::allPass (high, highCrossoverHz));
         }
 
-        dcCoeff = std::exp (-2.0 * pi * 5.0 / sampleRate);
-        powerCoeff = std::exp (-1.0 / (0.5 * sampleRate));
-        blendStep = static_cast<float> (1.0 / (0.02 * sampleRate));
+        dcCoeff = std::exp (-2.0 * pi * 5.0 / safeRate);
+        powerCoeff = std::exp (-1.0 / (0.5 * safeRate));
+        blendStep = static_cast<float> (1.0 / (0.02 * safeRate));
         reset();
     }
 
@@ -261,11 +264,18 @@ namespace unfurl
                 }
 
             // Loudness match over about half a second, held through silence.
-            powerIn = inPower + powerCoeff * (powerIn - inPower);
-            powerOut = outPower + powerCoeff * (powerOut - outPower);
+            if (std::isfinite (inPower) && std::isfinite (outPower))
+            {
+                powerIn = inPower + powerCoeff * (powerIn - inPower);
+                powerOut = outPower + powerCoeff * (powerOut - outPower);
+            }
 
-            if (powerIn > 1.0e-12 && powerOut > 1.0e-12)
-                makeUp = static_cast<float> (std::clamp (std::sqrt (powerIn / powerOut), 0.25, 4.0));
+            if (std::isfinite (powerIn) && std::isfinite (powerOut) && powerIn > 1.0e-12 && powerOut > 1.0e-12)
+            {
+                const auto ratio = std::sqrt (powerIn / powerOut);
+                if (std::isfinite (ratio))
+                    makeUp = static_cast<float> (std::clamp (ratio, 0.25, 4.0));
+            }
         }
 
         // Fully off: start clean next time.

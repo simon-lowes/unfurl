@@ -1,8 +1,11 @@
 #include "SpectrumDisplay.h"
 #include "LookAndFeel.h"
 #include "Parameters.h"
+#include "PluginProcessor.h"
 
 #include <unfurl/TargetCurve.h>
+
+#include <cmath>
 
 namespace unfurl
 {
@@ -16,8 +19,8 @@ namespace unfurl
         float tilt (float hz) { return 10.0f * std::log10 (hz / 1000.0f); }
     }
 
-    SpectrumDisplay::SpectrumDisplay (juce::AudioProcessorValueTreeState& s)
-        : state (s)
+    SpectrumDisplay::SpectrumDisplay (juce::AudioProcessorValueTreeState& s, std::function<juce::String()> capturedTarget)
+        : state (s), capturedTargetProvider (std::move (capturedTarget))
     {
         setOpaque (true);
         setRepaintsOnMouseActivity (true);
@@ -72,6 +75,23 @@ namespace unfurl
 
     const std::vector<TargetCurve::Point>& SpectrumDisplay::targetBase() const
     {
+        if (state.getRawParameterValue (ids::useCaptured)->load() > 0.5f)
+        {
+            const auto text = capturedTargetProvider
+                                  ? capturedTargetProvider()
+                                  : state.copyState().getProperty (UnfurlProcessor::capturedTargetProperty).toString();
+            if (text != cachedCapturedText)
+            {
+                cachedCapturedText = text;
+                cachedCapturedPoints = UnfurlProcessor::parseCapturedTarget (text);
+            }
+
+            if (! cachedCapturedPoints.empty())
+                return cachedCapturedPoints;
+
+            return TargetCurve::defaultBase();
+        }
+
         if (state.getRawParameterValue (ids::drumsTarget)->load() > 0.5f)
             return TargetCurve::profileBase (TargetProfile::drums);
 
@@ -79,20 +99,18 @@ namespace unfurl
         return TargetCurve::profileBase (static_cast<TargetProfile> (profile));
     }
 
-    float SpectrumDisplay::targetShapeAt (float hz) const
+    float SpectrumDisplay::targetShapeAt (const std::vector<TargetCurve::Point>& base, float hz) const
     {
-        const auto& base = targetBase();
         auto t = TargetCurve::readBase (base, hz) + tilt (hz);
         for (int h = 0; h < numHandles; ++h)
             t += handleValue (h) * TargetCurve::handleShape (h, hz);
         return t;
     }
 
-    float SpectrumDisplay::targetShapeMean() const
+    float SpectrumDisplay::targetShapeMean (const std::vector<TargetCurve::Point>& base) const
     {
         // The base curve's own mean (tilted) over the axis, without handles, so the curve
         // doesn't shift as a whole when one handle moves.
-        const auto& base = targetBase();
         double sum = 0.0;
         int n = 0;
         for (auto hz = minHz; hz <= maxHz; hz *= 1.1f, ++n)
@@ -102,8 +120,9 @@ namespace unfurl
 
     juce::Point<float> SpectrumDisplay::handlePosition (int handle) const
     {
+        const auto& base = targetBase();
         const auto hz = handleDisplayHz[static_cast<std::size_t> (handle)];
-        return { xForHz (hz), shapeYForDb (targetShapeAt (hz) - targetShapeMean()) };
+        return { xForHz (hz), shapeYForDb (targetShapeAt (base, hz) - targetShapeMean (base)) };
     }
 
     int SpectrumDisplay::handleAt (juce::Point<float> position) const
@@ -116,14 +135,25 @@ namespace unfurl
 
     void SpectrumDisplay::setHandleFromY (int handle, float y)
     {
+        if (handle < 0 || handle >= numHandles)
+            return;
+
         // Where the curve would sit at this handle's frequency with the handle at 0, and how
         // much of the handle shows there.
         const auto hz = handleDisplayHz[static_cast<std::size_t> (handle)];
-        const auto withoutHandle = targetShapeAt (hz) - handleValue (handle) * TargetCurve::handleShape (handle, hz);
         const auto shape = TargetCurve::handleShape (handle, hz);
         const auto pxPerDb = static_cast<float> (getHeight()) * 0.36f / shapeRangeDb;
-        const auto neutralY = shapeYForDb (withoutHandle - targetShapeMean());
-        const auto db = juce::jlimit (-TargetCurve::handleRangeDb, TargetCurve::handleRangeDb, (neutralY - y) / pxPerDb / shape);
+        if (pxPerDb <= 0.0f || shape <= 0.0f)
+            return;
+
+        const auto& base = targetBase();
+        const auto withoutHandle = targetShapeAt (base, hz) - handleValue (handle) * shape;
+        const auto neutralY = shapeYForDb (withoutHandle - targetShapeMean (base));
+        const auto rawDb = (neutralY - y) / pxPerDb / shape;
+        if (! std::isfinite (rawDb))
+            return;
+
+        const auto db = juce::jlimit (-TargetCurve::handleRangeDb, TargetCurve::handleRangeDb, rawDb);
 
         if (auto* p = handleParameter (handle))
             p->setValueNotifyingHost (p->convertTo0to1 (db));
@@ -191,11 +221,12 @@ namespace unfurl
 
         // The target, from the parameters (so it shows with no audio running).
         {
-            const auto mean = targetShapeMean();
+            const auto& base = targetBase();
+            const auto mean = targetShapeMean (base);
             juce::Path target;
-            target.startNewSubPath (0.0f, shapeYForDb (targetShapeAt (hzForX (0.0f)) - mean));
+            target.startNewSubPath (0.0f, shapeYForDb (targetShapeAt (base, hzForX (0.0f)) - mean));
             for (auto x = 3.0f; x <= w; x += 3.0f)
-                target.lineTo (x, shapeYForDb (targetShapeAt (hzForX (x)) - mean));
+                target.lineTo (x, shapeYForDb (targetShapeAt (base, hzForX (x)) - mean));
             g.setColour (colours::accent);
             g.strokePath (target, juce::PathStrokeType (2.0f));
         }

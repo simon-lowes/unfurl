@@ -7,10 +7,31 @@
 
 namespace unfurl
 {
+    namespace
+    {
+        constexpr double defaultSampleRate = 48000.0;
+        constexpr double minSampleRate = 8000.0;
+        constexpr double maxSampleRate = 768000.0;
+        constexpr float maxSampleMagnitude = 1.0e6f; // +120 dBFS ceiling against hostile finite floats
+
+        double sanitiseSampleRate (double sampleRate) noexcept
+        {
+            return (std::isfinite (sampleRate) && sampleRate >= minSampleRate && sampleRate <= maxSampleRate)
+                       ? sampleRate
+                       : defaultSampleRate;
+        }
+
+        float sanitiseSample (float x) noexcept
+        {
+            return std::isfinite (x) ? std::clamp (x, -maxSampleMagnitude, maxSampleMagnitude) : 0.0f;
+        }
+    } // namespace
+
     std::size_t ToneShaper::fftSizeFor (Quality quality, double sampleRate) noexcept
     {
+        const auto safeRate = sanitiseSampleRate (sampleRate);
         // The nearest power-of-two multiple of 48 kHz keeps the bins about 23 Hz wide.
-        const auto octaves = std::round (std::log2 (std::max (sampleRate, 8000.0) / 48000.0));
+        const auto octaves = std::round (std::log2 (safeRate / 48000.0));
         const auto scale = std::pow (2.0, std::clamp (octaves, -2.0, 3.0));
         const auto normalSize = static_cast<std::size_t> (2048.0 * scale);
         return quality == Quality::high ? normalSize * 2 : normalSize;
@@ -23,12 +44,13 @@ namespace unfurl
 
     void ToneShaper::prepare (double sampleRate, int maximumBlockSize, int)
     {
-        rate = sampleRate;
+        const auto safeRate = sanitiseSampleRate (sampleRate);
+        rate = safeRate;
         maxBlock = std::max (1, maximumBlockSize);
 
-        lowLatency.prepare (sampleRate, fftSizeFor (Quality::normal, sampleRate));
-        normal.prepare (sampleRate, fftSizeFor (Quality::normal, sampleRate));
-        high.prepare (sampleRate, fftSizeFor (Quality::high, sampleRate));
+        lowLatency.prepare (safeRate, fftSizeFor (Quality::normal, safeRate));
+        normal.prepare (safeRate, fftSizeFor (Quality::normal, safeRate));
+        high.prepare (safeRate, fftSizeFor (Quality::high, safeRate));
 
         for (std::size_t ch = 0; ch < maxChannels; ++ch)
         {
@@ -39,22 +61,22 @@ namespace unfurl
 
             for (auto* k : { &dryWeighting[ch], &wetWeighting[ch] })
             {
-                k->shelf.setCoefficients (Biquad::highShelf (sampleRate, 1500.0, 4.0));
-                k->highPass.setCoefficients (Biquad::highPass (sampleRate, 38.0, 0.5));
+                k->shelf.setCoefficients (Biquad::highShelf (safeRate, 1500.0, 4.0));
+                k->highPass.setCoefficients (Biquad::highPass (safeRate, 38.0, 0.5));
             }
         }
 
-        capture.prepare (sampleRate);
+        capture.prepare (safeRate);
         captureMono.assign (static_cast<std::size_t> (maxBlock), 0.0f);
         wasCapturing = false;
 
-        colour.prepare (sampleRate);
-        mix.prepare (sampleRate, 0.05);
-        output.prepare (sampleRate, 0.05);
-        deltaBlend.prepare (sampleRate, 0.02);
-        loudnessCoeff = std::exp (-1.0 / (3.0 * sampleRate));
-        autoGainCoeff = static_cast<float> (std::exp (-1.0 / (0.5 * sampleRate)));
-        switchStep = static_cast<float> (1.0 / (0.01 * sampleRate));
+        colour.prepare (safeRate);
+        mix.prepare (safeRate, 0.05);
+        output.prepare (safeRate, 0.05);
+        deltaBlend.prepare (safeRate, 0.02);
+        loudnessCoeff = std::exp (-1.0 / (3.0 * safeRate));
+        autoGainCoeff = static_cast<float> (std::exp (-1.0 / (0.5 * safeRate)));
+        switchStep = static_cast<float> (1.0 / (0.01 * safeRate));
         fresh = true;
         setParameters (params);
         reset();
@@ -253,9 +275,14 @@ namespace unfurl
             for (int i = 0; i < n; ++i)
             {
                 const auto j = offset + i;
-                const auto x = keyChans >= chans ? (chans == 1 && keyChans == 2 ? 0.5f * (key[0][j] + key[1][j]) : key[ch][j])
-                                                 : key[0][j];
-                out[i] = std::isfinite (x) ? x : 0.0f;
+                float x = 0.0f;
+                if (keyChans >= chans)
+                    x = (chans == 1 && keyChans == 2)
+                            ? 0.5f * (sanitiseSample (key[0][j]) + sanitiseSample (key[1][j]))
+                            : sanitiseSample (key[ch][j]);
+                else
+                    x = sanitiseSample (key[0][j]);
+                out[i] = x;
             }
         }
     }
@@ -374,11 +401,11 @@ namespace unfurl
             {
                 block[ch] = channels[ch] + done;
 
-                // A host or plug-in upstream can send NaN or infinity. Let it in and every
-                // filter and average downstream holds it for good, so it becomes silence here.
+                // A host or plug-in upstream can send NaN, infinity or extreme finite values.
+                // Let them in and every filter and average downstream holds them for good, so
+                // non-finite becomes silence and extreme magnitudes are clamped here.
                 for (int i = 0; i < n; ++i)
-                    if (! std::isfinite (block[ch][i]))
-                        block[ch][i] = 0.0f;
+                    block[ch][i] = sanitiseSample (block[ch][i]);
 
                 auto& d = dry[ch];
                 for (int i = 0; i < n; ++i)
@@ -425,15 +452,24 @@ namespace unfurl
                         wetPower += static_cast<double> (kw) * kw;
                     }
 
-                    dryLoudness = dryPower + loudnessCoeff * (dryLoudness - dryPower);
-                    wetLoudness = wetPower + loudnessCoeff * (wetLoudness - wetPower);
+                    if (std::isfinite (dryPower) && std::isfinite (wetPower))
+                    {
+                        dryLoudness = dryPower + loudnessCoeff * (dryLoudness - dryPower);
+                        wetLoudness = wetPower + loudnessCoeff * (wetLoudness - wetPower);
+                    }
                 }
 
                 auto wanted = 1.0f;
-                if (params.autoGain && dryLoudness > 1.0e-10 && wetLoudness > 1.0e-10)
-                    wanted = static_cast<float> (std::clamp (std::sqrt (dryLoudness / wetLoudness), 0.25, 4.0));
+                if (params.autoGain && std::isfinite (dryLoudness) && std::isfinite (wetLoudness)
+                    && dryLoudness > 1.0e-10 && wetLoudness > 1.0e-10)
+                {
+                    const auto ratio = std::sqrt (dryLoudness / wetLoudness);
+                    if (std::isfinite (ratio))
+                        wanted = static_cast<float> (std::clamp (ratio, 0.25, 4.0));
+                }
 
-                autoGainValue = wanted + autoGainCoeff * (autoGainValue - wanted);
+                if (std::isfinite (wanted))
+                    autoGainValue = wanted + autoGainCoeff * (autoGainValue - wanted);
 
                 for (std::size_t ch = 0; ch < chans; ++ch)
                 {

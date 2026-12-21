@@ -15,6 +15,7 @@ namespace unfurl
         {
             buffer.assign (maxDelay + 1, 0.0f);
             write = 0;
+            delay = std::min (delay, maxDelay);
         }
 
         void reset() noexcept

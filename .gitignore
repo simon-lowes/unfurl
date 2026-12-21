@@ -8,3 +8,5 @@ dist/
 *.user
 compile_commands.json
 __pycache__/
+*.o
+*.obj

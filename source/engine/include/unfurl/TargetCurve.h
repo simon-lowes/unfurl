@@ -64,6 +64,7 @@ namespace unfurl
 
         /** The base curve read at a frequency (log-frequency interpolation, held at the ends). */
         static float readBase (const std::vector<Point>& base, float hz) noexcept;
+        static float readBase (const Point* base, std::size_t count, float hz) noexcept;
 
         /** Reads every profile's base onto the bands. With a base given, that curve replaces
             the Universal profile's (for tests and tools). */
@@ -95,6 +96,8 @@ namespace unfurl
     private:
         std::array<std::vector<Point>, numTargetProfiles> profilePoints;
         std::array<std::vector<float>, numTargetProfiles> profileBands;
+        std::array<Point, maxCapturedPoints> capturedPoints {};
+        std::size_t capturedPointCount = 0;
         std::vector<float> target, centres;
         std::array<std::vector<float>, 4> shapes;
         TargetHandles current;
@@ -103,7 +106,5 @@ namespace unfurl
 
         static constexpr std::size_t capturedIndex = static_cast<std::size_t> (TargetProfile::captured);
         void readCapturedBands() noexcept;
-
-        const std::vector<Point>& basePoints() const noexcept { return profilePoints[static_cast<std::size_t> (currentProfile)]; }
     };
 } // namespace unfurl

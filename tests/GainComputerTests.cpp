@@ -371,3 +371,32 @@ TEST_CASE ("Band smoothing is on by default", "[gain][precise]")
     explicitlyOn.process (measured.data(), target.data());
     REQUIRE (plain.gainsDb() == explicitlyOn.gainsDb());
 }
+
+TEST_CASE ("Extreme finite band levels never latch Steady level gains to NaN", "[gain][steady][stability]")
+{
+    unfurl::GainComputer gc;
+    gc.prepare (std::vector<float> (32, 2000.0f));
+    gc.setAmount (1.0f);
+    gc.setLevelSmoothing (0.95f);
+
+    const std::vector<float> target (32, 0.0f);
+    std::vector<float> huge (32, 360.0f);
+    huge[0] = 365.0f;
+    gc.process (huge.data(), target.data());
+
+    for (auto g : gc.gainsDb())
+        REQUIRE (std::isfinite (g));
+
+    std::vector<float> extreme (32, 1.0e30f);
+    extreme[1] = -1.0e30f;
+    gc.process (extreme.data(), target.data());
+
+    for (auto g : gc.gainsDb())
+        REQUIRE (std::isfinite (g));
+
+    // Following normal audio must remain finite (no NaN latched in heldMakeUp).
+    const std::vector<float> normal (32, -20.0f);
+    gc.process (normal.data(), target.data());
+    for (auto g : gc.gainsDb())
+        REQUIRE (std::isfinite (g));
+}

@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <functional>
+#include <mutex>
 #include <vector>
 
 namespace unfurl
@@ -15,17 +16,17 @@ namespace unfurl
         never reaches the history, and undoing a step leaves the parameters it didn't touch
         alone. Gestures are tracked per parameter, so one left open (a drag cut short when the
         window closes) can't stop later changes being recorded. Message thread only: anything
-        from another thread is not recorded. */
+        from another thread is not recorded; clear() is synchronised for off-thread session loads. */
     class UndoHistory final : private juce::AudioProcessorParameter::Listener
     {
     public:
         explicit UndoHistory (juce::AudioProcessor& processor);
         ~UndoHistory() override;
 
-        bool canUndo() const { return manager.canUndo(); }
-        bool canRedo() const { return manager.canRedo(); }
-        bool undo() { return manager.undo(); }
-        bool redo() { return manager.redo(); }
+        bool canUndo() const;
+        bool canRedo() const;
+        bool undo();
+        bool redo();
 
         /** Forgets every step, and any gesture still open (a session was loaded). */
         void clear();
@@ -77,6 +78,7 @@ namespace unfurl
         void parameterGestureChanged (int index, bool starting) override;
 
         juce::AudioProcessor& processor;
+        mutable std::recursive_mutex lock;
         juce::UndoManager manager { 2000, 30 };   // a step counts 10 units: about 200 steps
         std::vector<char> gesturing;              // per parameter: a gesture is open
         int scopes = 0;

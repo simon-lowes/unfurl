@@ -212,3 +212,69 @@ TEST_CASE ("Preparing again, at another rate or block size, mid-stream", "[stabi
 
     REQUIRE (watch.finite);
 }
+
+TEST_CASE ("A burst of extreme finite floats never latches Steady level or auto-gain to NaN", "[stability]")
+{
+    unfurl::ToneShaper shaper;
+    shaper.prepare (48000.0, 512, 2);
+    unfurl::ToneShaperParameters p;
+    p.amount = 0.8f;
+    p.squashDb = 6.0f;
+    p.colour = 0.5f;
+    p.autoGain = true;
+    p.steadyLevel = true;
+    p.stereo = unfurl::StereoMode::midSide;
+    shaper.setParameters (p);
+    shaper.reset();
+
+    auto left = testing::pinkNoise (48000 * 4, 3, 0.2f);
+    auto right = testing::pinkNoise (left.size(), 4, 0.2f);
+    for (std::size_t i = 24000; i < 24512; ++i)
+        left[i] = right[i] = (i % 2 == 0) ? 1.0e38f : -1.0e38f;
+
+    for (std::size_t i = 0; i < left.size(); i += 512)
+    {
+        float* ch[] = { left.data() + i, right.data() + i };
+        shaper.process (ch, 2, static_cast<int> (std::min<std::size_t> (512, left.size() - i)));
+    }
+
+    Watch tail;
+    const auto from = left.size() - 48000;
+    tail.check (left.data() + from, 48000);
+    tail.check (right.data() + from, 48000);
+    REQUIRE (tail.finite);
+    REQUIRE (testing::rms (left.data() + from, 48000) > 0.01);
+}
+
+TEST_CASE ("DelayLine clamps delay when prepare shrinks capacity", "[stability][delay]")
+{
+    unfurl::DelayLine d;
+    d.prepare (64);
+    d.setDelay (48);
+    REQUIRE (d.getDelay() == 48);
+
+    d.prepare (8);
+    REQUIRE (d.getDelay() == 8);
+
+    for (int i = 1; i <= 20; ++i)
+    {
+        const auto y = d.process (static_cast<float> (i));
+        REQUIRE (std::isfinite (y));
+        if (i > 8)
+            REQUIRE (y == static_cast<float> (i - 8));
+    }
+}
+
+TEST_CASE ("ToneShaper and Colour tolerate invalid sample rates safely", "[stability]")
+{
+    for (const double badRate : { 0.0, -48000.0, 40.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() })
+    {
+        unfurl::ToneShaper shaper;
+        shaper.prepare (badRate, 256, 2);
+        std::vector<float> l (256, 0.1f), r (256, -0.1f);
+        float* ch[] = { l.data(), r.data() };
+        shaper.process (ch, 2, 256);
+        for (float s : l)
+            REQUIRE (std::isfinite (s));
+    }
+}

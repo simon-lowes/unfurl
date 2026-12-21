@@ -12,6 +12,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <atomic>
+#include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -72,8 +75,47 @@ namespace unfurl
             older one (tests/plugin/StateTests.cpp). */
         static constexpr int stateVersion = 1;
 
+        /** Lock-free atomic point storage for the editor's size, kept with the session. */
+        class AtomicPoint
+        {
+        public:
+            AtomicPoint() noexcept = default;
+            explicit AtomicPoint (juce::Point<int> p) noexcept { store (p); }
+            AtomicPoint (const AtomicPoint&) = delete;
+            AtomicPoint& operator= (const AtomicPoint&) = delete;
+
+            AtomicPoint& operator= (juce::Point<int> p) noexcept
+            {
+                store (p);
+                return *this;
+            }
+
+            operator juce::Point<int>() const noexcept { return load(); }
+
+            juce::Point<int> load() const noexcept
+            {
+                const auto bits = packed.load (std::memory_order_acquire);
+                const auto x = static_cast<int> (static_cast<std::int32_t> (static_cast<std::uint32_t> (bits >> 32)));
+                const auto y = static_cast<int> (static_cast<std::int32_t> (static_cast<std::uint32_t> (bits & 0xffffffffu)));
+                return { x, y };
+            }
+
+            void store (juce::Point<int> p) noexcept
+            {
+                const auto hi = static_cast<std::uint64_t> (static_cast<std::uint32_t> (static_cast<std::int32_t> (p.x)));
+                const auto lo = static_cast<std::uint64_t> (static_cast<std::uint32_t> (static_cast<std::int32_t> (p.y)));
+                packed.store ((hi << 32) | lo, std::memory_order_release);
+            }
+
+            bool operator== (juce::Point<int> other) const noexcept { return load() == other; }
+            bool operator!= (juce::Point<int> other) const noexcept { return load() != other; }
+
+        private:
+            std::atomic<std::uint64_t> packed { 0 };
+        };
+
         /** The editor's size, kept with the session. */
-        juce::Point<int> editorSize { 0, 0 };
+        AtomicPoint editorSize;
 
         /** Which build this is, for bug reports: "Unfurl 0.1.0 beta, build 57 (abc1234)". */
         static juce::String aboutThisBuild();
@@ -91,6 +133,7 @@ namespace unfurl
         bool isCapturing() const noexcept { return capturing.load (std::memory_order_relaxed); }
         float secondsCaptured() const noexcept { return capturedSeconds.load (std::memory_order_relaxed); }
         bool hasCapturedTarget() const;
+        juce::String capturedTargetText() const;
         static constexpr const char* capturedTargetProperty = "capturedTarget";
 
         /** The curve as kept in the session: "hz:dB" pairs separated by spaces, and back
@@ -117,7 +160,7 @@ namespace unfurl
             takeFileCaptureError() names it. */
         bool captureFromFiles (const juce::Array<juce::File>& files);
         /** True from captureFromFile() until the worker has finished with the file. */
-        bool isReadingFile() const noexcept { return readingFile.load (std::memory_order_acquire); }
+        bool isReadingFile() const noexcept { return fileState->reading.load (std::memory_order_acquire); }
         /** Why the last file made no curve; empty if it made one. Cleared once read. */
         juce::String takeFileCaptureError();
 
@@ -136,6 +179,12 @@ namespace unfurl
         ParameterReader reader;
         ToneShaper shaper;
 
+        // Non-audio-thread synchronisation: serialises state load/save, captured target sync
+        // (preserving SPSC TripleBuffer contracts), and latency updates. Never taken on the
+        // audio thread.
+        mutable std::mutex stateLock;
+        std::mutex latencyLock;
+
         // Capture: curves to and from the engine without locks (see setCapturing()).
         struct CapturedCurve
         {
@@ -148,19 +197,25 @@ namespace unfurl
         std::atomic<bool> capturing { false };
         std::atomic<float> capturedSeconds { 0.0f };
         void exchangeCapturedTarget() noexcept;
-        /** A curve for the session's Captured target, with the switch turned on. */
-        void keepCapturedCurve (const juce::String& text);
 
-        // Capture from a file: one worker; its result waits here for the message thread.
-        std::unique_ptr<juce::ThreadPool> fileReader; // made on first use: most instances never read a file
-        std::atomic<bool> readingFile { false }, stopReadingFile { false };
-        std::mutex fileResultLock;
-        std::optional<ReferenceFileCurve> fileResult; // guarded by fileResultLock
-        juce::String fileError;
+        // Capture from a file: shared state owned via shared_ptr so a stalled worker can never
+        // dereference a destroyed processor; fileReader is declared last so it tears down first.
+        struct FileCaptureState
+        {
+            std::atomic<bool> reading { false };
+            std::atomic<bool> stop { false };
+            std::mutex resultLock;
+            std::optional<ReferenceFileCurve> result; // guarded by resultLock
+        };
+        std::shared_ptr<FileCaptureState> fileState { std::make_shared<FileCaptureState>() };
+        juce::String fileError; // guarded by stateLock
 
-        double sampleRate = 48000.0;
+        std::atomic<double> sampleRate { 48000.0 };
         std::array<DelayLine, 2> bypassDelay;
         juce::AudioBuffer<float> bypassScratch;
+
+        // Declared last so the thread pool stops and joins before any member it relies on is destroyed.
+        std::unique_ptr<juce::ThreadPool> fileReader; // made on first use: most instances never read a file
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnfurlProcessor)
     };

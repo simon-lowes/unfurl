@@ -67,6 +67,7 @@ namespace unfurl
         float slideLimits() const noexcept;
 
         std::vector<float> gains, deviation, allowed, scratch, bandwidths, focus;
+        std::vector<double> powerWeights;
         float amountValue = 0.5f;
         float levelSmoothing = 0.0f;
         bool fullReach = false;

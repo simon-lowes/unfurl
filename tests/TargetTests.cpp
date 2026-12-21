@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <limits>
 
 using Catch::Matchers::WithinAbs;
 
@@ -28,6 +29,8 @@ TEST_CASE ("Target files refuse what they can't use", "[target]")
     REQUIRE_THROWS (unfurl::TargetCurve::parse ("100 0\n200 1 2\n"));
     REQUIRE_THROWS (unfurl::TargetCurve::parse ("100 0\n200,5 1\n"));
     REQUIRE_THROWS (unfurl::TargetCurve::parse ("-100 0\n200 1\n"));
+    REQUIRE_THROWS (unfurl::TargetCurve::parse ("100 1e300\n200 0\n"));
+    REQUIRE_THROWS (unfurl::TargetCurve::parse ("100 0\n1e300 0\n"));
 }
 
 TEST_CASE ("The built-in base target is a pink slope with gentle extremes", "[target]")
@@ -196,4 +199,45 @@ TEST_CASE ("Switching the profile changes the target, keeps the handles and does
     curve.setProfile (static_cast<TargetProfile> (7));
     REQUIRE (curve.profile() == TargetProfile::universal);
     REQUIRE (curve.bandsDb() == universal);
+}
+
+TEST_CASE ("handleShape rejects out-of-range handles and non-finite frequencies", "[target][handles]")
+{
+    REQUIRE (unfurl::TargetCurve::handleShape (-1, 1000.0f) == 0.0f);
+    REQUIRE (unfurl::TargetCurve::handleShape (4, 1000.0f) == 0.0f);
+    REQUIRE (unfurl::TargetCurve::handleShape (99, 1000.0f) == 0.0f);
+    REQUIRE (unfurl::TargetCurve::handleShape (0, std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+    REQUIRE (unfurl::TargetCurve::handleShape (2, std::numeric_limits<float>::infinity()) == 0.0f);
+}
+
+TEST_CASE ("setCapturedBase before prepare is real-time safe and kept across prepare", "[target][capture][realtime]")
+{
+    unfurl::TargetCurve curve;
+    const unfurl::TargetCurve::Point tilt[] { { 20.0f, 8.0f }, { 20000.0f, -8.0f } };
+
+    {
+        testing::AllocationCounter counter;
+        curve.setProfile (unfurl::TargetProfile::captured);
+        curve.setCapturedBase (nullptr, 0);
+        REQUIRE_FALSE (curve.hasCapturedBase());
+        REQUIRE (std::isfinite (curve.at (1000.0f)));
+
+        curve.setCapturedBase (tilt, 2);
+        REQUIRE (curve.hasCapturedBase());
+        REQUIRE_THAT (curve.at (20.0f), WithinAbs (8.0, 1.0e-4));
+        REQUIRE (counter.count() == 0);
+    }
+
+    unfurl::BandLayout layout;
+    layout.prepare (48000.0, 2048, {});
+    curve.prepare (layout);
+    REQUIRE (curve.hasCapturedBase());
+    REQUIRE (curve.bandsDb().front() > curve.bandsDb().back() + 10.0f);
+
+    {
+        testing::AllocationCounter counter;
+        curve.setCapturedBase (nullptr, 0);
+        REQUIRE_FALSE (curve.hasCapturedBase());
+        REQUIRE (counter.count() == 0);
+    }
 }

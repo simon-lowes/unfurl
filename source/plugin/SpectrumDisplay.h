@@ -8,6 +8,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
+#include <functional>
+#include <vector>
 
 namespace unfurl
 {
@@ -19,7 +21,8 @@ namespace unfurl
     class SpectrumDisplay final : public juce::Component, public juce::SettableTooltipClient
     {
     public:
-        explicit SpectrumDisplay (juce::AudioProcessorValueTreeState& state);
+        explicit SpectrumDisplay (juce::AudioProcessorValueTreeState& state,
+                                  std::function<juce::String()> capturedTarget = {});
         ~SpectrumDisplay() override;
 
         void setFrame (const DisplayFrame& frame);
@@ -53,12 +56,15 @@ namespace unfurl
         float shapeYForDb (float db) const noexcept;
         float gainYForDb (float db) const noexcept;
         const std::vector<TargetCurve::Point>& targetBase() const;
-        float targetShapeAt (float hz) const;
-        float targetShapeMean() const;
+        float targetShapeAt (const std::vector<TargetCurve::Point>& base, float hz) const;
+        float targetShapeMean (const std::vector<TargetCurve::Point>& base) const;
         float handleValue (int handle) const;
         juce::RangedAudioParameter* handleParameter (int handle) const;
 
         juce::AudioProcessorValueTreeState& state;
+        std::function<juce::String()> capturedTargetProvider;
+        mutable juce::String cachedCapturedText;
+        mutable std::vector<TargetCurve::Point> cachedCapturedPoints;
         DisplayFrame latest;
         std::array<float, DisplayFrame::maxBands> smoothedInput {};
         int hovered = -1, dragging = -1;
