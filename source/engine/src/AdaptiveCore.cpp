@@ -37,6 +37,9 @@ namespace unfurl
         combinedDb.assign (bands.numBands(), 0.0f);
         binGainsDb.assign (bands.numBins(), 0.0f);
         binGainsLinear.assign (bands.numBins(), 1.0f);
+        gainHistory.assign (lookAheadFrames * bands.numBands(), 0.0f);
+        appliedDb.assign (bands.numBands(), 0.0f);
+        historyIndex = 0;
     }
 
     void AdaptiveCore::reset() noexcept
@@ -51,6 +54,9 @@ namespace unfurl
         std::fill (combinedDb.begin(), combinedDb.end(), 0.0f);
         std::fill (binGainsDb.begin(), binGainsDb.end(), 0.0f);
         std::fill (binGainsLinear.begin(), binGainsLinear.end(), 1.0f);
+        std::fill (gainHistory.begin(), gainHistory.end(), 0.0f);
+        std::fill (appliedDb.begin(), appliedDb.end(), 0.0f);
+        historyIndex = 0;
     }
 
     void AdaptiveCore::setTimes (AnalysisTimes times) noexcept
@@ -206,7 +212,16 @@ namespace unfurl
         if (! binGainsWanted)
             return;
 
-        bands.bandGainsToBinGains (combinedDb.data(), binGainsDb.data());
+        // The gains of lookAheadFrames updates ago leave the history and this update's take
+        // their place, whether look-ahead is on or not, so it can be switched at any time.
+        // These are the gains after any stereo link (link() runs before this).
+        const auto numBands = combinedDb.size();
+        const auto slot = gainHistory.begin() + static_cast<std::ptrdiff_t> (historyIndex * numBands);
+        std::copy (slot, slot + static_cast<std::ptrdiff_t> (numBands), appliedDb.begin());
+        std::copy (combinedDb.begin(), combinedDb.end(), slot);
+        historyIndex = (historyIndex + 1) % lookAheadFrames;
+
+        bands.bandGainsToBinGains ((lookAhead ? combinedDb : appliedDb).data(), binGainsDb.data());
 
         for (std::size_t k = 0; k < binGainsDb.size(); ++k)
             binGainsLinear[k] = dbToGain (binGainsDb[k]);

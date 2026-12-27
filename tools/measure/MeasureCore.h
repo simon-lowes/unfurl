@@ -292,6 +292,19 @@ namespace unfurl::measure
     /** A Markdown table of figures. */
     std::string toMarkdown (const std::vector<Figure>& figures);
 
+    /** Whether the EQ the music gets moves ahead of what it reacts to (README.md here,
+        respond.heard.early.*): heardGains() with two keys that are the same, sample for sample,
+        up to a change C, after which the second one's balance changes (pink noise with
+        corpus::balanceSwitches()'s dark tilt, then brightened: 8 dB down below 250 Hz and up
+        above 4 kHz, at the same RMS). C is the first multiple of twice High's FFT size at or
+        after 1.5 s, so it falls on a hop of every path and the gains have settled from the
+        reset. Returns the largest difference between the two, in dB over every band, at the
+        grid points before C: exactly 0 when every gain a click gets was worked out from audio
+        before the click (Normal and High with Look-ahead off), more when a frame's gains reach
+        back over the frame (Look-ahead on). Refuses what heardGains() refuses
+        (std::invalid_argument), before anything is rendered. */
+    double heardEarlyChangeDb (const ToneShaperParameters& parameters, double sampleRate, std::size_t step);
+
     /** Synthetic corpus (deterministic). */
     namespace corpus
     {

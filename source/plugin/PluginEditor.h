@@ -46,6 +46,7 @@ namespace unfurl
         juce::TextButton& preciseButton() noexcept { return precise; }
         juce::TextButton& bandFitButton() noexcept { return bandFit; }
         juce::TextButton& cleanButton() noexcept { return clean; }
+        juce::TextButton& lookAheadButton() noexcept { return lookAhead; }
         juce::TextButton& sidechainButton() noexcept { return sidechain; }
         juce::TextButton& deltaButton() noexcept { return delta; }
         juce::TextButton& captureButton() noexcept { return capture; }
@@ -111,9 +112,9 @@ namespace unfurl
         void chooseTarget (int itemId);
         std::unique_ptr<juce::ParameterAttachment> longTermDisplay;   // Long-term sets four parameters (setLongTerm)
         std::unique_ptr<juce::ParameterAttachment> stereoDisplay; // greys Link out where it does nothing
-        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, bandFit { "Fit" }, sidechain { "Sidechain" }, clean { "Clean" };
+        juce::TextButton autoGain { "Auto gain" }, delta { "Delta" }, steady { "Steady" }, longTerm { "Long-term" }, fullReach { "Full reach" }, precise { "Precise" }, bandFit { "Fit" }, sidechain { "Sidechain" }, clean { "Clean" }, lookAhead { "Look-ahead" };
         juce::TextButton capture { "Capture" }, captured { "Captured" }, captureFile { "File" };   // before the attachments, which must go first
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttachment, deltaAttachment, steadyAttachment, fullReachAttachment, preciseAttachment, bandFitAttachment, capturedAttachment, sidechainAttachment, cleanAttachment, lookAheadAttachment;
         juce::TextButton previous { "<" }, next { ">" }, save { "Save" };
         void updateCaptureButton();
         void chooseReferenceFile();

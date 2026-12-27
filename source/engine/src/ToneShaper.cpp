@@ -207,6 +207,10 @@ namespace unfurl
 
         normal.setMinimumPhase (p.phase == Phase::minimum);
         high.setMinimumPhase (p.phase == Phase::minimum);
+        // Look-ahead changes only which frame's gains Normal and High apply: no reset, no fade,
+        // no change of latency. Low latency applies its gains after the frame in any case.
+        normal.setLookAhead (p.lookAhead);
+        high.setLookAhead (p.lookAhead);
 
         colour.setAmount (p.colour);
         mix.setTarget (std::clamp (p.mix, 0.0f, 1.0f));

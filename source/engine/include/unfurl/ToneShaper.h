@@ -64,6 +64,8 @@ namespace unfurl
         bool bandFit = false;         // with longTermMatch: the gains land in the long-term spectrum as set (BandFit)
         Phase phase = Phase::linear;  // Normal and High only
         bool clean = false;           // Normal and High only: apply without hop-rate sidebands (SpectralProcessor)
+        bool lookAhead = true;        // Normal and High only: on, a frame's gains reach that frame (as before); off, only four
+                                      // hops later, so no gain reaches audio before the audio it was worked out from
         bool capturing = false;       // listen to the input and learn the Captured target from it (see ToneShaper)
         bool sidechain = false;       // analyse (and capture from) the key given to process(), not the input
     };
@@ -75,7 +77,8 @@ namespace unfurl
         A change of quality, stereo mode or Clean while running fades the output out over 10 ms,
         switches, stays silent while the new path fills (its latency), then fades back in:
         a short gap rather than a cut and a burst. Before any audio has gone through since
-        prepare() or reset(), it switches at once.
+        prepare() or reset(), it switches at once. Phase and Look-ahead switch at once at any
+        time (neither changes the latency or needs a reset).
 
         prepare() allocates everything; process() is real-time safe. */
     class ToneShaper

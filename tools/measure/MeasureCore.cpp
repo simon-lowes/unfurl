@@ -3099,6 +3099,168 @@ namespace unfurl::measure
             }
         }
 
+        // 4b. Look-ahead off (.nolookahead): Normal and High apply to each frame the gains worked
+        //     out four hops earlier, from audio that ends where the frame begins, so the EQ never
+        //     moves ahead of what it reacts to. Section 4's figures look-ahead can move, on the same
+        //     material and settings; section 3a's as heard; how far the EQ the music gets moves
+        //     before a change reaches it, with Look-ahead on and off; and the target reached.
+        {
+            const auto noise = corpus::bumpedNoise (rate, 8.0, 0.1f);
+            auto clicked = noise;
+            const auto clickAt = static_cast<std::size_t> (6.0 * rate);
+            clicked[clickAt] += 1.0f;
+            auto clickedSmall = noise;
+            clickedSmall[clickAt] += 0.1f;
+            const auto mixDry = corpus::mix (rate, seconds);
+            const auto from = clickAt - static_cast<std::size_t> (0.2 * rate);
+
+            // A click's response: the render with it less the render without, around the click.
+            const auto response = [&] (const Signal& without, const Signal& with)
+            {
+                const auto to = std::min (with.size(), clickAt + static_cast<std::size_t> (0.2 * rate));
+                Signal h (to - from);
+                for (std::size_t i = from; i < to; ++i)
+                    h[i - from] = with[i] - without[i];
+                return impulseFigures (h, clickAt - from, rate);
+            };
+
+            for (const auto& variant : allVariants)
+            {
+                const auto q = variant.quality;
+                if (q == Quality::lowLatency)
+                    continue;
+
+                const auto off = [&]
+                {
+                    auto d = measure::defaults (q);
+                    d.phase = variant.phase;
+                    d.clean = variant.clean;
+                    d.lookAhead = false;
+                    return d;
+                };
+                const std::string name = variantName (variant) + ".nolookahead";
+                const std::string label = variantLabel (variant) + ", Look-ahead off";
+
+                auto slow = off();
+                slow.speed = Speed::slow;
+                const auto a = render ({ noise }, rate, slow)[0];
+                const auto imp = response (a, render ({ clicked }, rate, slow)[0]);
+                add ("prering.energy." + name, "Pre-ringing energy (share arriving before the click), " + label, imp.preRingEnergyDb, "dB");
+                add ("prering.ms." + name, "Pre-ringing length above -40 dB, " + label, imp.preRingMs, "ms");
+                add ("prering.filter." + name, "Pre-ringing energy of the filter alone (a click 20 dB down, which barely moves the gains), " + label,
+                     response (a, render ({ clickedSmall }, rate, slow)[0]).preRingEnergyDb, "dB");
+
+                if (variant.phase == Phase::minimum)
+                {
+                    auto lt = slow;
+                    lt.longTermMatch = lt.fullReach = lt.preciseMatch = lt.bandFit = true;
+                    add ("prering.energy.longterm.fullreach.precise.bandfit." + name,
+                         "Pre-ringing energy (share arriving before the click), Long-term match, Full reach, Precise and Band fit, " + label,
+                         response (render ({ noise }, rate, lt)[0], render ({ clicked }, rate, lt)[0]).preRingEnergyDb, "dB");
+                }
+
+                // As section 4 builds a new instance's settings for its Clean variants.
+                if (variant.clean)
+                {
+                    auto ni = newInstance (0.5f);
+                    ni.quality = q;
+                    ni.phase = variant.phase;
+                    ni.clean = true;
+                    ni.steadyLevel = true;
+                    ni.speed = Speed::slow;
+                    ni.lookAhead = false;
+                    add ("prering.energy.newinstance." + name, "Pre-ringing energy (share arriving before the click), a new instance's settings, " + label,
+                         response (render ({ noise }, rate, ni)[0], render ({ clicked }, rate, ni)[0]).preRingEnergyDb, "dB");
+                }
+
+                auto zero = off();
+                zero.amount = 0.0f;
+                add ("null.amount0." + name, "Null against the input at Amount 0, " + label, residualDb (render ({ mixDry }, rate, zero)[0], mixDry), "dB");
+
+                long worst = 0;
+                for (const auto r : { 44100.0, 48000.0, 96000.0 })
+                {
+                    const auto in = corpus::mix (r, 4.0);
+                    const auto raw = render ({ in }, r, off(), 256, false)[0];
+                    const auto lag = compare::findLag (in, raw, static_cast<long> (r / 2));
+                    const auto error = lag - ToneShaper::latencyFor (q, r);
+                    if (std::abs (error) > std::abs (worst))
+                        worst = error;
+                }
+                add ("latency.error." + name, "Measured minus reported latency (worst of 44.1/48/96 kHz), " + label, static_cast<double> (worst), "samples");
+            }
+
+            // Section 3a's EQ as heard, with Look-ahead off: the same material, grid and paths.
+            struct Path { const char* name; const char* label; Quality quality; bool clean; };
+            const Path paths[] { { "normal", "Normal", Quality::normal, false },
+                                 { "normal.clean", "Normal, Clean", Quality::normal, true },
+                                 { "high", "High", Quality::high, false },
+                                 { "high.clean", "High, Clean", Quality::high, true } };
+
+            for (const auto speed : { Speed::fast, Speed::medium })
+            for (const auto& path : paths)
+            {
+                if (path.quality == Quality::high && path.clean)
+                    continue;
+
+                auto p = defaults (path.quality);
+                p.speed = speed;
+                p.clean = path.clean;
+                p.lookAhead = false;
+                const auto r = heardResponsiveness (p, rate, quick ? 4.0 : 6.0, quick ? 4 : 6, static_cast<std::size_t> (quick ? 512 : 256));
+
+                const std::string suffix = std::string (speed == Speed::fast ? ".fast." : ".medium.") + path.name + ".nolookahead";
+                const std::string label = std::string (speed == Speed::fast ? "Fast, " : "Medium, ") + path.label + ", Look-ahead off";
+                add ("respond.heard.t50.shape" + suffix, "Responsiveness as heard: seconds until the balance the music gets (level offset taken out) covers half of a change in balance (" + label + ")", r.shape.t50, "s", 3);
+                add ("respond.heard.t90.shape" + suffix, "Responsiveness as heard: seconds until the balance the music gets (level offset taken out) covers nine tenths of a change in balance (" + label + ")", r.shape.t90, "s", 3);
+                add ("respond.heard.t50" + suffix, "Responsiveness as heard: seconds until the EQ the music gets covers half of a change in balance (" + label + ")", r.gains.t50, "s", 3);
+                add ("respond.heard.t90" + suffix, "Responsiveness as heard: seconds until the EQ the music gets covers nine tenths of a change in balance (" + label + ")", r.gains.t90, "s", 3);
+                add ("respond.heard.change.shape" + suffix, "Responsiveness as heard: RMS change of the balance the music gets between the dark and bright sections (" + label + ")", r.shape.changeDb, "dB");
+                add ("respond.heard.lead" + suffix, "Responsiveness as heard: seconds the balance reaches the music ahead of the computed gains (their t50 less its t50; " + label + ")", r.lead, "s", 3);
+            }
+
+            // How far the EQ the music gets moves before a change in balance reaches it
+            // (heardEarlyChangeDb()): with Look-ahead on, a frame's gains reach back over the
+            // frame; off, not at all.
+            for (const auto& path : paths)
+            for (const auto ahead : { true, false })
+            {
+                auto p = defaults (path.quality);
+                p.speed = Speed::fast;
+                p.clean = path.clean;
+                p.lookAhead = ahead;
+                add (std::string ("respond.heard.early.fast.") + path.name + (ahead ? "" : ".nolookahead"),
+                     std::string ("Largest change in the EQ the music gets ahead of a change in balance (as heard, in any band; Fast, ") + path.label + (ahead ? "" : ", Look-ahead off") + ")",
+                     heardEarlyChangeDb (p, rate, static_cast<std::size_t> (quick ? 512 : 256)), "dB", 3);
+            }
+
+            // Section 1's target error at Amount 100%, by default and with the long-term options
+            // and Clean, with Look-ahead off: the same sources and scoring.
+            {
+                const Signal sources[] { corpus::vocal (rate, seconds), corpus::drums (rate, seconds), corpus::bass (rate, seconds),
+                                         corpus::mix (rate, seconds), corpus::bumpedNoise (rate, seconds, 0.1f) };
+                double dryMean = 0.0, fullMean = 0.0, cleanFitFullMean = 0.0;
+                for (const auto& s : sources)
+                {
+                    const auto dryBands = longTermBands (s, rate, settle);
+                    const auto score = [&] (const ToneShaperParameters& q)
+                    { return targetError (longTermBands (render ({ s }, rate, q)[0], rate, settle), target, centres, &dryBands); };
+                    dryMean += targetError (dryBands, target, centres, &dryBands);
+
+                    auto p = defaults();
+                    p.amount = 1.0f;
+                    p.lookAhead = false;
+                    fullMean += score (p);
+                    p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = p.clean = true;
+                    cleanFitFullMean += score (p);
+                }
+                add ("target.mean.reduction100.nolookahead", "Share of the target error removed at Amount 100%, Look-ahead off (corpus mean)", 100.0 * (1.0 - fullMean / dryMean), "%");
+                add ("target.mean.reduction100.longterm.fullreach.precise.bandfit.clean.nolookahead",
+                     "Share of the target error removed at Amount 100%, Long-term match, Full reach, Precise, Band fit and Clean, Look-ahead off (corpus mean)",
+                     100.0 * (1.0 - cleanFitFullMean / dryMean), "%");
+            }
+        }
+
         // 5. CPU: stereo mix, typical settings, per mode, as a share of real time on one core.
         // Each figure is the fastest of three renders: the slower ones measure whatever else the
         // machine was doing (single runs moved by up to a point between runs).
@@ -3192,5 +3354,55 @@ namespace unfurl::measure
         for (const auto& f : figures)
             s << "| `" << f.id << "` | " << f.what << " | " << std::fixed << std::setprecision (f.decimals) << f.value << " | " << f.unit << " |\n";
         return s.str();
+    }
+
+    double heardEarlyChangeDb (const ToneShaperParameters& parameters, double sampleRate, std::size_t step)
+    {
+        // heardGains()'s own checks, made here so nothing is rendered before a refusal.
+        if (parameters.colour > 0.0f || parameters.autoGain || parameters.delta || parameters.mix < 1.0f)
+            throw std::invalid_argument ("heardEarlyChangeDb: Colour, auto-gain, Delta and a Mix below 100% would make the clicks read more than the EQ");
+
+        const auto half = ToneShaper::fftSizeFor (Quality::high, sampleRate);
+        const auto size = 2 * half;
+        if (step == 0 || size % step != 0)
+            throw std::invalid_argument ("heardEarlyChangeDb: the step must divide twice High's FFT size");
+
+        // The change falls on a multiple of 2H, so on a hop of every path at this rate; the key
+        // runs on for 2H past it, so every frame that holds a click before it has heard the
+        // second key's change (a frame reaches at most H, High's, either side of a click).
+        const auto earliest = static_cast<std::size_t> (std::ceil (1.5 * sampleRate));
+        const auto change = (earliest + size - 1) / size * size;
+        const auto length = change + size;
+
+        // The first key: the dark noise throughout. The second: the same until the change, then
+        // brightened (the filters run from the start, so nothing but the balance changes there),
+        // at the first one's RMS over the same stretch.
+        const auto first = corpus::balanceSwitches (sampleRate, static_cast<double> (length) / sampleRate, 1);
+        if (first.size() != length)
+            throw std::logic_error ("heardEarlyChangeDb: the key came out the wrong length");
+
+        Biquad low, high;
+        low.setCoefficients (Biquad::lowShelf (sampleRate, 250.0, -8.0));
+        high.setCoefficients (Biquad::highShelf (sampleRate, 4000.0, 8.0));
+        auto brightened = first;
+        for (auto& x : brightened)
+            x = high.process (low.process (x));
+
+        const auto brightRms = rmsOf (brightened, change);
+        const auto level = brightRms > 0.0 ? rmsOf (first, change) / brightRms : 0.0;
+        auto second = first;
+        for (auto i = change; i < length; ++i)
+            second[i] = static_cast<float> (level * brightened[i]);
+
+        const auto heardFirst = heardGains (parameters, sampleRate, first, step);
+        const auto heardSecond = heardGains (parameters, sampleRate, second, step);
+
+        // heardGains()'s grid: tau_m = H + m * step.
+        double largest = 0.0;
+        for (std::size_t m = 0; m < heardFirst.size() && half + m * step < change; ++m)
+            for (std::size_t b = 0; b < heardFirst[m].size(); ++b)
+                largest = std::max (largest, std::abs (static_cast<double> (heardFirst[m][b]) - static_cast<double> (heardSecond[m][b])));
+
+        return largest;
     }
 } // namespace unfurl::measure

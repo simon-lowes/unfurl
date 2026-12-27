@@ -58,6 +58,9 @@ namespace unfurl
         void setFullReach (bool on) noexcept { for (auto& c : cores) c.setFullReach (on); }
         void setPreciseMatch (bool on) noexcept { for (auto& c : cores) c.setPreciseMatch (on); }
         void setBandFit (bool on) noexcept { for (auto& c : cores) c.setBandFit (on); }
+        /** Look-ahead (AdaptiveCore::setLookAhead()): for the paths that apply a frame's gains
+            to the frame they analysed (Normal and High). On by default, as before. */
+        void setLookAhead (bool on) noexcept { for (auto& c : cores) c.setLookAhead (on); }
 
         /** The core channel ch is analysed by (all channels share core 0 when linked). */
         const AdaptiveCore& core (std::size_t ch = 0) const noexcept { return cores[linked ? 0 : ch]; }

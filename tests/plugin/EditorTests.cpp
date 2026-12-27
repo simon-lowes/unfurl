@@ -390,6 +390,54 @@ TEST_CASE ("The Clean switch drives its parameter, starts on and fits beside Pha
     }
 }
 
+TEST_CASE ("The Look-ahead switch drives its parameter, starts on, reaches the engine and fits beside Clean at every width", "[editor][lookahead]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    auto& button = editor.lookAheadButton();
+
+    // On: Normal and High apply each frame's gains to that frame, as every earlier build did.
+    REQUIRE (button.getToggleState());
+    REQUIRE (button.getClickingTogglesState());
+    REQUIRE (button.getTooltip().isNotEmpty());
+    REQUIRE_THAT (value (processor, unfurl::ids::lookAhead), WithinAbs (1.0, 1.0e-6));
+
+    button.setToggleState (false, juce::sendNotificationSync);   // as a click does
+    REQUIRE_THAT (value (processor, unfurl::ids::lookAhead), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_FALSE (unfurl::ParameterReader (processor.state()).read().lookAhead);
+    play (processor, 0.1);
+    REQUIRE_FALSE (processor.engine().parameters().lookAhead);
+
+    // A host or a session setting it shows on the switch.
+    set (processor, unfurl::ids::lookAhead, 1.0f);
+    REQUIRE (button.getToggleState());
+    set (processor, unfurl::ids::lookAhead, 0.0f);
+    REQUIRE_FALSE (button.getToggleState());
+
+    for (const auto width : { unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::defaultWidth })
+    {
+        editor.setSize (width, unfurl::UnfurlEditor::defaultHeight);
+        const auto bounds = button.getBounds();
+        INFO (width);
+        REQUIRE (button.isVisible());
+        REQUIRE (bounds.getWidth() > 0);
+        REQUIRE (bounds.getX() >= 0);
+        REQUIRE (bounds.getRight() <= width);
+        for (auto* other : { static_cast<juce::Component*> (&editor.phaseBox()), static_cast<juce::Component*> (&editor.cleanButton()),
+                             static_cast<juce::Component*> (&editor.sidechainButton()), static_cast<juce::Component*> (&editor.targetBox()) })
+        {
+            REQUIRE (other->isVisible());
+            REQUIRE_FALSE (bounds.intersects (other->getBounds()));
+        }
+        REQUIRE (editor.sidechainButton().getX() >= 0);
+    }
+
+    // A factory preset leaves it as it is (how Normal and High apply the EQ, like Phase and Clean).
+    processor.presetManager().loadFactoryPreset (2);
+    REQUIRE_THAT (value (processor, unfurl::ids::lookAhead), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_FALSE (button.getToggleState());
+}
+
 TEST_CASE ("The Sidechain switch drives its parameter and starts off", "[editor][sidechain]")
 {
     unfurl::UnfurlProcessor processor;

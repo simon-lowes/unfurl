@@ -107,6 +107,7 @@ TEST_CASE ("Sessions missing newer parameters load them as the plug-in played be
     p.state().getParameter (unfurl::ids::drumsTarget)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::stereoLink)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::mixTarget)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::lookAhead)->setValueNotifyingHost (0.0f);   // on by default: turned off here
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -129,6 +130,7 @@ TEST_CASE ("Sessions missing newer parameters load them as the plug-in played be
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::drumsTarget)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::stereoLink)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::lookAhead)->load(), WithinAbs (1.0, 1.0e-6));   // on, as before it
     REQUIRE_FALSE (p.hasCapturedTarget());
 }
 
@@ -309,6 +311,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::drumsTarget, 0.0f },        // off: the Target choice, as the first beta had
         { unfurl::ids::stereoLink, 0.0f },         // 0 %: each channel's gains its own, as the first beta had
         { unfurl::ids::mixTarget, 0.0f },          // off: the Target choice, as the first beta had
+        { unfurl::ids::lookAhead, 1.0f },          // on: Normal and High apply each frame's gains to that frame, as in the first beta
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -371,6 +374,8 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE_FALSE (engineAfter (unfurl::ids::bandFit, 0.0f).bandFit);
     REQUIRE (engineAfter (unfurl::ids::clean, 1.0f).clean);
     REQUIRE_FALSE (engineAfter (unfurl::ids::clean, 0.0f).clean);
+    REQUIRE_FALSE (engineAfter (unfurl::ids::lookAhead, 0.0f).lookAhead);
+    REQUIRE (engineAfter (unfurl::ids::lookAhead, 1.0f).lookAhead);
     REQUIRE_THAT (engineAfter (unfurl::ids::stereoLink, 0.4f).stereoLink, WithinAbs (0.4, 1.0e-6));
     REQUIRE_THAT (engineAfter (unfurl::ids::stereoLink, 0.0f).stereoLink, WithinAbs (0.0, 1.0e-6));
     REQUIRE (engineAfter (unfurl::ids::sidechain, 1.0f).sidechain);
@@ -546,9 +551,9 @@ TEST_CASE ("New instances get the improvements; sessions saved before them keep 
 
 TEST_CASE ("Full mix target: added last, off unless a session saved it on, and off after any factory preset", "[state][compatibility][profile]")
 {
-    // Appended after every earlier parameter, so none of their places in this list moved (the
-    // order VST3 and CLAP hosts list them in; those save automation by ID). Audio Units list
-    // them in another order, which the next test checks.
+    // Appended after every earlier parameter (and Look-ahead after it), so none of their places
+    // in this list moved (the order VST3 and CLAP hosts list them in; those save automation by
+    // ID). Audio Units list them in another order, which the next test checks.
     unfurl::UnfurlProcessor p;
     const char* const order[] {
         unfurl::ids::amount, unfurl::ids::weight, unfurl::ids::body, unfurl::ids::presence, unfurl::ids::air,
@@ -557,7 +562,7 @@ TEST_CASE ("Full mix target: added last, off unless a session saved it on, and o
         unfurl::ids::output, unfurl::ids::autoGain, unfurl::ids::delta, unfurl::ids::steadyLevel, unfurl::ids::longTermMatch,
         unfurl::ids::targetProfile, unfurl::ids::phase, unfurl::ids::fullReach, unfurl::ids::useCaptured, unfurl::ids::sidechain,
         unfurl::ids::preciseMatch, unfurl::ids::bandFit, unfurl::ids::clean, unfurl::ids::drumsTarget, unfurl::ids::stereoLink,
-        unfurl::ids::mixTarget
+        unfurl::ids::mixTarget, unfurl::ids::lookAhead
     };
     REQUIRE (p.getParameters().size() == static_cast<int> (std::size (order)));
     for (int i = 0; i < p.getParameters().size(); ++i)
@@ -597,6 +602,42 @@ TEST_CASE ("Full mix target: added last, off unless a session saved it on, and o
         INFO (unfurl::PresetManager::factoryPresets()[static_cast<std::size_t> (i)].name);
         REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
     }
+}
+
+TEST_CASE ("Look-ahead: added last, on unless a session saved it off, and left as it is by a factory preset", "[state][compatibility][lookahead]")
+{
+    unfurl::UnfurlProcessor p;
+    const auto& parameters = p.getParameters();
+    REQUIRE (dynamic_cast<juce::RangedAudioParameter*> (parameters.getLast())->getParameterID() == unfurl::ids::lookAhead);
+
+    // On in a new instance and in every session saved before it (the order test above and
+    // "Sessions missing newer parameters" check those): Normal and High play as before.
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::lookAhead)->load(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE (unfurl::ParameterReader (p.state()).read().lookAhead);
+
+    // Saved off, it loads off, and the engine gets it.
+    p.state().getParameter (unfurl::ids::lookAhead)->setValueNotifyingHost (0.0f);
+    unfurl::UnfurlProcessor reloaded;
+    load (reloaded, save (p));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::lookAhead)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_FALSE (unfurl::ParameterReader (reloaded.state()).read().lookAhead);
+
+    // Saved on, it loads on.
+    p.state().getParameter (unfurl::ids::lookAhead)->setValueNotifyingHost (1.0f);
+    load (reloaded, save (p));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::lookAhead)->load(), WithinAbs (1.0, 1.0e-6));
+
+    // How Normal and High apply the EQ is the user's, as Phase and Clean are: no factory preset
+    // changes it, whichever way it is set.
+    auto& pm = reloaded.presetManager();
+    for (const auto setting : { 0.0f, 1.0f })
+        for (int i = 0; i < pm.numFactoryPresets(); ++i)
+        {
+            reloaded.state().getParameter (unfurl::ids::lookAhead)->setValueNotifyingHost (setting);
+            pm.loadFactoryPreset (i);
+            INFO (unfurl::PresetManager::factoryPresets()[static_cast<std::size_t> (i)].name << ", Look-ahead " << setting);
+            REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::lookAhead)->load(), WithinAbs (setting, 1.0e-6));
+        }
 }
 
 TEST_CASE ("Audio Unit parameter order: every earlier parameter keeps its place, new ones come after", "[state][compatibility]")
@@ -639,8 +680,8 @@ TEST_CASE ("Audio Unit parameter order: every earlier parameter keeps its place,
         unfurl::ids::squash, unfurl::ids::stereo, unfurl::ids::weight, unfurl::ids::autoGain, unfurl::ids::focusHigh,
         unfurl::ids::bandFit, unfurl::ids::steadyLevel, unfurl::ids::squashCharacter, unfurl::ids::preciseMatch, unfurl::ids::targetProfile
     };
-    // Then each added since, with a hint above all before it.
-    const char* const added[] { unfurl::ids::mixTarget };
+    // Then each added since, each with a hint above all before it: Full mix 2, Look-ahead 3.
+    const char* const added[] { unfurl::ids::mixTarget, unfurl::ids::lookAhead };
 
     REQUIRE (list.size() == std::size (earlier) + std::size (added));
     for (std::size_t i = 0; i < list.size(); ++i)
@@ -648,6 +689,6 @@ TEST_CASE ("Audio Unit parameter order: every earlier parameter keeps its place,
         INFO (i << ": " << list[i].id);
         REQUIRE (list[i].id == (i < std::size (earlier) ? earlier[i] : added[i - std::size (earlier)]));
         // Every earlier parameter keeps hint 1, as every build so far gave it.
-        REQUIRE (list[i].hint == (i < std::size (earlier) ? 1 : 2));
+        REQUIRE (list[i].hint == (i < std::size (earlier) ? 1 : 2 + static_cast<int> (i - std::size (earlier))));
     }
 }
