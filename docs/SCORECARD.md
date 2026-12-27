@@ -87,7 +87,28 @@ show their cost: after a change the balance takes about 1 s at a new instance's 
 alone), and the gains with their level 7.3 s, while Long-term match re-learns the balance over its 6 s window. A
 song whose sections change balance a lot lands slowly at each change; whether that is heard is for listening. With
 movement (row 3) on one side and this on the other, a follower can be judged on the trade row 14 asked for: the
-same t90 for less movement. That is next.
+same t90 for less movement.
+
+Four followers were then tried against it, as prototypes; none shipped. The bar is the one-pole's own trade, swept
+with Speed fine and Steady on (a lab sweep: movement on the synthetic and real drums, and nine tenths of a change on
+the drums): Fast 1.80 and 1.15 dB at 0.22 s, down to 1.10 and 0.71 at 0.64 s with Fine at -100%; Medium 0.83 and 0.59
+at 1.54 s, down to 0.35 and 0.38 at 3.41 s. A two-pole follower (two smoothers in series, retimed to the same t90 on
+noise) only reshapes the step: at Medium 0.67 and 0.54 dB at 1.63 s on the drums, 11 and 4% under the one-pole at that
+time, but slower to half way (0.57 against 0.33 s), where the one-pole slowed with Fine does as well; at Fast nothing
+(for broadband fluctuation no linear follower can have more than about 8% less variance than the one-pole, 4% less
+movement, at the same t50 and t90). A follower that speeds up
+when a change looks sustained matched the times on noise, but on the drums and the real recordings it behaved exactly
+like the one-pole slowed three times: the same movement and the same slow response. A variance-adaptive (Kalman-like)
+one would slow down on busy material for the same reason, and was not finished. The best was an outlier-limited
+follower (falls limited to 3.5 dB a frame, plus a correction towards the plain follower so the long-term balance is
+unchanged): at the same drums t90 it moved 25 and 15% less than the one-pole at Fast (synthetic, real drums) and 75 and
+17% less at Medium, scored 0.016 to 0.019 higher on ViSQOL on the real vocal and drums than the one-pole slowed to that
+t90, and cost nothing in target reduction or CPU. But it starts three times slower on drums (half way in 0.16 against
+0.05 s at Fast), at the same half-way time its real-drums gain vanishes, and at Fast it moves the real mix, bass and
+vocal as much as the slowed one-pole. Real drum band levels are nearly Gaussian in dB, so there is little to clip, and
+about half their gain movement is genuine slow drift that any follower this responsive must follow. So on real
+material the trade is set by the follower's times, which Speed and Fine already span: no option was added, and row 14's
+Fast gap stays closed by Fine at -33%.
 
 A Full mix target is in (F1): Target > Full mix, a switch of its own after Drums, off by
 default, so the Target parameter's steps, Universal's curve and every saved session, preset and
