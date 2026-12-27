@@ -6,6 +6,8 @@
 
 #include <unfurl/BandLayout.h>
 #include <unfurl/Fft.h>
+#include <unfurl/GainComputer.h>
+#include <unfurl/Squash.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
@@ -230,6 +232,52 @@ TEST_CASE ("Scorecard: processing moves each source towards the target", "[measu
         const auto dry = ms::targetError (ms::longTermBands (source, rate, 3.0), target, centres);
         const auto wet = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres);
         CHECK (wet < 0.6 * dry);
+    }
+}
+
+TEST_CASE ("The gain range probe reads the gains the display is sent, within the engine's limits", "[measure][gainrange]")
+{
+    // The old display's panel ended at +/-15 dB over 0.42 of its height either side of the middle.
+    const auto edge = 15.0 / 0.42 * 0.5;
+    const auto boostLimit = static_cast<double> (unfurl::GainComputer::fullReachGuardDb);
+    const auto cutLimit = -static_cast<double> (unfurl::GainComputer::fullReachGuardDb + unfurl::Squash::maxRangeDb);
+    const auto finite = [] (const ms::GainRange& r)
+    { return std::isfinite (r.peakBoostDb) && std::isfinite (r.peakCutDb) && std::isfinite (r.offPanelShare); };
+
+    for (const auto& [name, source] : { std::pair { "vocal", ms::corpus::vocal (rate, 6.0) }, std::pair { "bass", ms::corpus::bass (rate, 6.0) } })
+    {
+        INFO (name);
+
+        // The defaults old sessions play with, at Amount 100%: never above the boost limit (no
+        // Full reach), so their line always fitted the old panel.
+        unfurl::ToneShaperParameters old;
+        old.amount = 1.0f;
+        const auto legacy = ms::gainRange (source, rate, old, edge);
+        INFO ("defaults, Amount 100%: " << legacy.peakCutDb << " to " << legacy.peakBoostDb << " dB");
+        REQUIRE (finite (legacy));
+        const auto rendered = source.size() + static_cast<std::size_t> (unfurl::ToneShaper::latencyFor (old.quality, rate));
+        CHECK (legacy.blocks == (rendered + 255) / 256);   // one reading after every block
+        CHECK (legacy.peakBoostDb <= unfurl::GainComputer::maxBoostDb + 0.01);
+        CHECK (legacy.peakBoostDb > 1.0);
+        CHECK (legacy.peakCutDb >= -unfurl::GainComputer::maxCutDb - 0.01);
+        CHECK (legacy.offPanelShare == 0.0);
+
+        // A new instance's settings (Full reach), with Squash at its most: within the engine's
+        // limits, and some of it beyond the old panel.
+        unfurl::ToneShaperParameters fresh;
+        fresh.amount = 1.0f;
+        fresh.steadyLevel = true;
+        fresh.longTermMatch = fresh.fullReach = fresh.preciseMatch = fresh.bandFit = true;
+        fresh.clean = true;
+        fresh.squashDb = unfurl::Squash::maxRangeDb;
+        const auto wide = ms::gainRange (source, rate, fresh, edge);
+        INFO ("a new instance, Amount 100%, Squash 12 dB: " << wide.peakCutDb << " to " << wide.peakBoostDb << " dB, " << wide.offPanelShare << " beyond the old panel");
+        REQUIRE (finite (wide));
+        CHECK (wide.peakBoostDb <= boostLimit + 0.01);
+        CHECK (wide.peakCutDb >= cutLimit - 0.01);
+        CHECK (wide.peakBoostDb > edge);
+        CHECK (wide.offPanelShare > 0.0);
+        CHECK (wide.offPanelShare <= 1.0);
     }
 }
 

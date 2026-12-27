@@ -200,6 +200,20 @@ namespace unfurl::measure
     /** The folder holding the corpus of real recordings (corpus/README.md here). */
     std::string realCorpusDirectory();
 
+    /** The range the display's Gain line has to show (README.md here, gain.*): the band gains
+        the plug-in sends the display (publishDisplay()'s gainDb: the first core's
+        bandGainsDb(), the balance gains plus Squash's reduction), read after every block of a
+        render of input from a reset. */
+    struct GainRange
+    {
+        double peakBoostDb = 0.0;     // the highest gain any band had in any block
+        double peakCutDb = 0.0;       // the lowest (a cut is negative)
+        double offPanelShare = 0.0;   // share of the blocks, 0 to 1, in which any band was beyond +/-edgeDb
+        std::size_t blocks = 0;
+    };
+    GainRange gainRange (const Signal& input, double sampleRate, const ToneShaperParameters& parameters, double edgeDb,
+                         int blockSize = 256);
+
     /** One setting renderPairs() renders every source through. */
     struct RenderSetting
     {

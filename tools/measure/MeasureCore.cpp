@@ -7,6 +7,7 @@
 #include <unfurl/Fft.h>
 #include <unfurl/GainComputer.h>
 #include <unfurl/SpectralAnalyser.h>
+#include <unfurl/Squash.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1014,6 +1015,37 @@ namespace unfurl::measure
     std::string realCorpusDirectory()
     {
         return UNFURL_REAL_CORPUS_DIR;
+    }
+
+    GainRange gainRange (const Signal& input, double sampleRate, const ToneShaperParameters& parameters, double edgeDb, int blockSize)
+    {
+        GainRange r;
+        auto highest = -std::numeric_limits<double>::infinity();
+        auto lowest = std::numeric_limits<double>::infinity();
+        std::size_t beyond = 0;
+
+        // What publishDisplay() sends as gainDb (a new frame's gains, when a block ends one):
+        // reading after every block weighs each frame by how long the display shows it.
+        render ({ input }, sampleRate, parameters, blockSize, true, [&] (const ToneShaper& shaper)
+        {
+            bool off = false;
+            for (const auto g : shaper.activePath().core (0).bandGainsDb())
+            {
+                highest = std::max (highest, static_cast<double> (g));
+                lowest = std::min (lowest, static_cast<double> (g));
+                off = off || std::abs (static_cast<double> (g)) > edgeDb;
+            }
+            beyond += off ? 1 : 0;
+            ++r.blocks;
+        });
+
+        if (r.blocks > 0)
+        {
+            r.peakBoostDb = highest;
+            r.peakCutDb = lowest;
+            r.offPanelShare = static_cast<double> (beyond) / static_cast<double> (r.blocks);
+        }
+        return r;
     }
 
     std::vector<RenderSetting> renderSettings()
@@ -2564,6 +2596,79 @@ namespace unfurl::measure
                      std::string ("Settling after a reset: seconds until every band's 1 s mean gain stays within 1 dB of its settled value, drums (")
                          + speedName + ", Steady level" + (longTerm ? ", Long-term match, Full reach, Precise and Band fit" : "") + ")",
                      static_cast<double> (settledAfter), "s");
+            }
+        }
+
+        // 3c. The gain range the display has to show (gain.*): the band gains publishDisplay()
+        //     sends as gainDb, read after every 256-sample block of each source rendered once
+        //     from a reset (the synthetic sources at the harness's length, the real excerpts
+        //     once). Until scorecard row 22 the display mapped +/-15 dB to 0.42 of its height
+        //     either side of the middle, so its panel ended at +/-17.86 dB; gain.offpanel.before.*
+        //     is the share of blocks with any band beyond that.
+        {
+            const auto oldPanelEdgeDb = 15.0 / 0.42 * 0.5;
+            struct Source { std::string id; std::string name; Signal signal; };
+            std::vector<Source> sources;
+            sources.push_back ({ "vocal", "vocal", corpus::vocal (rate, seconds) });
+            sources.push_back ({ "drums", "drums", corpus::drums (rate, seconds) });
+            sources.push_back ({ "bass", "bass", corpus::bass (rate, seconds) });
+            sources.push_back ({ "mix", "mix", corpus::mix (rate, seconds) });
+            for (const char* id : { "vocal", "drums", "bass", "mix" })
+            {
+                double fileRate = 0.0;
+                auto excerpt = readWavMono (realCorpusDirectory() + "/real_" + id + ".wav", fileRate);
+                if (! excerpt.empty() && fileRate == rate)
+                    sources.push_back ({ std::string ("real.") + id, std::string ("real ") + id, std::move (excerpt) });
+            }
+
+            auto defaults100 = defaults();
+            defaults100.amount = 1.0f;
+            auto squash12 = newInstance (1.0f);
+            squash12.squashDb = Squash::maxRangeDb;
+            struct Setting { std::string id; std::string label; ToneShaperParameters p; };
+            const Setting settings[] { { "defaults100", "the defaults old sessions play with, Amount 100%", defaults100 },
+                                       { "newinstance", "a new instance's settings (Amount 50%)", newInstance (0.5f) },
+                                       { "newinstance100", "a new instance's settings at Amount 100%", newInstance (1.0f) },
+                                       { "newinstance100.squash12", "a new instance's settings at Amount 100%, Squash 12 dB", squash12 } };
+
+            // The engine's own limits: the balance within Full reach's guard, Squash below it.
+            add ("gain.limit.boost", "Highest gain the engine can apply (Full reach's guard)", GainComputer::fullReachGuardDb, "dB");
+            add ("gain.limit.cut", "Lowest gain the engine can apply (Full reach's guard less Squash's whole range)",
+                 -(GainComputer::fullReachGuardDb + Squash::maxRangeDb), "dB");
+
+            for (const auto& setting : settings)
+            {
+                auto boostMax = -std::numeric_limits<double>::infinity(), boostMin = std::numeric_limits<double>::infinity();
+                auto cutMin = std::numeric_limits<double>::infinity(), cutMax = -std::numeric_limits<double>::infinity();
+                double offMax = 0.0;
+
+                for (const auto& source : sources)
+                {
+                    const auto r = gainRange (source.signal, rate, setting.p, oldPanelEdgeDb);
+                    boostMax = std::max (boostMax, r.peakBoostDb);
+                    boostMin = std::min (boostMin, r.peakBoostDb);
+                    cutMin = std::min (cutMin, r.peakCutDb);
+                    cutMax = std::max (cutMax, r.peakCutDb);
+                    offMax = std::max (offMax, r.offPanelShare);
+
+                    if (setting.id == "newinstance")
+                    {
+                        add ("gain.peak.boost." + source.id + ".newinstance", "Highest band gain in any block, " + source.name + ", " + setting.label, r.peakBoostDb, "dB");
+                        add ("gain.peak.cut." + source.id + ".newinstance", "Lowest band gain in any block, " + source.name + ", " + setting.label, r.peakCutDb, "dB");
+                    }
+                    if (setting.id == "newinstance" || setting.id == "newinstance100")
+                        add ("gain.offpanel.before." + source.id + "." + setting.id, "Share of blocks with a band beyond the old display's +/-17.86 dB, " + source.name + ", " + setting.label,
+                             100.0 * r.offPanelShare, "%");
+                }
+
+                if (sources.empty())
+                    continue;
+                add ("gain.peak.boost.max." + setting.id, "Highest band gain over the corpus (the most any source reached), " + setting.label, boostMax, "dB");
+                add ("gain.peak.boost.min." + setting.id, "Lowest of the sources' highest band gains, " + setting.label, boostMin, "dB");
+                add ("gain.peak.cut.min." + setting.id, "Lowest band gain over the corpus (the deepest cut any source reached), " + setting.label, cutMin, "dB");
+                add ("gain.peak.cut.max." + setting.id, "Highest of the sources' lowest band gains (the shallowest deepest cut), " + setting.label, cutMax, "dB");
+                add ("gain.offpanel.before.max." + setting.id, "Largest share of blocks, over the corpus, with a band beyond the old display's +/-17.86 dB, " + setting.label,
+                     100.0 * offMax, "%");
             }
         }
 
