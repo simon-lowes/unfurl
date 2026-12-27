@@ -20,8 +20,10 @@ namespace unfurl
 
     /** Which base curve the target starts from. Universal is the one curve every source used
         before profiles existed (targets/default.target); the others are for a single source
-        (targets/vocal.target, targets/bass.target, targets/drums.target). Captured is a curve learned from audio
-        (TargetCapture) and kept with the session; until one is set it is the Universal curve.
+        (targets/vocal.target, targets/bass.target, targets/drums.target) or a full mix
+        (targets/mix.target, the published mean spectrum of released popular music). Captured
+        is a curve learned from audio (TargetCapture) and kept with the session; until one is
+        set it is the Universal curve.
         The values are saved in sessions: append new profiles, never reorder. */
     enum class TargetProfile
     {
@@ -29,10 +31,11 @@ namespace unfurl
         vocal = 1,
         bass = 2,
         captured = 3,
-        drums = 4
+        drums = 4,
+        mix = 5   // saved values: never reorder
     };
 
-    inline constexpr int numTargetProfiles = 5;
+    inline constexpr int numTargetProfiles = 6;
 
     /** The target tonal balance per band: a data-driven base curve (source/engine/targets)
         plus the handle offsets. */

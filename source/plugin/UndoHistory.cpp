@@ -43,7 +43,10 @@ namespace unfurl
     UndoHistory::UndoHistory (juce::AudioProcessor& p)
         : processor (p)
     {
-        gesturing.assign (static_cast<std::size_t> (processor.getParameters().size()), 0);
+        const auto count = static_cast<std::size_t> (processor.getParameters().size());
+        gesturing.assign (count, 0);
+        ordered.assign (count, 0);
+        order.reserve (count);   // so recording the order never allocates
         for (auto* parameter : processor.getParameters())
             parameter->addListener (this);
     }
@@ -67,17 +70,31 @@ namespace unfurl
         const juce::ScopedValueSetter<bool> applyingNow (applying, true);
         const auto& parameters = processor.getParameters();
 
-        for (const auto& change : changes)
+        const auto set = [&parameters] (int index, float value)
         {
-            auto* parameter = parameters[change.index];
-            const auto value = backwards ? change.from : change.to;
+            auto* parameter = parameters[index];
             if (parameter == nullptr || juce::exactlyEqual (parameter->getValue(), value))
-                continue;
+                return;
 
             parameter->beginChangeGesture();
             parameter->setValueNotifyingHost (value);
             parameter->endChangeGesture();
-        }
+        };
+
+        // Redo in the order the step was made, undo in reverse.
+        if (backwards)
+            for (auto it = changes.rbegin(); it != changes.rend(); ++it)
+                set (it->index, it->from);
+        else
+            for (const auto& change : changes)
+                set (change.index, change.to);
+    }
+
+    void UndoHistory::forgetOrder()
+    {
+        for (const auto index : order)
+            ordered[static_cast<std::size_t> (index)] = 0;
+        order.clear();
     }
 
     bool UndoHistory::isOpen() const
@@ -90,6 +107,7 @@ namespace unfurl
         if (! isOpen())
         {
             before = snapshot();
+            forgetOrder();
             undoExtras.clear();
             redoExtras.clear();
         }
@@ -101,12 +119,25 @@ namespace unfurl
             return;
 
         // Only the parameters this step changed, so undoing it leaves the rest (automation's
-        // values, say) as they are.
+        // values, say) as they are; in the order they first changed, then any that changed
+        // unseen (from another thread) by index.
         const auto after = snapshot();
+        const auto count = std::min (after.size(), before.size());
         std::vector<Change> changes;
-        for (std::size_t i = 0; i < after.size() && i < before.size(); ++i)
-            if (! juce::exactlyEqual (before[i], after[i]))
+        std::vector<char> added (count, 0);
+        const auto add = [&] (std::size_t i)
+        {
+            if (i < count && added[i] == 0 && ! juce::exactlyEqual (before[i], after[i]))
+            {
+                added[i] = 1;
                 changes.push_back ({ static_cast<int> (i), before[i], after[i] });
+            }
+        };
+        for (const auto index : order)
+            add (static_cast<std::size_t> (index));
+        for (std::size_t i = 0; i < count; ++i)
+            add (i);
+        forgetOrder();
 
         if (changes.empty() && undoExtras.empty())
             return;
@@ -166,6 +197,31 @@ namespace unfurl
         commitIfClosed();
     }
 
+    void UndoHistory::parameterValueChanged (int index, float)
+    {
+        // Host automation can arrive on the audio thread: only the message thread goes on.
+        if (! juce::MessageManager::existsAndIsCurrentThread())
+            return;
+
+        // JUCE holds this parameter's listener lock while we run, and the audio thread takes
+        // that lock to deliver host automation, so never wait here. Another thread can only
+        // hold our lock inside clear() (a session loading), which drops any open step and its
+        // order anyway; the lock is recursive, so re-entry on this thread still gets in.
+        const std::unique_lock<std::recursive_mutex> guard (lock, std::try_to_lock);
+        if (! guard.owns_lock())
+            return;
+
+        if (applying || ! juce::isPositiveAndBelow (index, static_cast<int> (ordered.size())) || ! isOpen())
+            return;
+
+        auto& seen = ordered[static_cast<std::size_t> (index)];
+        if (seen == 0)
+        {
+            seen = 1;
+            order.push_back (index);
+        }
+    }
+
     void UndoHistory::parameterGestureChanged (int index, bool starting)
     {
         // Gestures come from this plug-in's own interface, on the message thread.
@@ -206,6 +262,7 @@ namespace unfurl
         const std::lock_guard<std::recursive_mutex> guard (lock);
         std::fill (gesturing.begin(), gesturing.end(), 0);
         scopes = 0;
+        forgetOrder();
         undoExtras.clear();
         redoExtras.clear();
         manager.clearUndoHistory();
