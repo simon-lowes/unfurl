@@ -859,6 +859,58 @@ namespace unfurl::measure
             }
             return s;
         }
+
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums)
+        {
+            const auto sectionLength = static_cast<std::size_t> (std::llround (std::max (0.0, rate * sectionSeconds)));
+            const auto length = sectionLength * static_cast<std::size_t> (std::max (sections, 1));
+            auto noise = drums ? corpus::drums (rate, static_cast<double> (length) / rate) : testing::pinkNoise (length, 13);
+            noise.resize (length, 0.0f);
+
+            // The same noise through two opposite tilts, each set to the same RMS, so switching
+            // between them changes the balance and nothing else.
+            const auto tilted = [&] (double lowDb, double highDb)
+            {
+                Biquad low, high;
+                low.setCoefficients (Biquad::lowShelf (rate, 250.0, lowDb));
+                high.setCoefficients (Biquad::highShelf (rate, 4000.0, highDb));
+                auto s = noise;
+                for (auto& x : s)
+                    x = high.process (low.process (x));
+                const auto r = rmsOf (s);
+                return scaled (std::move (s), r > 0.0 ? static_cast<float> (0.05 / r) : 0.0f);
+            };
+
+            const auto dark = tilted (4.0, -4.0);
+            const auto bright = tilted (-4.0, 4.0);
+            const auto fade = std::max<std::size_t> (1, static_cast<std::size_t> (rate * 0.01));
+
+            Signal s (length);
+            for (std::size_t i = 0; i < length; ++i)
+            {
+                // How bright: 0 in dark sections, 1 in bright ones, a raised cosine across each
+                // change (centred on it).
+                const auto section = i / sectionLength;
+                const auto into = i % sectionLength;
+                auto brightness = section % 2 == 1 ? 1.0 : 0.0;
+
+                if (section > 0 && into < fade / 2)
+                {
+                    const auto t = 0.5 + static_cast<double> (into) / static_cast<double> (fade);
+                    const auto w = 0.5 - 0.5 * std::cos (pi * t);
+                    brightness = section % 2 == 1 ? w : 1.0 - w;
+                }
+                else if (section + 1 < static_cast<std::size_t> (sections) && sectionLength - into <= fade / 2)
+                {
+                    const auto t = 0.5 - static_cast<double> (sectionLength - into) / static_cast<double> (fade);
+                    const auto w = 0.5 - 0.5 * std::cos (pi * t);
+                    brightness = section % 2 == 1 ? 1.0 - w : w;
+                }
+
+                s[i] = static_cast<float> ((1.0 - brightness) * dark[i] + brightness * bright[i]);
+            }
+            return s;
+        }
     } // namespace corpus
 
     Signal readWavMono (const std::string& path, double& sampleRate)
@@ -1062,6 +1114,127 @@ namespace unfurl::measure
                     return -1;
         }
         return written;
+    }
+
+    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections, bool drums)
+    {
+        constexpr std::size_t blockSize = 256;
+        const auto blocksPerSecond = static_cast<std::size_t> (sampleRate / blockSize);
+
+        // Every section is a whole number of blocks, so each change falls on a block boundary.
+        // The synthetic drums repeat every second (kick, then snare); on them each section is a
+        // further 1/(sections - 1) of a second longer, so the changes fall at evenly spread
+        // points of that pattern rather than all on the kick.
+        auto blocksPerSection = static_cast<std::size_t> (std::llround (std::max (0.0, sectionSeconds * sampleRate / blockSize)));
+        if (drums && sections > 1)
+            blocksPerSection += static_cast<std::size_t> (std::llround (sampleRate / blockSize / (sections - 1)));
+        const auto sectionLength = static_cast<double> (blocksPerSection * blockSize) / sampleRate;
+
+        const auto material = corpus::balanceSwitches (sampleRate, sectionLength, sections, drums);
+
+        std::vector<std::vector<float>> history;
+        std::vector<float> hz;
+        render ({ material }, sampleRate, parameters, blockSize, true, [&] (const ToneShaper& s)
+        {
+            const auto& core = s.activePath().core();
+            hz = core.layout().centresHz();
+            history.emplace_back (core.bandGainsDb().begin(), core.bandGainsDb().end());
+        });
+
+        // Each block's mean gain over the scored bands (taken out for the shape figures).
+        std::vector<double> blockMean (history.size(), 0.0);
+        for (std::size_t i = 0; i < history.size(); ++i)
+        {
+            int n = 0;
+            for (std::size_t b = 0; b < hz.size(); ++b)
+                if (inScoredRange (hz[b]))
+                {
+                    blockMean[i] += history[i][b];
+                    ++n;
+                }
+            blockMean[i] /= std::max (n, 1);
+        }
+
+        // What each change is measured against: the gains once settled, at the end of the section
+        // after it. On noise, each band's mean over the section's last second. The drums move the
+        // gains with the beat as well, the same way every time round, so there it is each band's
+        // mean at the same point of the pattern over the section's last four seconds (binned by
+        // block over two seconds, a whole number of blocks at 48 kHz): the beat's own movement then
+        // cancels instead of counting as part of the change.
+        const auto cycle = 2.0 * sampleRate;   // samples
+        const auto bins = drums ? static_cast<std::size_t> (std::ceil (cycle / blockSize)) : std::size_t { 1 };
+        const auto binOf = [&] (std::size_t i)
+        {
+            if (! drums)
+                return std::size_t { 0 };
+            return std::min (bins - 1, static_cast<std::size_t> (std::fmod (static_cast<double> (i * blockSize), cycle) / blockSize));
+        };
+        const auto window = drums ? static_cast<std::size_t> (2.0 * cycle / blockSize) : blocksPerSecond;
+
+        Responsiveness result;
+        std::vector<double> reference (bins);
+        std::vector<int> counts (bins);
+
+        for (const auto shapeOnly : { false, true })
+        {
+            const auto gain = [&] (std::size_t i, std::size_t b) { return history[i][b] - (shapeOnly ? blockMean[i] : 0.0); };
+
+            std::vector<double> remaining (blocksPerSection, 0.0);
+            double norm = 0.0;
+            int changes = 0, scoredBands = 0;
+
+            for (int k = 1; k < sections; ++k)
+            {
+                const auto start = static_cast<std::size_t> (k) * blocksPerSection;
+                const auto end = start + blocksPerSection;
+                if (end > history.size() || blocksPerSection < window)
+                    break;
+
+                scoredBands = 0;
+                for (std::size_t b = 0; b < hz.size(); ++b)
+                {
+                    if (! inScoredRange (hz[b]))
+                        continue;
+
+                    double before = 0.0, after = 0.0;
+                    std::fill (reference.begin(), reference.end(), 0.0);
+                    std::fill (counts.begin(), counts.end(), 0);
+                    for (std::size_t i = 0; i < window; ++i)
+                    {
+                        before += gain (start - 1 - i, b) / static_cast<double> (window);
+                        after += gain (end - 1 - i, b) / static_cast<double> (window);
+                        reference[binOf (end - 1 - i)] += gain (end - 1 - i, b);
+                        ++counts[binOf (end - 1 - i)];
+                    }
+                    for (std::size_t n = 0; n < bins; ++n)
+                        reference[n] = counts[n] > 0 ? reference[n] / counts[n] : after;
+
+                    const auto change = before - after;
+                    norm += change * change;
+                    ++scoredBands;
+
+                    for (std::size_t j = 0; j < blocksPerSection; ++j)
+                        remaining[j] += (gain (start + j, b) - (drums ? reference[binOf (start + j)] : after)) * change;
+                }
+                ++changes;
+            }
+
+            auto& times = shapeOnly ? result.shape : result.gains;
+            times.t50 = times.t90 = sectionLength;
+            bool found50 = false, found90 = false;
+
+            for (std::size_t j = 0; norm > 0.0 && j < blocksPerSection; ++j)
+            {
+                const auto r = remaining[j] / norm;
+                const auto t = static_cast<double> (j + 1) * blockSize / sampleRate;
+                if (! found50 && r <= 0.5) { times.t50 = t; found50 = true; }
+                if (! found90 && r <= 0.1) { times.t90 = t; found90 = true; }
+            }
+
+            times.changeDb = changes > 0 && scoredBands > 0 ? std::sqrt (norm / (changes * scoredBands)) : 0.0;
+        }
+
+        return result;
     }
 
     std::vector<Figure> measureAll (bool quick)
@@ -1978,6 +2151,74 @@ namespace unfurl::measure
                      std::string ("Gain movement on drums, mean per-band standard deviation (") + (speed == Speed::fast ? "Fast" : "Medium")
                          + option.label + ")",
                      n > 0 ? sumStd / n : 0.0, "dB");
+            }
+        }
+
+        // 3a. Responsiveness (responsiveness()): how fast the band gains follow a real change in
+        //     balance, the other side of gain movement (following fast is what makes gains move).
+        //     Pink noise whose balance switches between dark and bright at the same level; t50 and
+        //     t90 are when half and nine tenths of each change are covered. The shape figures take
+        //     each set of gains' mean out first, so only the balance counts, not the level offset
+        //     (which Steady level moves slowly on purpose).
+        {
+            struct Case { std::string suffix; std::string label; ToneShaperParameters p; bool longTerm; bool drums = false; };
+            std::vector<Case> cases;
+            for (const auto speed : { Speed::fast, Speed::medium, Speed::slow })
+            {
+                auto p = defaults();
+                p.speed = speed;
+                const std::string name = speed == Speed::fast ? "fast" : speed == Speed::medium ? "medium" : "slow";
+                const std::string label = speed == Speed::fast ? "Fast" : speed == Speed::medium ? "Medium" : "Slow";
+                cases.push_back ({ "." + name, label, p, false });
+
+                if (speed != Speed::slow)
+                {
+                    auto steady = p;
+                    steady.steadyLevel = true;
+                    cases.push_back ({ "." + name + ".steady", label + ", Steady level", steady, false });
+
+                    auto fresh = newInstance (0.5f);
+                    fresh.speed = speed;
+                    cases.push_back ({ "." + name + ".newinstance", label + ", a new instance's settings", fresh, true });
+                }
+            }
+
+            // The same on the synthetic drums, the material gain movement is measured on (row 3):
+            // a follower that slows down on busy material would look quick on noise alone.
+            for (const auto speed : { Speed::fast, Speed::medium })
+            {
+                const std::string name = speed == Speed::fast ? "fast" : "medium";
+                const std::string label = speed == Speed::fast ? "Fast" : "Medium";
+                auto steady = defaults();
+                steady.speed = speed;
+                steady.steadyLevel = true;
+                cases.push_back ({ ".drums." + name + ".steady", label + ", Steady level, drums", steady, false, true });
+
+                auto fresh = newInstance (0.5f);
+                fresh.speed = speed;
+                cases.push_back ({ ".drums." + name + ".newinstance", label + ", a new instance's settings, drums", fresh, true, true });
+            }
+
+            for (const auto& c : cases)
+            {
+                // Long enough for the slowest case to settle before the next change: Slow's
+                // release is 2.7 s; Long-term match averages over 6 s. The drums fluctuate far
+                // more than noise, so they get twice as many sections, their changes spread
+                // through the bar (responsiveness()).
+                const auto sectionSeconds = c.longTerm ? (quick ? 16.0 : 24.0) : (quick ? 8.0 : 12.0);
+                const auto sections = (quick ? 4 : 6) * (c.drums ? 2 : 1);
+                const auto r = responsiveness (c.p, rate, sectionSeconds, sections, c.drums);
+
+                for (const auto shapeOnly : { false, true })
+                {
+                    const auto& t = shapeOnly ? r.shape : r.gains;
+                    const std::string kind = shapeOnly ? ".shape" : "";
+                    const std::string what = shapeOnly ? "the balance (level offset taken out)" : "the band gains";
+                    const std::string covers = shapeOnly ? " covers " : " cover ";
+                    add ("respond.t50" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "half of a change in balance (" + c.label + ")", t.t50, "s");
+                    add ("respond.t90" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "nine tenths of a change in balance (" + c.label + ")", t.t90, "s");
+                    add ("respond.change" + kind + c.suffix, "Responsiveness: RMS change of " + what + " between the dark and bright sections (" + c.label + ")", t.changeDb, "dB");
+                }
             }
         }
 

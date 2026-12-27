@@ -106,6 +106,40 @@ namespace unfurl::measure
     /** RMS of a against b (a - b over b), in dB. */
     double residualDb (const Signal& a, const Signal& b, std::size_t skip = 0);
 
+    /** How fast the band gains follow a real change in balance (README.md here, respond.*): the
+        parameters' render of corpus::balanceSwitches() (the balance switching between dark and
+        bright every sectionSeconds, at the same level). After each change (the first section only
+        lets the gains settle after the reset), the share of the way the gains still have to go,
+        projected on the change itself:
+            r(t) = sum (g(t) - after) (before - after) / sum (before - after)^2
+        over the scored bands and every change, before and after being each band's mean gain over
+        the last second of the sections either side. Random fluctuation, which goes either way,
+        averages out over bands and changes; the beat's does not, since it moves the gains the
+        same way every bar. So on the drums each section is a further 1/(sections - 1) s long,
+        which spreads the changes evenly through the drums' one-second bar, before and after are
+        means over the last four seconds, and g(t) is compared not with after but with the after
+        section's mean gain at the same point of the bar.
+        Since after is taken from the section's own end, r always reaches 0.1 within it: the
+        sections must be several times the slowest t90, or the times come out cut short. */
+    struct ResponseTimes
+    {
+        double t50 = 0.0;      // seconds after a change until r falls to 0.5 (the section's length if never)
+        double t90 = 0.0;      // until r falls to 0.1
+        double changeDb = 0.0; // RMS over bands and changes of before - after
+    };
+
+    struct Responsiveness
+    {
+        ResponseTimes gains;   // the band gains as applied
+        ResponseTimes shape;   // the balance alone: each set of gains' mean over the scored bands taken out first
+    };
+
+    /** drums: the synthetic drums switch balance instead of pink noise, so responsiveness is
+        scored on the material movement (row 3) is measured on. Sections are rounded to whole
+        256-sample blocks. */
+    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
+                                   bool drums = false);
+
     /** One measured figure. */
     struct Figure
     {
@@ -166,5 +200,10 @@ namespace unfurl::measure
         Signal bumpedNoise (double rate, double seconds, float rms, unsigned seed = 7);
         /** Steady pink noise with a kick-like 60 Hz thump every half second. */
         Signal noiseAndKick (double rate, double seconds);
+        /** Pink noise (or, with drums, the synthetic drums) whose balance changes every
+            sectionSeconds: dark sections (a +4 dB shelf below 250 Hz, -4 dB above 4 kHz)
+            alternating with bright ones (the opposite), starting dark, each at the same RMS
+            (0.05) so only the balance changes, with a 10 ms crossfade at each change. */
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums = false);
     }
 } // namespace unfurl::measure
