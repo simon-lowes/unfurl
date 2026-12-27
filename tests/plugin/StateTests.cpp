@@ -5,8 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
 #include <random>
+#include <vector>
 
 using Catch::Matchers::WithinAbs;
 
@@ -544,8 +546,9 @@ TEST_CASE ("New instances get the improvements; sessions saved before them keep 
 
 TEST_CASE ("Full mix target: added last, off unless a session saved it on, and off after any factory preset", "[state][compatibility][profile]")
 {
-    // Appended after every earlier parameter, so none of their indices (which some hosts
-    // save automation by) moved.
+    // Appended after every earlier parameter, so none of their places in this list moved (the
+    // order VST3 and CLAP hosts list them in; those save automation by ID). Audio Units list
+    // them in another order, which the next test checks.
     unfurl::UnfurlProcessor p;
     const char* const order[] {
         unfurl::ids::amount, unfurl::ids::weight, unfurl::ids::body, unfurl::ids::presence, unfurl::ids::air,
@@ -593,5 +596,56 @@ TEST_CASE ("Full mix target: added last, off unless a session saved it on, and o
         pm.loadFactoryPreset (i);
         INFO (unfurl::PresetManager::factoryPresets()[static_cast<std::size_t> (i)].name);
         REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
+    }
+}
+
+TEST_CASE ("Audio Unit parameter order: every earlier parameter keeps its place, new ones come after", "[state][compatibility]")
+{
+    // JUCE's AU wrapper (GetParameterList) lists the parameters sorted by version hint, then by
+    // AU ID, the ID string's hash with its top bit cleared. Logic Pro and GarageBand keep AU
+    // automation by a parameter's place in that list, not by its ID, so a parameter added
+    // later must sort after every earlier one: a version hint above theirs (Parameters.cpp).
+    unfurl::UnfurlProcessor p;
+    struct Entry
+    {
+        int hint;
+        juce::uint32 auId;
+        juce::String id;
+    };
+    std::vector<Entry> list;
+    for (auto* parameter : p.getParameters())
+    {
+        const auto* withId = dynamic_cast<const juce::AudioProcessorParameterWithID*> (parameter);
+        REQUIRE (withId != nullptr);
+        REQUIRE (parameter->getVersionHint() > 0);
+        const auto id = withId->getParameterID();
+        list.push_back ({ parameter->getVersionHint(), static_cast<juce::uint32> (id.hashCode()) & 0x7fffffffu, id });
+    }
+    std::sort (list.begin(), list.end(), [] (const Entry& a, const Entry& b) { return a.auId < b.auId; });
+    std::stable_sort (list.begin(), list.end(), [] (const Entry& a, const Entry& b) { return a.hint < b.hint; });
+
+    // No two parameters share an AU ID.
+    for (std::size_t i = 1; i < list.size(); ++i)
+        REQUIRE (list[i].auId != list[i - 1].auId);
+
+    // The order every build from Stereo link (32aeae2) to main at 997463d gave Logic. Earlier
+    // builds put some of these elsewhere (each parameter added had the same hint, so it moved
+    // others along; the scorecard's Simon's calls).
+    const char* const earlier[] {
+        unfurl::ids::air, unfurl::ids::mix, unfurl::ids::body, unfurl::ids::focusLow, unfurl::ids::clean,
+        unfurl::ids::delta, unfurl::ids::phase, unfurl::ids::speed, unfurl::ids::sidechain, unfurl::ids::fullReach,
+        unfurl::ids::speedFine, unfurl::ids::quality, unfurl::ids::longTermMatch, unfurl::ids::stereoLink, unfurl::ids::amount,
+        unfurl::ids::colour, unfurl::ids::presence, unfurl::ids::output, unfurl::ids::drumsTarget, unfurl::ids::useCaptured,
+        unfurl::ids::squash, unfurl::ids::stereo, unfurl::ids::weight, unfurl::ids::autoGain, unfurl::ids::focusHigh,
+        unfurl::ids::bandFit, unfurl::ids::steadyLevel, unfurl::ids::squashCharacter, unfurl::ids::preciseMatch, unfurl::ids::targetProfile
+    };
+    // Then each added since, with a hint above all before it.
+    const char* const added[] { unfurl::ids::mixTarget };
+
+    REQUIRE (list.size() == std::size (earlier) + std::size (added));
+    for (std::size_t i = 0; i < list.size(); ++i)
+    {
+        INFO (i);
+        REQUIRE (list[i].id == (i < std::size (earlier) ? earlier[i] : added[i - std::size (earlier)]));
     }
 }

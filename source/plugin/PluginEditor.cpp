@@ -460,7 +460,9 @@ namespace unfurl
         // One choice, one undo step, whichever of the three parameters it changes (and none if
         // it changes nothing). Drums and Full mix leave the Target choice as it is. The new
         // curve is set first, and the switches over it are turned off from the weaker up
-        // (Full mix, then Drums), so the audio never passes through a third curve on the way.
+        // (Full mix, then Drums), so every state the parameters pass through plays the old
+        // curve or the new one; undo replays the step in reverse and redo in this order
+        // (UndoHistory), so the same holds for them.
         const UndoHistory::Scope step (processor.undoHistory());
         if (itemId == drumsTargetItem)
         {

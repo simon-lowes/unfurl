@@ -6,8 +6,10 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 using Catch::Matchers::WithinAbs;
 
@@ -348,46 +350,148 @@ TEST_CASE ("Full mix in the Target menu is its own switch, and each Target choic
     REQUIRE (reader.read().profile == unfurl::TargetProfile::mix);
 }
 
-TEST_CASE ("The Full mix curve stays on the display at the smallest and largest window", "[editor][profile][display]")
+TEST_CASE ("Choosing a Target, undoing it and redoing it never passes through a third curve", "[editor][profile][undo]")
 {
     unfurl::UnfurlProcessor processor;
-    set (processor, unfurl::ids::mixTarget, 1.0f);
+    unfurl::UnfurlEditor editor (processor);
+    auto& box = editor.targetBox();
+    auto& undo = processor.undoHistory();
+
+    // The curve the engine would aim at after every single parameter change on the way, read
+    // as the audio thread reads it (an APVTS listener runs once the raw value is updated).
+    struct Log final : juce::AudioProcessorValueTreeState::Listener
+    {
+        explicit Log (juce::AudioProcessorValueTreeState& s) : state (s), reader (s)
+        {
+            for (const auto* id : ids)
+                state.addParameterListener (id, this);
+        }
+
+        ~Log() override
+        {
+            for (const auto* id : ids)
+                state.removeParameterListener (id, this);
+        }
+
+        void parameterChanged (const juce::String&, float) override { seen.push_back (reader.read().profile); }
+
+        const std::array<const char*, 3> ids { unfurl::ids::targetProfile, unfurl::ids::drumsTarget, unfurl::ids::mixTarget };
+        juce::AudioProcessorValueTreeState& state;
+        unfurl::ParameterReader reader;
+        std::vector<unfurl::TargetProfile> seen;
+    } log (processor.state());
+
+    const auto profile = [&] { return unfurl::ParameterReader (processor.state()).read().profile; };
+    const auto onlyThese = [&] (unfurl::TargetProfile a, unfurl::TargetProfile b)
+    {
+        return std::all_of (log.seen.begin(), log.seen.end(), [&] (auto p) { return p == a || p == b; });
+    };
+
+    // Every starting state, both switches on together (automation) included, and every item.
+    int steps = 0;
+    for (int choice = 0; choice < 3; ++choice)
+        for (const auto drums : { 0.0f, 1.0f })
+            for (const auto mix : { 0.0f, 1.0f })
+                for (int item = 0; item < box.getNumItems(); ++item)
+                {
+                    set (processor, unfurl::ids::targetProfile, static_cast<float> (choice));
+                    set (processor, unfurl::ids::drumsTarget, drums);
+                    set (processor, unfurl::ids::mixTarget, mix);
+                    editor.updateTargetBox();
+                    undo.clear();
+                    const auto from = profile();
+                    INFO ("Target " << choice << ", Drums " << drums << ", Full mix " << mix << ", chose " << box.getItemText (item));
+
+                    log.seen.clear();
+                    box.setSelectedItemIndex (item, juce::sendNotificationSync);
+                    const auto to = profile();
+                    REQUIRE (onlyThese (from, to));
+                    if (! undo.canUndo())
+                    {
+                        REQUIRE (to == from);
+                        continue;
+                    }
+
+                    log.seen.clear();
+                    REQUIRE (undo.undo());
+                    REQUIRE (profile() == from);
+                    REQUIRE (onlyThese (from, to));
+
+                    log.seen.clear();
+                    REQUIRE (undo.redo());
+                    REQUIRE (profile() == to);
+                    REQUIRE (onlyThese (from, to));
+                    ++steps;
+                }
+
+    // 48 of the 60 change something (the other 12 choose what the menu already shows). Replayed
+    // by parameter index, as steps were before, undo or redo of 27 of them passed through a
+    // third curve: Universal chosen over Full mix with Vocal under it played Vocal on the way
+    // back, say, and redoing Full mix over Drums played the Target choice.
+    REQUIRE (steps == 48);
+}
+
+TEST_CASE ("Every Target curve but Bass stays on the display, handles and all, at the smallest and largest window", "[editor][profile][display]")
+{
+    unfurl::UnfurlProcessor processor;
     unfurl::UnfurlEditor editor (processor);
     auto& display = editor.display();
 
-    // Its 46 dB fall from 94 Hz to 20 kHz (Universal's is 27.5) still fits, with the
-    // handles anywhere, and the window drawn.
-    for (const auto& size : { juce::Point<int> (unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::minHeight),
-                              juce::Point<int> (unfurl::UnfurlEditor::maxWidth, unfurl::UnfurlEditor::maxHeight) })
+    // Universal, Vocal, Drums and Full mix (whose 46 dB fall from 94 Hz to 20 kHz, against
+    // Universal's 27.5, still fits), with the handles anywhere, and the window drawn. Bass
+    // doesn't: above about 16 kHz its curve falls below the panel (to 1.17 of its height with
+    // Air at -6 dB), and with Air below about -1 dB the Air handle leaves it (scorecard, Next
+    // up). A Captured curve is whatever the reference was.
+    struct Profile
     {
-        editor.setSize (size.x, size.y);
-        const auto height = static_cast<float> (display.getHeight());
-        REQUIRE (height > 0.0f);
+        const char* name;
+        float choice, drums, mix;
+    };
+    for (const auto& profile : { Profile { "Universal", 0.0f, 0.0f, 0.0f }, Profile { "Vocal", 1.0f, 0.0f, 0.0f },
+                                 Profile { "Drums", 0.0f, 1.0f, 0.0f }, Profile { "Full mix", 0.0f, 0.0f, 1.0f } })
+    {
+        set (processor, unfurl::ids::targetProfile, profile.choice);
+        set (processor, unfurl::ids::drumsTarget, profile.drums);
+        set (processor, unfurl::ids::mixTarget, profile.mix);
 
-        for (const auto weight : { -6.0f, 0.0f, 6.0f })
-            for (const auto body : { -6.0f, 0.0f, 6.0f })
-                for (const auto presence : { -6.0f, 0.0f, 6.0f })
-                    for (const auto air : { -6.0f, 0.0f, 6.0f })
-                    {
-                        set (processor, unfurl::ids::weight, weight);
-                        set (processor, unfurl::ids::body, body);
-                        set (processor, unfurl::ids::presence, presence);
-                        set (processor, unfurl::ids::air, air);
-                        const auto curve = display.targetCurve();
-                        REQUIRE (curve.size() > 100);
-                        float top = height, bottom = 0.0f;
-                        for (const auto& p : curve)
+        for (const auto& size : { juce::Point<int> (unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::minHeight),
+                                  juce::Point<int> (unfurl::UnfurlEditor::maxWidth, unfurl::UnfurlEditor::maxHeight) })
+        {
+            editor.setSize (size.x, size.y);
+            const auto height = static_cast<float> (display.getHeight());
+            REQUIRE (height > 0.0f);
+
+            for (const auto weight : { -6.0f, 0.0f, 6.0f })
+                for (const auto body : { -6.0f, 0.0f, 6.0f })
+                    for (const auto presence : { -6.0f, 0.0f, 6.0f })
+                        for (const auto air : { -6.0f, 0.0f, 6.0f })
                         {
-                            top = std::min (top, p.y);
-                            bottom = std::max (bottom, p.y);
+                            set (processor, unfurl::ids::weight, weight);
+                            set (processor, unfurl::ids::body, body);
+                            set (processor, unfurl::ids::presence, presence);
+                            set (processor, unfurl::ids::air, air);
+                            const auto curve = display.targetCurve();
+                            REQUIRE (curve.size() > 100);
+                            float top = height, bottom = 0.0f;
+                            for (const auto& p : curve)
+                            {
+                                top = std::min (top, p.y);
+                                bottom = std::max (bottom, p.y);
+                            }
+                            INFO (profile.name << ", " << size.toString() << ", handles " << weight << " " << body << " " << presence << " " << air);
+                            REQUIRE (top >= 0.0f);
+                            REQUIRE (bottom <= height);
+                            for (int h = 0; h < unfurl::SpectrumDisplay::numHandles; ++h)
+                            {
+                                const auto y = display.handlePosition (h).y;
+                                REQUIRE (y >= 0.0f);
+                                REQUIRE (y <= height);
+                            }
                         }
-                        INFO (size.toString() << ", handles " << weight << " " << body << " " << presence << " " << air);
-                        REQUIRE (top >= 0.0f);
-                        REQUIRE (bottom <= height);
-                    }
 
-        const auto image = editor.createComponentSnapshot (editor.getLocalBounds());
-        REQUIRE (image.getWidth() == size.x);
+            const auto image = editor.createComponentSnapshot (editor.getLocalBounds());
+            REQUIRE (image.getWidth() == size.x);
+        }
     }
 }
 

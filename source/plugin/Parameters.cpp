@@ -11,7 +11,14 @@ namespace unfurl
         using Choice = juce::AudioParameterChoice;
         using Attributes = juce::AudioParameterFloatAttributes;
 
+        // Audio Unit version hints (juce::ParameterID's second argument). Logic Pro and
+        // GarageBand keep AU automation by a parameter's place in the list JUCE gives them,
+        // which is sorted by hint and then by a hash of the ID, so a parameter added later
+        // needs a hint above every earlier one or it moves some of them (StateTests checks the
+        // order). VST3, CLAP and the saved state go by the ID and ignore the hint.
+        // 1: every parameter up to Stereo link. 2: Full mix target. Whatever is added next: 3.
         constexpr int version = 1;
+        constexpr int versionFullMix = 2;
 
         juce::String percent (float value, int) { return juce::String (juce::roundToInt (value * 100.0f)) + " %"; }
         float fromPercent (const juce::String& text) { return text.retainCharacters ("-0123456789.").getFloatValue() / 100.0f; }
@@ -189,9 +196,9 @@ namespace unfurl
         // Off is the Target choice, as before. Like Drums target, a switch rather than another
         // Target choice, so the Target parameter's steps (and any automation of it) stay as they
         // were; the editor shows it as Full mix in the Target menu (not "Mix", which is the
-        // dry/wet control). Captured target and Drums target, when on, win. Added last, so no
-        // other parameter's index moves.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, version }, "Full mix target", false));
+        // dry/wet control). Captured target and Drums target, when on, win. Added last, and
+        // with a higher AU version hint, so no other parameter's index moves in any format.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, versionFullMix }, "Full mix target", false));
         return layout;
     }
 

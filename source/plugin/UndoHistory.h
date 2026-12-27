@@ -14,9 +14,13 @@ namespace unfurl
         a handle in the display) or inside a Scope (a preset, an A/B flip), as one step holding
         the parameters it changed, before and after. Host automation makes no gestures, so it
         never reaches the history, and undoing a step leaves the parameters it didn't touch
-        alone. Gestures are tracked per parameter, so one left open (a drag cut short when the
-        window closes) can't stop later changes being recorded. Message thread only: anything
-        from another thread is not recorded; clear() is synchronised for off-thread session loads. */
+        alone. Redoing a step sets its parameters in the order they first changed, and undoing
+        it in the reverse order, so a step that set each parameter once passes back through the
+        states it was made through (the Target menu relies on that). Gestures are tracked per
+        parameter, so one left open (a drag cut short when the window closes) can't stop later
+        changes being recorded. Message thread only: anything from another thread is not
+        recorded (and costs that thread one check); clear() is synchronised for off-thread
+        session loads. */
     class UndoHistory final : private juce::AudioProcessorParameter::Listener
     {
     public:
@@ -70,11 +74,12 @@ namespace unfurl
         void endScope();
         bool isOpen() const;
         void opening();
+        void forgetOrder();
         void commitIfClosed();
         std::vector<float> snapshot() const;
         void apply (const std::vector<Change>& changes, bool backwards);
 
-        void parameterValueChanged (int, float) override {}
+        void parameterValueChanged (int index, float) override;
         void parameterGestureChanged (int index, bool starting) override;
 
         juce::AudioProcessor& processor;
@@ -83,6 +88,8 @@ namespace unfurl
         std::vector<char> gesturing;              // per parameter: a gesture is open
         int scopes = 0;
         std::vector<float> before;
+        std::vector<int> order;                   // the open step's parameters, as they first changed
+        std::vector<char> ordered;                // per parameter: in order already
         std::vector<std::function<void()>> undoExtras, redoExtras;
         bool applying = false;
     };
