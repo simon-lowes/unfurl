@@ -700,7 +700,8 @@ TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; U
     {
         const auto source = ms::corpus::drums (rate, 8.0);
         const auto dry = ms::longTermBands (source, rate, 3.0);
-        for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass, unfurl::TargetProfile::drums })
+        for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass, unfurl::TargetProfile::drums,
+                                    unfurl::TargetProfile::mix })
         {
             const auto own = ms::targetBands (rate, {}, profile);
             unfurl::ToneShaperParameters p;
@@ -713,12 +714,14 @@ TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; U
     }
 
     // At a new instance's settings (Steady, the four long-term options and Clean), Amount
-    // 100%, the vocal and the bass end at least 1 dB closer to their own curves through
-    // their own profiles than through Universal (scorecard row 16).
-    for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass })
+    // 100%, the vocal, the bass and the mix end at least 1 dB closer to their own curves
+    // through their own profiles (Full mix for the mix) than through Universal (scorecard
+    // row 16).
+    for (const auto profile : { unfurl::TargetProfile::vocal, unfurl::TargetProfile::bass, unfurl::TargetProfile::mix })
     {
         const auto source = profile == unfurl::TargetProfile::vocal ? ms::corpus::vocal (rate, 20.0)
-                                                                    : ms::corpus::bass (rate, 20.0);
+                            : profile == unfurl::TargetProfile::bass ? ms::corpus::bass (rate, 20.0)
+                                                                     : ms::corpus::mix (rate, 20.0);
         const auto own = ms::targetBands (rate, {}, profile);
         const auto dry = ms::longTermBands (source, rate, 5.0);
         const auto score = [&] (const unfurl::ToneShaperParameters& p)
@@ -732,6 +735,7 @@ TEST_CASE ("Scorecard: a target profile steers a source towards its own curve; U
         const auto universal = score (p);
         p.profile = profile;
         const auto chosen = score (p);
+        INFO ("profile " << static_cast<int> (profile) << ": " << universal << " dB through Universal, " << chosen << " through its own");
         CHECK (chosen < universal - 1.0);
     }
 
@@ -955,4 +959,44 @@ TEST_CASE ("Scorecard: on real recordings, processing moves towards the target a
         CHECK (all < 0.25 * dry);
         CHECK (all < full);
     }
+}
+
+TEST_CASE ("Scorecard: the real master starts nearer the Full mix curve than Universal, and Full mix takes it nearer still", "[measure][scorecard][real][profile]")
+{
+    const auto centres = ms::bandCentres (rate);
+    const auto universal = ms::targetBands (rate);
+    const auto mix = ms::targetBands (rate, {}, unfurl::TargetProfile::mix);
+
+    double sr = 0.0;
+    const auto excerpt = ms::readWavMono (ms::realCorpusDirectory() + "/real_mix.wav", sr);
+    REQUIRE (! excerpt.empty());
+    auto looped = excerpt;
+    looped.insert (looped.end(), excerpt.begin(), excerpt.end());
+    const auto skip = static_cast<double> (excerpt.size()) / rate;
+    const auto dryBands = ms::longTermBands (looped, rate, skip);
+
+    // A released master is nearer the published mean spectrum of released music than the
+    // Universal curve (3.34 against 5.30 dB in tools/measure): this guards the Full mix
+    // curve's sign and units.
+    const auto fromUniversal = ms::targetError (dryBands, universal, centres, &dryBands);
+    const auto fromMix = ms::targetError (dryBands, mix, centres, &dryBands);
+    INFO ("unprocessed: " << fromUniversal << " dB from Universal, " << fromMix << " from Full mix");
+    CHECK (fromMix < fromUniversal - 1.0);
+
+    // At a new instance's settings, Amount 100%, Full mix takes it nearer the Full mix curve
+    // than it started (0.36 against 3.34 dB in tools/measure), and at least 1 dB nearer than
+    // Universal does (scorecard row 16).
+    const auto score = [&] (const unfurl::ToneShaperParameters& p)
+    { return ms::targetError (ms::longTermBands (ms::render ({ looped }, rate, p)[0], rate, skip), mix, centres, &dryBands); };
+    unfurl::ToneShaperParameters p;
+    p.amount = 1.0f;
+    p.steadyLevel = true;
+    p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+    p.clean = true;
+    const auto viaUniversal = score (p);
+    p.profile = unfurl::TargetProfile::mix;
+    const auto viaMix = score (p);
+    INFO ("against Full mix: " << fromMix << " dB unprocessed, " << viaUniversal << " through Universal, " << viaMix << " through Full mix");
+    CHECK (viaMix < fromMix);
+    CHECK (viaMix < viaUniversal - 1.0);
 }

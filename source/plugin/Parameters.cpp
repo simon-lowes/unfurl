@@ -11,7 +11,17 @@ namespace unfurl
         using Choice = juce::AudioParameterChoice;
         using Attributes = juce::AudioParameterFloatAttributes;
 
+        // Audio Unit version hints (juce::ParameterID's second argument). Logic Pro and
+        // GarageBand keep AU automation by a parameter's place in the list JUCE gives them,
+        // which is sorted by hint and then by a hash of the ID, so a parameter added later
+        // needs a hint above every earlier one or it moves some of them (StateTests checks the
+        // order). VST3, CLAP and the saved state go by the ID and ignore the hint.
+        // 1: every parameter up to Stereo link. 2: Full mix target. Whatever is added next: 3.
+        // Hint 1 keeps the order every build since Stereo link gave; builds before it had other
+        // orders, and which of them to keep is Simon's call (docs/SCORECARD.md), not a change to
+        // make here unasked.
         constexpr int version = 1;
+        constexpr int versionFullMix = 2;
 
         juce::String percent (float value, int) { return juce::String (juce::roundToInt (value * 100.0f)) + " %"; }
         float fromPercent (const juce::String& text) { return text.retainCharacters ("-0123456789.").getFloatValue() / 100.0f; }
@@ -186,6 +196,12 @@ namespace unfurl
         // Left/Right and Mid/Side only. 0 % keeps each channel's gains its own, as before;
         // 100 % gives both channels the same gains.
         layout.add (percentParameter (ids::stereoLink, "Stereo link", 0.0f));
+        // Off is the Target choice, as before. Like Drums target, a switch rather than another
+        // Target choice, so the Target parameter's steps (and any automation of it) stay as they
+        // were; the editor shows it as Full mix in the Target menu (not "Mix", which is the
+        // dry/wet control). Captured target and Drums target, when on, win. Added last, and
+        // with a higher AU version hint, so no other parameter's index moves in any format.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, versionFullMix }, "Full mix target", false));
         return layout;
     }
 
@@ -219,7 +235,8 @@ namespace unfurl
           bandFit (state.getRawParameterValue (ids::bandFit)),
           clean (state.getRawParameterValue (ids::clean)),
           drumsTarget (state.getRawParameterValue (ids::drumsTarget)),
-          stereoLink (state.getRawParameterValue (ids::stereoLink))
+          stereoLink (state.getRawParameterValue (ids::stereoLink)),
+          mixTarget (state.getRawParameterValue (ids::mixTarget))
     {
     }
 
@@ -252,6 +269,9 @@ namespace unfurl
         p.clean = clean->load (std::memory_order_relaxed) > 0.5f;
         p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
         p.stereoLink = stereoLink->load (std::memory_order_relaxed);
+        // Captured > Drums > Full mix > the Target choice.
+        if (mixTarget->load (std::memory_order_relaxed) > 0.5f)
+            p.profile = TargetProfile::mix;
         if (drumsTarget->load (std::memory_order_relaxed) > 0.5f)
             p.profile = TargetProfile::drums;
         if (useCaptured->load (std::memory_order_relaxed) > 0.5f)

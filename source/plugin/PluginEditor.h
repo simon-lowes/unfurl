@@ -70,7 +70,9 @@ namespace unfurl
         juce::ComboBox& phaseBox() noexcept { return phase; }
         const juce::Label& buildLabel() const noexcept { return build; }
         void refreshPresetBox();
-        /** Shows the Target and Drums target parameters in the Target menu (the timer calls it). */
+        /** Shows the Target, Drums target and Full mix target parameters in the Target menu
+            (the timer calls it): Drums if it is on, else Full mix if that is on, else the
+            Target choice. */
         void updateTargetBox();
 
         /** Long-term on or off, with Full reach, Precise and Band fit along with it: one switch,
@@ -103,8 +105,9 @@ namespace unfurl
         juce::ComboBox presets, speed, quality, stereo, target, phase;
         juce::Label speedLabel, qualityLabel, stereoLabel, targetLabel, phaseLabel;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> speedAttachment, qualityAttachment, stereoAttachment, phaseAttachment;
-        // The Target menu is bound by hand: its last item is the Drums target switch.
-        static constexpr int drumsTargetItem = 100;
+        // The Target menu is bound by hand: its last two items are the Drums target and Full
+        // mix target switches. Choosing an item is one undo step.
+        static constexpr int drumsTargetItem = 100, mixTargetItem = 101;
         void chooseTarget (int itemId);
         std::unique_ptr<juce::ParameterAttachment> longTermDisplay;   // Long-term sets four parameters (setLongTerm)
         std::unique_ptr<juce::ParameterAttachment> stereoDisplay; // greys Link out where it does nothing

@@ -5,8 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
 #include <random>
+#include <vector>
 
 using Catch::Matchers::WithinAbs;
 
@@ -104,6 +106,7 @@ TEST_CASE ("Sessions missing newer parameters load them as the plug-in played be
     p.state().getParameter (unfurl::ids::clean)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::drumsTarget)->setValueNotifyingHost (1.0f);
     p.state().getParameter (unfurl::ids::stereoLink)->setValueNotifyingHost (1.0f);
+    p.state().getParameter (unfurl::ids::mixTarget)->setValueNotifyingHost (1.0f);
 
     // An early session: just the parameter tree, with a few of today's parameters.
     load (p, fromXml (R"(<Unfurl><PARAM id="amount" value="0.25"/><PARAM id="presence" value="2.0"/></Unfurl>)"));
@@ -125,6 +128,7 @@ TEST_CASE ("Sessions missing newer parameters load them as the plug-in played be
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::clean)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::drumsTarget)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::stereoLink)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
     REQUIRE_FALSE (p.hasCapturedTarget());
 }
 
@@ -304,6 +308,7 @@ TEST_CASE ("Sessions saved by the first beta still load", "[state][compatibility
         { unfurl::ids::clean, 0.0f },              // off: how Normal and High applied their gains before it
         { unfurl::ids::drumsTarget, 0.0f },        // off: the Target choice, as the first beta had
         { unfurl::ids::stereoLink, 0.0f },         // 0 %: each channel's gains its own, as the first beta had
+        { unfurl::ids::mixTarget, 0.0f },          // off: the Target choice, as the first beta had
     };
 
     REQUIRE (expected.size() == static_cast<std::size_t> (p.getParameters().size()));
@@ -380,6 +385,13 @@ TEST_CASE ("Each control reaches the engine as the setting it names", "[state][p
     REQUIRE (engineAfter (unfurl::ids::useCaptured, 1.0f).profile == unfurl::TargetProfile::captured);
     REQUIRE (engineAfter (unfurl::ids::useCaptured, 0.0f).profile == unfurl::TargetProfile::drums);
     REQUIRE (engineAfter (unfurl::ids::drumsTarget, 0.0f).profile == unfurl::TargetProfile::vocal);
+    // Full mix overrides the Target choice; Drums wins over Full mix, Captured over both.
+    REQUIRE (engineAfter (unfurl::ids::mixTarget, 1.0f).profile == unfurl::TargetProfile::mix);
+    REQUIRE (engineAfter (unfurl::ids::drumsTarget, 1.0f).profile == unfurl::TargetProfile::drums);
+    REQUIRE (engineAfter (unfurl::ids::useCaptured, 1.0f).profile == unfurl::TargetProfile::captured);
+    REQUIRE (engineAfter (unfurl::ids::drumsTarget, 0.0f).profile == unfurl::TargetProfile::captured);
+    REQUIRE (engineAfter (unfurl::ids::useCaptured, 0.0f).profile == unfurl::TargetProfile::mix);
+    REQUIRE (engineAfter (unfurl::ids::mixTarget, 0.0f).profile == unfurl::TargetProfile::vocal);
 
     // Focus high stays at least half an octave above Focus low.
     engineAfter (unfurl::ids::focusHigh, 600.0f);
@@ -529,5 +541,113 @@ TEST_CASE ("New instances get the improvements; sessions saved before them keep 
     {
         INFO (id);
         REQUIRE_THAT (old.state().getRawParameterValue (id)->load(), WithinAbs (1.0, 1.0e-6));
+    }
+}
+
+TEST_CASE ("Full mix target: added last, off unless a session saved it on, and off after any factory preset", "[state][compatibility][profile]")
+{
+    // Appended after every earlier parameter, so none of their places in this list moved (the
+    // order VST3 and CLAP hosts list them in; those save automation by ID). Audio Units list
+    // them in another order, which the next test checks.
+    unfurl::UnfurlProcessor p;
+    const char* const order[] {
+        unfurl::ids::amount, unfurl::ids::weight, unfurl::ids::body, unfurl::ids::presence, unfurl::ids::air,
+        unfurl::ids::squash, unfurl::ids::squashCharacter, unfurl::ids::colour, unfurl::ids::speed, unfurl::ids::speedFine,
+        unfurl::ids::quality, unfurl::ids::stereo, unfurl::ids::focusLow, unfurl::ids::focusHigh, unfurl::ids::mix,
+        unfurl::ids::output, unfurl::ids::autoGain, unfurl::ids::delta, unfurl::ids::steadyLevel, unfurl::ids::longTermMatch,
+        unfurl::ids::targetProfile, unfurl::ids::phase, unfurl::ids::fullReach, unfurl::ids::useCaptured, unfurl::ids::sidechain,
+        unfurl::ids::preciseMatch, unfurl::ids::bandFit, unfurl::ids::clean, unfurl::ids::drumsTarget, unfurl::ids::stereoLink,
+        unfurl::ids::mixTarget
+    };
+    REQUIRE (p.getParameters().size() == static_cast<int> (std::size (order)));
+    for (int i = 0; i < p.getParameters().size(); ++i)
+    {
+        INFO (i);
+        REQUIRE (dynamic_cast<juce::RangedAudioParameter*> (p.getParameters()[i])->getParameterID() == order[i]);
+    }
+
+    // Off in a new instance: the Target choice plays, as before.
+    REQUIRE_THAT (p.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (unfurl::ParameterReader (p.state()).read().profile == unfurl::TargetProfile::universal);
+
+    // Saved on, it loads on and the engine aims at the Full mix curve; the Target choice under
+    // it is kept as it was.
+    auto* choice = p.state().getParameter (unfurl::ids::targetProfile);
+    choice->setValueNotifyingHost (choice->convertTo0to1 (2.0f));
+    p.state().getParameter (unfurl::ids::mixTarget)->setValueNotifyingHost (1.0f);
+    unfurl::UnfurlProcessor reloaded;
+    load (reloaded, save (p));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::targetProfile)->load(), WithinAbs (2.0, 1.0e-6));
+    REQUIRE (unfurl::ParameterReader (reloaded.state()).read().profile == unfurl::TargetProfile::mix);
+
+    // Saved off, it loads off.
+    p.state().getParameter (unfurl::ids::mixTarget)->setValueNotifyingHost (0.0f);
+    load (reloaded, save (p));
+    REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (unfurl::ParameterReader (reloaded.state()).read().profile == unfurl::TargetProfile::bass);
+
+    // A factory preset sets every parameter it doesn't name to its default, so each of them
+    // turns Full mix off, as they played before it existed.
+    auto& pm = reloaded.presetManager();
+    for (int i = 0; i < pm.numFactoryPresets(); ++i)
+    {
+        reloaded.state().getParameter (unfurl::ids::mixTarget)->setValueNotifyingHost (1.0f);
+        pm.loadFactoryPreset (i);
+        INFO (unfurl::PresetManager::factoryPresets()[static_cast<std::size_t> (i)].name);
+        REQUIRE_THAT (reloaded.state().getRawParameterValue (unfurl::ids::mixTarget)->load(), WithinAbs (0.0, 1.0e-6));
+    }
+}
+
+TEST_CASE ("Audio Unit parameter order: every earlier parameter keeps its place, new ones come after", "[state][compatibility]")
+{
+    // JUCE's AU wrapper (GetParameterList) lists the parameters sorted by version hint, then by
+    // AU ID, the ID string's hash with its top bit cleared. Logic Pro and GarageBand keep AU
+    // automation by a parameter's place in that list, not by its ID, so a parameter added
+    // later must sort after every earlier one: a version hint above theirs (Parameters.cpp).
+    unfurl::UnfurlProcessor p;
+    struct Entry
+    {
+        int hint;
+        juce::uint32 auId;
+        juce::String id;
+    };
+    std::vector<Entry> list;
+    for (auto* parameter : p.getParameters())
+    {
+        const auto* withId = dynamic_cast<const juce::AudioProcessorParameterWithID*> (parameter);
+        REQUIRE (withId != nullptr);
+        REQUIRE (parameter->getVersionHint() > 0);
+        const auto id = withId->getParameterID();
+        list.push_back ({ parameter->getVersionHint(), static_cast<juce::uint32> (id.hashCode()) & 0x7fffffffu, id });
+    }
+    std::sort (list.begin(), list.end(), [] (const Entry& a, const Entry& b) { return a.auId < b.auId; });
+    std::stable_sort (list.begin(), list.end(), [] (const Entry& a, const Entry& b) { return a.hint < b.hint; });
+
+    // No two parameters share an AU ID.
+    for (std::size_t i = 1; i < list.size(); ++i)
+        REQUIRE (list[i].auId != list[i - 1].auId);
+
+    // The order every build from Stereo link (32aeae2) to main at 997463d gave Logic. Earlier
+    // builds put some of these elsewhere (each parameter added had the same hint, so it moved
+    // others along; the scorecard's Simon's calls).
+    const char* const earlier[] {
+        unfurl::ids::air, unfurl::ids::mix, unfurl::ids::body, unfurl::ids::focusLow, unfurl::ids::clean,
+        unfurl::ids::delta, unfurl::ids::phase, unfurl::ids::speed, unfurl::ids::sidechain, unfurl::ids::fullReach,
+        unfurl::ids::speedFine, unfurl::ids::quality, unfurl::ids::longTermMatch, unfurl::ids::stereoLink, unfurl::ids::amount,
+        unfurl::ids::colour, unfurl::ids::presence, unfurl::ids::output, unfurl::ids::drumsTarget, unfurl::ids::useCaptured,
+        unfurl::ids::squash, unfurl::ids::stereo, unfurl::ids::weight, unfurl::ids::autoGain, unfurl::ids::focusHigh,
+        unfurl::ids::bandFit, unfurl::ids::steadyLevel, unfurl::ids::squashCharacter, unfurl::ids::preciseMatch, unfurl::ids::targetProfile
+    };
+    // Then each added since, with a hint above all before it.
+    const char* const added[] { unfurl::ids::mixTarget };
+
+    REQUIRE (list.size() == std::size (earlier) + std::size (added));
+    for (std::size_t i = 0; i < list.size(); ++i)
+    {
+        INFO (i << ": " << list[i].id);
+        REQUIRE (list[i].id == (i < std::size (earlier) ? earlier[i] : added[i - std::size (earlier)]));
+        // Every earlier parameter keeps hint 1, as every build so far gave it.
+        REQUIRE (list[i].hint == (i < std::size (earlier) ? 1 : 2));
     }
 }

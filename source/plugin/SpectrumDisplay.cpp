@@ -92,8 +92,12 @@ namespace unfurl
             return TargetCurve::defaultBase();
         }
 
+        // As the engine reads them: Captured (above), Drums, Full mix, then the Target choice.
         if (state.getRawParameterValue (ids::drumsTarget)->load() > 0.5f)
             return TargetCurve::profileBase (TargetProfile::drums);
+
+        if (state.getRawParameterValue (ids::mixTarget)->load() > 0.5f)
+            return TargetCurve::profileBase (TargetProfile::mix);
 
         const auto profile = juce::jlimit (0, numTargetProfiles - 1, juce::roundToInt (state.getRawParameterValue (ids::targetProfile)->load()));
         return TargetCurve::profileBase (static_cast<TargetProfile> (profile));
@@ -116,6 +120,19 @@ namespace unfurl
         for (auto hz = minHz; hz <= maxHz; hz *= 1.1f, ++n)
             sum += TargetCurve::readBase (base, hz) + tilt (hz);
         return static_cast<float> (sum / n);
+    }
+
+    std::vector<juce::Point<float>> SpectrumDisplay::targetCurve() const
+    {
+        const auto& base = targetBase();
+        const auto mean = targetShapeMean (base);
+        const auto w = static_cast<float> (getWidth());
+        std::vector<juce::Point<float>> points;
+        points.reserve (static_cast<std::size_t> (std::max (0.0f, w) / 3.0f) + 2);
+        points.push_back ({ 0.0f, shapeYForDb (targetShapeAt (base, hzForX (0.0f)) - mean) });
+        for (auto x = 3.0f; x <= w; x += 3.0f)
+            points.push_back ({ x, shapeYForDb (targetShapeAt (base, hzForX (x)) - mean) });
+        return points;
     }
 
     juce::Point<float> SpectrumDisplay::handlePosition (int handle) const
@@ -221,12 +238,11 @@ namespace unfurl
 
         // The target, from the parameters (so it shows with no audio running).
         {
-            const auto& base = targetBase();
-            const auto mean = targetShapeMean (base);
+            const auto points = targetCurve();
             juce::Path target;
-            target.startNewSubPath (0.0f, shapeYForDb (targetShapeAt (base, hzForX (0.0f)) - mean));
-            for (auto x = 3.0f; x <= w; x += 3.0f)
-                target.lineTo (x, shapeYForDb (targetShapeAt (base, hzForX (x)) - mean));
+            target.startNewSubPath (points.front());
+            for (std::size_t i = 1; i < points.size(); ++i)
+                target.lineTo (points[i]);
             g.setColour (colours::accent);
             g.strokePath (target, juce::PathStrokeType (2.0f));
         }
