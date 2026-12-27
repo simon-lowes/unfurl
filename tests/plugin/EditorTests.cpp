@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -240,11 +241,11 @@ TEST_CASE ("Drums in the Target menu is its own switch, so the Target parameter'
     unfurl::UnfurlEditor editor (processor);
     unfurl::ParameterReader reader (processor.state());
 
-    // The Target parameter still has its three steps; the menu has a fourth item.
+    // The Target parameter still has its three steps; the menu adds Drums (and Full mix).
     auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processor.state().getParameter (unfurl::ids::targetProfile));
     REQUIRE (choice != nullptr);
     REQUIRE (choice->choices.size() == 3);
-    REQUIRE (editor.targetBox().getNumItems() == 4);
+    REQUIRE (editor.targetBox().getNumItems() == 5);
     REQUIRE (editor.targetBox().getItemText (3) == "Drums");
 
     editor.targetBox().setSelectedItemIndex (1, juce::sendNotificationSync);
@@ -265,6 +266,129 @@ TEST_CASE ("Drums in the Target menu is its own switch, so the Target parameter'
     processor.state().getParameter (unfurl::ids::drumsTarget)->setValueNotifyingHost (0.0f);
     editor.updateTargetBox();
     REQUIRE (editor.targetBox().getText() == "Bass");
+}
+
+TEST_CASE ("Full mix in the Target menu is its own switch, and each Target choice is one undo step", "[editor][profile][undo]")
+{
+    unfurl::UnfurlProcessor processor;
+    unfurl::UnfurlEditor editor (processor);
+    unfurl::ParameterReader reader (processor.state());
+    auto& box = editor.targetBox();
+    auto& undo = processor.undoHistory();
+    const auto drums = [&] { return value (processor, unfurl::ids::drumsTarget); };
+    const auto mix = [&] { return value (processor, unfurl::ids::mixTarget); };
+
+    // The three Target choices, then the two switches; Full mix starts off.
+    const juce::StringArray items { "Universal", "Vocal", "Bass", "Drums", "Full mix" };
+    REQUIRE (box.getNumItems() == items.size());
+    for (int i = 0; i < items.size(); ++i)
+        REQUIRE (box.getItemText (i) == items[i]);
+    REQUIRE_THAT (mix(), WithinAbs (0.0, 1.0e-6));
+
+    // Full mix: on, Drums off, the Target choice left as it was.
+    box.setSelectedItemIndex (1, juce::sendNotificationSync);
+    box.setSelectedItemIndex (3, juce::sendNotificationSync);
+    box.setSelectedItemIndex (4, juce::sendNotificationSync);
+    REQUIRE_THAT (mix(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (drums(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (1.0, 1.0e-6));
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::mix);
+
+    // One step, though it changed two switches: undo gives Drums with Full mix off, redo
+    // Full mix with Drums off.
+    REQUIRE (undo.undo());
+    REQUIRE_THAT (drums(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (mix(), WithinAbs (0.0, 1.0e-6));
+    editor.updateTargetBox();
+    REQUIRE (box.getText() == "Drums");
+    REQUIRE (undo.redo());
+    REQUIRE_THAT (mix(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (drums(), WithinAbs (0.0, 1.0e-6));
+    editor.updateTargetBox();
+    REQUIRE (box.getText() == "Full mix");
+
+    // Drums from Full mix: Drums on, Full mix off, also one step.
+    box.setSelectedItemIndex (3, juce::sendNotificationSync);
+    REQUIRE_THAT (drums(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (mix(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (undo.undo());
+    REQUIRE_THAT (mix(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (drums(), WithinAbs (0.0, 1.0e-6));
+    editor.updateTargetBox();
+
+    // Universal from Full mix turns both switches off and sets the choice, in one step.
+    box.setSelectedItemIndex (0, juce::sendNotificationSync);
+    REQUIRE_THAT (mix(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (drums(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::universal);
+    REQUIRE (undo.undo());
+    REQUIRE_THAT (mix(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (1.0, 1.0e-6));
+    REQUIRE (undo.redo());
+    REQUIRE_THAT (mix(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE_THAT (value (processor, unfurl::ids::targetProfile), WithinAbs (0.0, 1.0e-6));
+
+    // A choice that changes nothing adds no step: Full mix already on by automation (which
+    // the history never records), chosen in a menu that hasn't caught up yet.
+    undo.clear();
+    set (processor, unfurl::ids::mixTarget, 1.0f);
+    REQUIRE (box.getText() == "Universal");
+    box.setSelectedItemIndex (4, juce::sendNotificationSync);
+    REQUIRE_FALSE (undo.canUndo());
+
+    // With both switches turned on by automation, Drums wins, in the menu as in the engine.
+    set (processor, unfurl::ids::drumsTarget, 1.0f);
+    editor.updateTargetBox();
+    REQUIRE (box.getText() == "Drums");
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::drums);
+    set (processor, unfurl::ids::drumsTarget, 0.0f);
+    editor.updateTargetBox();
+    REQUIRE (box.getText() == "Full mix");
+    REQUIRE (reader.read().profile == unfurl::TargetProfile::mix);
+}
+
+TEST_CASE ("The Full mix curve stays on the display at the smallest and largest window", "[editor][profile][display]")
+{
+    unfurl::UnfurlProcessor processor;
+    set (processor, unfurl::ids::mixTarget, 1.0f);
+    unfurl::UnfurlEditor editor (processor);
+    auto& display = editor.display();
+
+    // Its 46 dB fall from 94 Hz to 20 kHz (Universal's is 27.5) still fits, with the
+    // handles anywhere, and the window drawn.
+    for (const auto& size : { juce::Point<int> (unfurl::UnfurlEditor::minWidth, unfurl::UnfurlEditor::minHeight),
+                              juce::Point<int> (unfurl::UnfurlEditor::maxWidth, unfurl::UnfurlEditor::maxHeight) })
+    {
+        editor.setSize (size.x, size.y);
+        const auto height = static_cast<float> (display.getHeight());
+        REQUIRE (height > 0.0f);
+
+        for (const auto weight : { -6.0f, 0.0f, 6.0f })
+            for (const auto body : { -6.0f, 0.0f, 6.0f })
+                for (const auto presence : { -6.0f, 0.0f, 6.0f })
+                    for (const auto air : { -6.0f, 0.0f, 6.0f })
+                    {
+                        set (processor, unfurl::ids::weight, weight);
+                        set (processor, unfurl::ids::body, body);
+                        set (processor, unfurl::ids::presence, presence);
+                        set (processor, unfurl::ids::air, air);
+                        const auto curve = display.targetCurve();
+                        REQUIRE (curve.size() > 100);
+                        float top = height, bottom = 0.0f;
+                        for (const auto& p : curve)
+                        {
+                            top = std::min (top, p.y);
+                            bottom = std::max (bottom, p.y);
+                        }
+                        INFO (size.toString() << ", handles " << weight << " " << body << " " << presence << " " << air);
+                        REQUIRE (top >= 0.0f);
+                        REQUIRE (bottom <= height);
+                    }
+
+        const auto image = editor.createComponentSnapshot (editor.getLocalBounds());
+        REQUIRE (image.getWidth() == size.x);
+    }
 }
 
 TEST_CASE ("The Captured switch drives its parameter and starts off; Capture listens until clicked again", "[editor][capture]")

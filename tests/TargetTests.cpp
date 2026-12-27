@@ -5,10 +5,36 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
+#include <utility>
 
 using Catch::Matchers::WithinAbs;
+
+namespace
+{
+    // The published mean spectrum of 12,345 popular-music tracks (Elowsson and Friberg, AES
+    // Convention Paper 9762, 2017): Eq. 5, with p1 negative, up to log bin 100, and Eq. 6
+    // above, in dB at bin x = 1 + 60 log2 (f / 30 Hz). Defined from 30 Hz to 15.7 kHz.
+    double mixFitSlope (double x) { return x <= 100.0 ? 2.0 * -0.000907 * x + 0.256 : 2.0 * -0.000183 * x + 0.0213; }
+
+    double mixEquation (double hz)
+    {
+        const auto x = 1.0 + 60.0 * std::log2 (hz / 30.0);
+        return x <= 100.0 ? -0.000907 * x * x + 0.256 * x - 32.942
+                          : -0.000183 * x * x + 0.0213 * x - 16.735;
+    }
+
+    // Outside the data: the fit's tangent (in log frequency) at the edge it is beyond.
+    double mixExtrapolated (double hz)
+    {
+        const auto edge = hz < 30.0 ? 30.0 : 15700.0;
+        const auto x = 1.0 + 60.0 * std::log2 (hz / 30.0), x0 = 1.0 + 60.0 * std::log2 (edge / 30.0);
+        return mixEquation (edge) + mixFitSlope (x0) * (x - x0);
+    }
+}
 
 TEST_CASE ("Target files parse numbers, comments and blank lines", "[target]")
 {
@@ -123,8 +149,25 @@ TEST_CASE ("Universal is the built-in base, and the profiles are their own curve
     using unfurl::TargetCurve;
     using unfurl::TargetProfile;
 
-    // Universal is exactly the curve every earlier session used.
+    // Universal is exactly the curve every earlier session used, point for point.
     REQUIRE (&TargetCurve::profileBase (TargetProfile::universal) == &TargetCurve::defaultBase());
+    {
+        const TargetCurve::Point before[] {
+            { 20.0f, -5.5f }, { 25.0f, -3.6f }, { 31.5f, -2.1f }, { 40.0f, -1.0f }, { 50.0f, -0.4f }, { 63.0f, 0.0f },
+            { 80.0f, -1.0f }, { 100.0f, -2.0f }, { 125.0f, -3.0f }, { 160.0f, -4.1f }, { 200.0f, -5.0f }, { 250.0f, -6.0f },
+            { 315.0f, -7.0f }, { 400.0f, -8.0f }, { 500.0f, -9.0f }, { 630.0f, -10.0f }, { 800.0f, -11.0f },
+            { 1000.0f, -12.0f }, { 1250.0f, -13.0f }, { 1600.0f, -14.1f }, { 2000.0f, -15.0f }, { 2500.0f, -16.0f },
+            { 3150.0f, -17.0f }, { 4000.0f, -18.0f }, { 5000.0f, -19.0f }, { 6300.0f, -20.0f }, { 8000.0f, -21.0f },
+            { 10000.0f, -22.1f }, { 12500.0f, -23.3f }, { 16000.0f, -25.0f }, { 20000.0f, -27.5f }
+        };
+        const auto& now = TargetCurve::defaultBase();
+        REQUIRE (now.size() == std::size (before));
+        for (std::size_t i = 0; i < now.size(); ++i)
+        {
+            REQUIRE_THAT (now[i].hz, WithinAbs (before[i].hz, 1.0e-3));
+            REQUIRE_THAT (now[i].db, WithinAbs (before[i].db, 1.0e-6));
+        }
+    }
 
     const auto& universal = TargetCurve::defaultBase();
     const auto& vocal = TargetCurve::profileBase (TargetProfile::vocal);
@@ -158,6 +201,73 @@ TEST_CASE ("Universal is the built-in base, and the profiles are their own curve
     CHECK_THAT (lift (16000.0f), WithinAbs (3.5, 0.3));
     for (float hz = 100.0f; hz < 20000.0f; hz *= 1.25f)
         CHECK (read (drums, hz * 1.25f) < read (drums, hz));
+
+    // Full mix: leaner below about 90 Hz and much darker at the top than Universal; it rises
+    // to 94 Hz and falls from there ever more steeply.
+    const auto& mix = TargetCurve::profileBase (TargetProfile::mix);
+    CHECK (shape (mix, 40.0f) < shape (universal, 40.0f) - 10.0f);
+    CHECK (shape (mix, 10000.0f) < shape (universal, 10000.0f) - 10.0f);
+    for (float hz = 20.0f; hz < 94.0f; hz *= 1.1f)
+        CHECK (read (mix, hz) < read (mix, std::min (hz * 1.1f, 94.13f)));
+    for (float hz = 94.13f; hz < 20000.0f; hz *= 1.25f)
+        CHECK (read (mix, hz * 1.25f) < read (mix, hz));
+    for (float hz = 125.0f; hz <= 8000.0f; hz *= 2.0f)
+        CHECK (read (mix, hz) - read (mix, hz * 2.0f) > read (mix, hz / 2.0f) - read (mix, hz));
+}
+
+TEST_CASE ("The Full mix target is the published mean spectrum of popular music", "[target][profile]")
+{
+    using unfurl::TargetCurve;
+
+    // targets/mix.target parses: the nominal third octaves from 20 Hz to 20 kHz, plus 30 Hz
+    // and 15.7 kHz (where the paper's data end) and 94.13 Hz (at the join of its two fits).
+    const auto& mix = TargetCurve::profileBase (unfurl::TargetProfile::mix);
+    REQUIRE (mix.size() == 34);
+    REQUIRE_THAT (mix.front().hz, WithinAbs (20.0, 1.0e-6));
+    REQUIRE_THAT (mix.back().hz, WithinAbs (20000.0, 1.0e-3));
+
+    // Every point from 30 Hz to 15.7 kHz is the equation, with Eq. 5's p1 negative, to its
+    // two decimals; outside them, each fit's end slope continued.
+    std::size_t inData = 0;
+    for (const auto& p : mix)
+    {
+        INFO (p.hz << " Hz");
+        const auto hz = static_cast<double> (p.hz);
+        if (hz >= 30.0 && hz <= 15700.0)
+        {
+            CHECK_THAT (p.db, WithinAbs (mixEquation (hz), 0.01));
+            ++inData;
+        }
+        else
+        {
+            CHECK_THAT (p.db, WithinAbs (mixExtrapolated (hz), 0.01));
+        }
+    }
+    CHECK (inData == 30);
+
+    // Where the fits meet, at bin 100 (94.15 Hz; the 94.13 Hz point is on Eq. 5's side), Eq. 6
+    // agrees with it within 0.03 dB: only p1 negative makes them meet (+0.000907 gives +1.73).
+    CHECK_THAT (TargetCurve::readBase (mix, 94.13f), WithinAbs (-0.000183 * 1.0e4 + 0.0213 * 100.0 - 16.735, 0.03));
+
+    // Read between its points, as the engine reads every target (log-frequency
+    // interpolation), it follows the equation within 0.15 dB from 30 Hz to 15.7 kHz: a
+    // straight line between third octaves leaves at most about 0.1 dB, near 35 Hz.
+    double worst = 0.0;
+    for (double hz = 30.0; hz <= 15700.0; hz *= 1.001)
+        worst = std::max (worst, std::abs (static_cast<double> (TargetCurve::readBase (mix, static_cast<float> (hz))) - mixEquation (hz)));
+    CHECK (worst < 0.15);
+
+    // Its slope, read over a third of an octave about each centre, is the paper's Table 1
+    // (dB an octave, from the derivative of Eq. 6).
+    const std::pair<float, double> table1[] { { 200.0f, -2.350 }, { 400.0f, -3.668 }, { 800.0f, -4.985 },
+                                              { 1600.0f, -6.303 }, { 3200.0f, -7.621 }, { 6400.0f, -8.938 } };
+    for (const auto& [centre, slope] : table1)
+    {
+        const auto above = centre * std::pow (2.0f, 1.0f / 6.0f), below = centre * std::pow (2.0f, -1.0f / 6.0f);
+        const auto read = 3.0 * static_cast<double> (TargetCurve::readBase (mix, above) - TargetCurve::readBase (mix, below));
+        INFO (centre << " Hz");
+        CHECK_THAT (read, WithinAbs (slope, 0.05));
+    }
 }
 
 TEST_CASE ("Switching the profile changes the target, keeps the handles and doesn't allocate", "[target][profile][realtime]")
@@ -172,15 +282,25 @@ TEST_CASE ("Switching the profile changes the target, keeps the handles and does
     handles.presence = 3.0f;
     curve.setHandles (handles);
     const auto universal = curve.bandsDb();
+    const auto middle = layout.numBands() / 2;
+    float mixBands = 0.0f;
 
     {
         testing::AllocationCounter counter;
         curve.setProfile (TargetProfile::bass);
         curve.setProfile (TargetProfile::drums);
         REQUIRE (curve.profile() == TargetProfile::drums);
+        curve.setProfile (TargetProfile::mix);
+        REQUIRE (curve.profile() == TargetProfile::mix);
+        mixBands = curve.bandsDb()[middle];
         curve.setProfile (TargetProfile::vocal);
         REQUIRE (counter.count() == 0);
     }
+
+    // Full mix was its own curve, with the handles on it.
+    REQUIRE_THAT (mixBands, WithinAbs (unfurl::TargetCurve::readBase (unfurl::TargetCurve::profileBase (TargetProfile::mix), layout.centreHz (middle))
+                                           + 3.0f * unfurl::TargetCurve::handleShape (2, layout.centreHz (middle)),
+                                       1.0e-3));
 
     REQUIRE (curve.profile() == TargetProfile::vocal);
     REQUIRE (curve.bandsDb() != universal);

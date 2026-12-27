@@ -186,6 +186,12 @@ namespace unfurl
         // Left/Right and Mid/Side only. 0 % keeps each channel's gains its own, as before;
         // 100 % gives both channels the same gains.
         layout.add (percentParameter (ids::stereoLink, "Stereo link", 0.0f));
+        // Off is the Target choice, as before. Like Drums target, a switch rather than another
+        // Target choice, so the Target parameter's steps (and any automation of it) stay as they
+        // were; the editor shows it as Full mix in the Target menu (not "Mix", which is the
+        // dry/wet control). Captured target and Drums target, when on, win. Added last, so no
+        // other parameter's index moves.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, version }, "Full mix target", false));
         return layout;
     }
 
@@ -219,7 +225,8 @@ namespace unfurl
           bandFit (state.getRawParameterValue (ids::bandFit)),
           clean (state.getRawParameterValue (ids::clean)),
           drumsTarget (state.getRawParameterValue (ids::drumsTarget)),
-          stereoLink (state.getRawParameterValue (ids::stereoLink))
+          stereoLink (state.getRawParameterValue (ids::stereoLink)),
+          mixTarget (state.getRawParameterValue (ids::mixTarget))
     {
     }
 
@@ -252,6 +259,9 @@ namespace unfurl
         p.clean = clean->load (std::memory_order_relaxed) > 0.5f;
         p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
         p.stereoLink = stereoLink->load (std::memory_order_relaxed);
+        // Captured > Drums > Full mix > the Target choice.
+        if (mixTarget->load (std::memory_order_relaxed) > 0.5f)
+            p.profile = TargetProfile::mix;
         if (drumsTarget->load (std::memory_order_relaxed) > 0.5f)
             p.profile = TargetProfile::drums;
         if (useCaptured->load (std::memory_order_relaxed) > 0.5f)

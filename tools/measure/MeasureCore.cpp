@@ -1286,6 +1286,43 @@ namespace unfurl::measure
                 }
             }
 
+            // The Full mix target (its own switch, like Drums, so it stays out of the corpus
+            // means above, which keep Universal for the mix as before): the mix scored against
+            // the Full mix curve, through Universal and through Full mix.
+            for (const auto& s : sources)
+            {
+                if (std::string (s.id) != "mix")
+                    continue;
+
+                const auto dryBands = longTermBands (s.signal, rate, settle);
+                const auto own = targetBands (rate, {}, TargetProfile::mix);
+                const auto scoreOwn = [&] (const ToneShaperParameters& q)
+                { return targetError (longTermBands (render ({ s.signal }, rate, q)[0], rate, settle), own, centres, &dryBands); };
+                auto q = defaults();
+                q.amount = 1.0f;
+                const auto viaUniversal = scoreOwn (q);
+                q.profile = TargetProfile::mix;
+                q.amount = 0.5f;
+                const auto ownHalf = scoreOwn (q);
+                q.amount = 1.0f;
+                const auto ownFull = scoreOwn (q);
+                q.longTermMatch = q.fullReach = q.preciseMatch = q.bandFit = true;
+                const auto ownFitFull = scoreOwn (q);
+                add ("target.mix.mixprofile.dry", "Target error against the Full mix profile, mix, unprocessed", targetError (dryBands, own, centres, &dryBands), "dB RMS");
+                add ("target.mix.mixprofile.viauniversal100", "Target error against the Full mix profile, mix through Universal, Amount 100%", viaUniversal, "dB RMS");
+                add ("target.mix.mixprofile.amount50", "Target error against the Full mix profile, mix through Full mix, Amount 50%", ownHalf, "dB RMS");
+                add ("target.mix.mixprofile.amount100", "Target error against the Full mix profile, mix through Full mix, Amount 100%", ownFull, "dB RMS");
+                add ("target.mix.mixprofile.amount100.longterm.fullreach.precise.bandfit", "Target error against the Full mix profile, mix through Full mix, Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
+                add ("target.mix.mixprofile.floor", "Least error against the Full mix profile any band gains within Unfurl's limits could leave, mix", floorOf (dryBands, own), "dB RMS");
+                for (const auto amount : { 1.0f, 0.5f })
+                {
+                    const std::string tag = amount > 0.75f ? "100" : "50";
+                    const std::string label = amount > 0.75f ? "Amount 100%" : "Amount 50%";
+                    add ("target.mix.mixprofile.viauniversal" + tag + ".newinstance", "Target error against the Full mix profile, mix through Universal, " + label + ", a new instance's settings", scoreOwn (newInstance (amount)), "dB RMS");
+                    add ("target.mix.mixprofile.amount" + tag + ".newinstance", "Target error against the Full mix profile, mix through Full mix, " + label + ", a new instance's settings", scoreOwn (newInstance (amount, TargetProfile::mix)), "dB RMS");
+                }
+            }
+
             const auto n = static_cast<double> (sources.size());
             add ("target.mean.dry", "Target error, corpus mean, unprocessed", dryMean / n, "dB RMS");
             add ("target.mean.amount100", "Target error, corpus mean, Amount 100%", fullMean / n, "dB RMS");
@@ -1649,6 +1686,57 @@ namespace unfurl::measure
                         const std::string label = amount > 0.75f ? "Amount 100%" : "Amount 50%";
                         add ("target.real.drums.drumsprofile.viauniversal" + tag + ".newinstance", "Target error against the Drums profile, real drums through Universal, " + label + ", a new instance's settings", scoreOwn (newInstance (amount)), "dB RMS");
                         add ("target.real.drums.drumsprofile.amount" + tag + ".newinstance", "Target error against the Drums profile, real drums through Drums, " + label + ", a new instance's settings", scoreOwn (newInstance (amount, TargetProfile::drums)), "dB RMS");
+                    }
+                }
+
+                // The released master against the Full mix target, through Universal and
+                // through Full mix; and how much each changes it: the long-term EQ applied
+                // (output less input per band, second pass), its median taken out, RMS over
+                // 40 Hz to 16 kHz.
+                if (std::string (r.id) == "mix")
+                {
+                    const auto own = targetBands (rate, {}, TargetProfile::mix);
+                    const auto wetBands = [&] (const ToneShaperParameters& q) { return longTermBands (render ({ looped }, rate, q)[0], rate, skip); };
+                    const auto scoreOwn = [&] (const ToneShaperParameters& q) { return targetError (wetBands (q), own, centres, &dryBands); };
+                    const auto eqChange = [&] (const std::vector<double>& wet)
+                    {
+                        std::vector<double> change;
+                        for (std::size_t b = 0; b < centres.size(); ++b)
+                            if (inScoredRange (centres[b]))
+                                change.push_back (wet[b] - dryBands[b]);
+                        const auto m = median (change);
+                        double sum = 0.0;
+                        for (const auto c : change)
+                            sum += (c - m) * (c - m);
+                        return change.empty() ? 0.0 : std::sqrt (sum / static_cast<double> (change.size()));
+                    };
+
+                    auto q = defaults();
+                    q.amount = 1.0f;
+                    const auto viaUniversal = scoreOwn (q);
+                    q.profile = TargetProfile::mix;
+                    q.amount = 0.5f;
+                    const auto ownHalf = scoreOwn (q);
+                    q.amount = 1.0f;
+                    const auto ownFull = scoreOwn (q);
+                    q.longTermMatch = q.fullReach = q.preciseMatch = q.bandFit = true;
+                    const auto ownFitFull = scoreOwn (q);
+                    add ("target.real.mix.mixprofile.dry", "Target error against the Full mix profile, real mix, unprocessed", targetError (dryBands, own, centres, &dryBands), "dB RMS");
+                    add ("target.real.mix.mixprofile.viauniversal100", "Target error against the Full mix profile, real mix through Universal, Amount 100%", viaUniversal, "dB RMS");
+                    add ("target.real.mix.mixprofile.amount50", "Target error against the Full mix profile, real mix through Full mix, Amount 50%", ownHalf, "dB RMS");
+                    add ("target.real.mix.mixprofile.amount100", "Target error against the Full mix profile, real mix through Full mix, Amount 100%", ownFull, "dB RMS");
+                    add ("target.real.mix.mixprofile.amount100.longterm.fullreach.precise.bandfit", "Target error against the Full mix profile, real mix through Full mix, Amount 100%, Long-term match, Full reach, Precise and Band fit", ownFitFull, "dB RMS");
+                    add ("target.real.mix.mixprofile.floor", "Least error against the Full mix profile any band gains within Unfurl's limits could leave, real mix", reachableFloor (dryBands, own, centres, GainComputer::maxBoostDb, GainComputer::maxCutDb), "dB RMS");
+                    for (const auto amount : { 1.0f, 0.5f })
+                    {
+                        const std::string tag = amount > 0.75f ? "100" : "50";
+                        const std::string label = amount > 0.75f ? "Amount 100%" : "Amount 50%";
+                        const auto throughUniversal = wetBands (newInstance (amount));
+                        const auto throughMix = wetBands (newInstance (amount, TargetProfile::mix));
+                        add ("target.real.mix.mixprofile.viauniversal" + tag + ".newinstance", "Target error against the Full mix profile, real mix through Universal, " + label + ", a new instance's settings", targetError (throughUniversal, own, centres, &dryBands), "dB RMS");
+                        add ("target.real.mix.mixprofile.amount" + tag + ".newinstance", "Target error against the Full mix profile, real mix through Full mix, " + label + ", a new instance's settings", targetError (throughMix, own, centres, &dryBands), "dB RMS");
+                        add ("eqchange.real.mix.viauniversal" + tag + ".newinstance", "Long-term EQ applied to the real mix (median out, RMS over 40 Hz-16 kHz), through Universal, " + label + ", a new instance's settings", eqChange (throughUniversal), "dB RMS");
+                        add ("eqchange.real.mix.viamix" + tag + ".newinstance", "Long-term EQ applied to the real mix (median out, RMS over 40 Hz-16 kHz), through Full mix, " + label + ", a new instance's settings", eqChange (throughMix), "dB RMS");
                     }
                 }
 

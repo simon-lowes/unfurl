@@ -42,6 +42,7 @@ namespace unfurl
         inline constexpr auto clean = "clean";                       // added after the first beta
         inline constexpr auto drumsTarget = "drumsTarget";           // added after the first beta
         inline constexpr auto stereoLink = "stereoLink";             // added after the first beta
+        inline constexpr auto mixTarget = "mixTarget";               // added after the first beta
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -102,5 +103,6 @@ namespace unfurl
         std::atomic<float>* clean;
         std::atomic<float>* drumsTarget;
         std::atomic<float>* stereoLink;
+        std::atomic<float>* mixTarget;
     };
 } // namespace unfurl

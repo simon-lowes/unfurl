@@ -1,0 +1,67 @@
+# Unfurl's Full mix target: chosen with Target > Full mix (the default, Universal, is
+# default.target). Same format and rules as default.target: "frequency-in-Hz level-in-dB"
+# per line, as power density, only the shape matters.
+#
+# The mean long-term spectrum of 12,345 released popular-music tracks, from published data
+# (no other product's curve):
+# - Source: Elowsson and Friberg, "Long-term Average Spectrum in Popular Music and its
+#   Relation to the Level of the Percussion", AES Convention Paper 9762, 142nd Convention,
+#   Berlin, 2017. Open copy: https://www.diva-portal.org/smash/get/diva2:1108529/FULLTEXT02
+# - Method: each track's long-term average spectrum (STFT with a 4096-sample window and a
+#   2048-sample hop, mean power spectral density, loudness-normalised, smoothed by a
+#   1/6-octave Gaussian, in dB), averaged in dB over the 12,345 tracks, then sampled from
+#   30 Hz to 15.7 kHz at 60 log-spaced bins an octave, bin x = 1 + 60 * log2(f / 30 Hz).
+# - Fits (the paper's Eq. 5 and 6, y in dB, x as above):
+#     Eq. 5, for x <= 100 (94.15 Hz; the paper's "94 Hz"):  y = -0.000907 x^2 + 0.256 x - 32.942
+#     Eq. 6, above that:                                     y = -0.000183 x^2 + 0.0213 x - 16.735
+# - Sign correction: the paper prints Eq. 5's p1 as +0.000907. Only the negative value
+#   makes the two fits meet at bin 100, as the paper states (-16.41 against -16.43 dB;
+#   +0.000907 gives +1.73), and matches its Figure 5, which rises to 94 Hz and then falls.
+#   Eq. 6's slope, 60 * (2 * p1 * x + p2) dB an octave, gives the paper's Table 1 (-2.350
+#   at 200 Hz, -4.985 at 800 Hz, -7.621 at 3.2 kHz, -8.938 at 6.4 kHz).
+# - Outside the data: the paper has none below 30 Hz or above 15.7 kHz, so each fit's end
+#   slope is continued there (the tangent in log frequency at 30 Hz and at 15.7 kHz).
+# - Provenance: generated once from the equation, at the frequencies listed (the nominal
+#   third octaves from 20 Hz to 20 kHz, plus 30 Hz and 15.7 kHz, where the data end, and
+#   94.13 Hz, at the join of the two fits, on Eq. 5's side), each value worked out at its
+#   own frequency and rounded to two decimals; not fitted to the test corpus.
+# - Percussion: the paper finds that the differences in long-term spectrum between genres
+#   mostly follow how prominent the percussion is (more percussion: more low end and more
+#   top). Weight and Air bend the ends of this curve.
+# Caveats: CD-era releases with a lean to folk-pop, partly measured from MP3 copies; both
+# ends extrapolated.
+
+20      -41.61
+25      -36.70
+30      -32.69
+31.5    -31.63
+40      -26.92
+50      -23.22
+63      -20.10
+80      -17.64
+94.13   -16.41
+100     -16.52
+125     -16.92
+160     -17.52
+200     -18.21
+250     -19.04
+315     -20.03
+400     -21.22
+500     -22.47
+630     -23.91
+800     -25.55
+1000    -27.22
+1250    -29.03
+1600    -31.19
+2000    -33.29
+2500    -35.52
+3150    -37.98
+4000    -40.67
+5000    -43.33
+6300    -46.23
+8000    -49.38
+10000   -52.46
+12500   -55.68
+15700   -59.11
+16000   -59.40
+20000   -62.83

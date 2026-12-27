@@ -43,11 +43,13 @@ namespace unfurl
         stereoDisplay = std::make_unique<juce::ParameterAttachment> (*processor.state().getParameter (ids::stereo),
                                                                      [this] (float mode) { updateLinkEnabled (juce::roundToInt (mode)); });
         stereoDisplay->sendInitialUpdate();
-        // The Target menu shows the Target choice and the Drums target switch as one list:
-        // Drums is a separate parameter so the Target parameter's steps stay as they were.
+        // The Target menu shows the Target choice and the Drums target and Full mix target
+        // switches as one list: Drums and Full mix are separate parameters so the Target
+        // parameter's steps stay as they were.
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processor.state().getParameter (ids::targetProfile)))
             target.addItemList (choice->choices, 1);
         target.addItem ("Drums", drumsTargetItem);
+        target.addItem ("Full mix", mixTargetItem);
         target.onChange = [this] { chooseTarget (target.getSelectedId()); };
         updateTargetBox();
         targetLabel.setText ("Target", juce::dontSendNotification);
@@ -58,6 +60,8 @@ namespace unfurl
         target.setTooltip ("The balance Amount aims for. Universal: any source or a mix (as before). "
                            "Vocal: no low rumble, a darker top. Bass: the top rolls away above the bass's range. "
                            "Drums: no rumble below the kick, a touch less low-mid, a brighter top for the cymbals. "
+                           "Full mix: the average balance of thousands of released songs, from a published study, "
+                           "darker at the top and leaner below 90 Hz than Universal, for full mixes and masters. "
                            "Not used while Captured is on.");
         addAndMakeVisible (capture);
         capture.setTooltip ("Learn a target from a reference: click, play a track or a part that already sounds right "
@@ -424,10 +428,14 @@ namespace unfurl
 
     void UnfurlEditor::updateTargetBox()
     {
+        // As the engine reads them (ParameterReader): Drums wins over Full mix, which wins
+        // over the Target choice.
         auto& state = processor.state();
-        const auto id = state.getRawParameterValue (ids::drumsTarget)->load() > 0.5f
-                            ? drumsTargetItem
-                            : juce::roundToInt (state.getRawParameterValue (ids::targetProfile)->load()) + 1;
+        auto id = juce::roundToInt (state.getRawParameterValue (ids::targetProfile)->load()) + 1;
+        if (state.getRawParameterValue (ids::drumsTarget)->load() > 0.5f)
+            id = drumsTargetItem;
+        else if (state.getRawParameterValue (ids::mixTarget)->load() > 0.5f)
+            id = mixTargetItem;
         if (target.getSelectedId() != id)
             target.setSelectedId (id, juce::dontSendNotification);
     }
@@ -449,14 +457,26 @@ namespace unfurl
             parameter->endChangeGesture();
         };
 
+        // One choice, one undo step, whichever of the three parameters it changes (and none if
+        // it changes nothing). Drums and Full mix leave the Target choice as it is. The new
+        // curve is set first, and the switches over it are turned off from the weaker up
+        // (Full mix, then Drums), so the audio never passes through a third curve on the way.
+        const UndoHistory::Scope step (processor.undoHistory());
         if (itemId == drumsTargetItem)
         {
             set (ids::drumsTarget, 1.0f);
+            set (ids::mixTarget, 0.0f);
+        }
+        else if (itemId == mixTargetItem)
+        {
+            set (ids::mixTarget, 1.0f);
+            set (ids::drumsTarget, 0.0f);
         }
         else
         {
-            set (ids::drumsTarget, 0.0f);
             set (ids::targetProfile, static_cast<float> (itemId - 1));
+            set (ids::mixTarget, 0.0f);
+            set (ids::drumsTarget, 0.0f);
         }
     }
 

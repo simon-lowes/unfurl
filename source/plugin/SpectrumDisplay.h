@@ -50,6 +50,9 @@ namespace unfurl
         float xForHz (float hz) const noexcept;
         float hzForX (float x) const noexcept;
 
+        /** The target curve (copper) as paint() draws it: a point every 3 px across. */
+        std::vector<juce::Point<float>> targetCurve() const;
+
         const DisplayFrame& frame() const noexcept { return latest; }
 
     private:
