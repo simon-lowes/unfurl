@@ -8,7 +8,9 @@
 #include <unfurl/Fft.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -20,6 +22,8 @@
 #include <stdexcept>
 #include <string>
 
+using Catch::Matchers::MessageMatches;
+using Catch::Matchers::StartsWith;
 using Catch::Matchers::WithinAbs;
 namespace ms = unfurl::measure;
 
@@ -390,6 +394,55 @@ TEST_CASE ("The EQ as heard renders the sections responsiveness() does, rounded 
     CHECK (heard.shape.changeDb > 1.0);
 }
 
+TEST_CASE ("The EQ as heard refuses sections that leave no change to score", "[measure][respond]")
+{
+    // As heard, a change is scored against each band's mean over the clicks from 1.1 to 0.1 s
+    // ahead of it and ahead of the next change, so it takes two sections, each at least
+    // 1.1 s + H long (56896 samples). With fewer or shorter ones nothing would be scored: every
+    // time would read the section's length, and the lead a computed time less that. The probe
+    // refuses them before rendering anything; the message says it is this check, not the
+    // off-grid one.
+    unfurl::ToneShaperParameters p;
+    p.speed = unfurl::Speed::fast;
+
+    // Section lengths (seconds) that the probe rounds to exactly these numbers of samples.
+    const auto seconds = [] (std::size_t samples)
+    {
+        const auto s = static_cast<double> (samples) / rate;
+        REQUIRE (static_cast<std::size_t> (std::llround (s * rate / 256.0)) * 256 == samples);
+        return s;
+    };
+    const auto steps55 = seconds (55 * 1024), steps56 = seconds (56 * 1024);
+    const auto noChange = MessageMatches (StartsWith ("heardResponsiveness: these sections leave no change to score"));
+
+    // One section: no change at all.
+    CHECK_THROWS_MATCHES (ms::heardResponsiveness (p, rate, 4.0, 1, 512), std::invalid_argument, noChange);
+
+    // In steps of 1024: 55 (56320 samples), short of 56896, against 56 (the shortest that
+    // scores a change). The lead then compares two real times: those sections are longer than
+    // the second of blocks responsiveness() scores each change against, so it has a change to
+    // score in them too.
+    CHECK_THROWS_MATCHES (ms::heardResponsiveness (p, rate, steps55, 3, 1024), std::invalid_argument, noChange);
+    const auto heard = ms::heardResponsiveness (p, rate, steps56, 2, 1024);
+    CHECK (heard.shape.changeDb > 1.0);
+    CHECK (ms::responsiveness (p, rate, steps56, 2).shape.changeDb > 1.0);
+}
+
+TEST_CASE ("The EQ as heard refuses a step that puts changes or clicks off its grid", "[measure][respond]")
+{
+    // Each click is read alone only if a render carries one every 2H, so the step must divide
+    // 2H; and each change falls on a grid point (H + m * step) only if the section and H are
+    // both multiples of the step. A 4 s section is 192000 samples, not a multiple of 1024;
+    // 4.096 s is 24 steps of 8192, but H (4096) isn't one. Refused before rendering anything.
+    unfurl::ToneShaperParameters p;
+    p.speed = unfurl::Speed::fast;
+    const auto offGrid = MessageMatches (StartsWith ("heardResponsiveness: the section's length must be a multiple"));
+    CHECK_THROWS_MATCHES (ms::heardResponsiveness (p, rate, 4.0, 3, 1024), std::invalid_argument, offGrid);
+    CHECK_THROWS_MATCHES (ms::heardResponsiveness (p, rate, 4.096, 3, 8192), std::invalid_argument, offGrid);
+    CHECK_THROWS_MATCHES (ms::heardGains (p, rate, ms::corpus::balanceSwitches (rate, 1.0, 2), 3000), std::invalid_argument,
+                          MessageMatches (StartsWith ("heardGains: the step must divide")));
+}
+
 TEST_CASE ("The EQ as heard reads 0 dB where Unfurl changes nothing", "[measure]")
 {
     // At Amount 0 every gain is 0 dB, so every click must come out reading flat in every apply
@@ -421,11 +474,16 @@ TEST_CASE ("The EQ as heard reads 0 dB where Unfurl changes nothing", "[measure]
         }
     }
 
-    // Settings under which a click would read more than the EQ (not linear for given gains)
-    // are refused.
-    unfurl::ToneShaperParameters coloured;
+    // Settings under which a click would read more than the EQ (Colour: not linear for given
+    // gains; auto-gain: a gain the output sets; Delta and a Mix below 100%: some of the dry
+    // signal) are refused, each of them.
+    unfurl::ToneShaperParameters coloured, autoGain, delta, mixed;
     coloured.colour = 0.3f;
-    CHECK_THROWS_AS (ms::heardGains (coloured, rate, key, 4096), std::invalid_argument);
+    autoGain.autoGain = true;
+    delta.delta = true;
+    mixed.mix = 0.9f;
+    for (const auto& refused : { coloured, autoGain, delta, mixed })
+        CHECK_THROWS_AS (ms::heardGains (refused, rate, key, 4096), std::invalid_argument);
 }
 
 TEST_CASE ("The EQ as heard reads each click whole and alone where the EQ isn't flat", "[measure]")

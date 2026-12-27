@@ -20,6 +20,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace unfurl::measure
 {
@@ -1316,8 +1317,50 @@ namespace unfurl::measure
             throw std::invalid_argument ("heardResponsiveness: the section's length must be a multiple of the step (once rounded to whole "
                                          "256-sample blocks, as responsiveness() rounds it), and High's FFT size a multiple of the step");
 
+        // Grid point m is at sample half + m * step, while one fits with half to spare in the key
+        // (as heardGains() lays them out), so a change (a multiple of the step, as is half) falls
+        // on one. Change k is scored on the points from it to 0.1 s ahead of the next change,
+        // against each band's mean over the points from 1.1 s to 0.1 s ahead of it (before) and
+        // of the next change (after).
+        const auto margin = static_cast<std::size_t> (std::lround (0.1 * sampleRate));
+        const auto span = static_cast<std::size_t> (std::lround (1.1 * sampleRate));
+        const auto scored = (sectionLength - std::min (margin, sectionLength) + step - 1) / step;  // points from a change to 0.1 s ahead of the next
+        const auto keyLength = sectionLength * static_cast<std::size_t> (std::max (sections, 1));   // as balanceSwitches() has it
+        const auto points = keyLength >= 2 * half ? (keyLength - 2 * half) / step + 1 : 0;
+
+        // The points [first, end) from 1.1 s to 0.1 s ahead of a change; none where the grid
+        // doesn't hold them all.
+        using Range = std::pair<std::size_t, std::size_t>;
+        const auto ahead = [&] (std::size_t change)
+        {
+            if (change < span + half)
+                return Range {};
+            const auto first = (change - span - half + step - 1) / step;
+            const auto end = (change - margin - half + step - 1) / step;
+            return end > points || end <= first ? Range {} : Range { first, end };
+        };
+
+        // Whether the grid holds change k: the points before it, after it and while it is followed.
+        const auto scorable = [&] (int k)
+        {
+            const auto change = static_cast<std::size_t> (k) * sectionLength;
+            const auto before = ahead (change), after = ahead (change + sectionLength);
+            return before.first < before.second && after.first < after.second && (change - half) / step + scored <= points;
+        };
+
+        // Changes are scored from the first while the grid holds them, so it takes two sections
+        // (with one, change 1 is the key's end and nothing follows it), each at least 1.1 s and
+        // H long; otherwise nothing would be scored, every time would read the section's length
+        // and the lead a computed time less that. Checked here, before any rendering.
+        if (! scorable (1))
+            throw std::invalid_argument ("heardResponsiveness: these sections leave no change to score (it takes two, each at least 1.1 s and "
+                                         "High's FFT size long)");
+
         const auto key = corpus::balanceSwitches (sampleRate, sectionTime, sections);
         const auto heard = heardGains (parameters, sampleRate, key, step);
+        if (heard.size() != points)
+            throw std::logic_error ("heardResponsiveness: the grid isn't the one heardGains() lays out");
+
         const auto hz = bandCentres (sampleRate);
         const auto bands = hz.size();
 
@@ -1335,12 +1378,6 @@ namespace unfurl::measure
             pointMean[m] /= std::max (n, 1);
         }
 
-        // Grid point m is at sample half + m * step, so a change (a multiple of the step, as is
-        // half) falls on one.
-        const auto margin = static_cast<std::size_t> (std::lround (0.1 * sampleRate));
-        const auto span = static_cast<std::size_t> (std::lround (1.1 * sampleRate));
-        const auto scored = (sectionLength - std::min (margin, sectionLength) + step - 1) / step;  // points from a change to 0.1 s ahead of the next
-
         HeardResponsiveness result;
 
         for (const auto shapeOnly : { false, true })
@@ -1348,35 +1385,28 @@ namespace unfurl::measure
             const auto gain = [&] (std::size_t m, std::size_t b) { return heard[m][b] - (shapeOnly ? pointMean[m] : 0.0); };
 
             // Each band's mean over the grid points from 1.1 s to 0.1 s ahead of a change.
-            const auto meanAhead = [&] (std::size_t change, std::vector<double>& into)
+            const auto meanAhead = [&] (std::size_t change)
             {
-                if (change < span + half)
-                    return false;
-                const auto first = (change - span - half + step - 1) / step;
-                const auto end = (change - margin - half + step - 1) / step;
-                if (end > heard.size() || end <= first)
-                    return false;
-
-                into.assign (bands, 0.0);
+                const auto [first, end] = ahead (change);
+                std::vector<double> mean (bands, 0.0);
                 for (auto m = first; m < end; ++m)
                     for (std::size_t b = 0; b < bands; ++b)
-                        into[b] += gain (m, b);
-                for (auto& v : into)
+                        mean[b] += gain (m, b);
+                for (auto& v : mean)
                     v /= static_cast<double> (end - first);
-                return true;
+                return mean;
             };
 
             std::vector<double> remaining (scored, 0.0);
             double norm = 0.0;
             int changes = 0, scoredBands = 0;
 
-            for (int k = 1; k < sections; ++k)
+            for (int k = 1; k < sections && scorable (k); ++k)
             {
                 const auto change = static_cast<std::size_t> (k) * sectionLength;
                 const auto start = (change - half) / step;
-                std::vector<double> before, after;
-                if (! meanAhead (change, before) || ! meanAhead (change + sectionLength, after) || start + scored > heard.size())
-                    break;
+                const auto before = meanAhead (change);
+                const auto after = meanAhead (change + sectionLength);
 
                 scoredBands = 0;
                 for (std::size_t b = 0; b < bands; ++b)
@@ -1408,6 +1438,9 @@ namespace unfurl::measure
             times.changeDb = changes > 0 && scoredBands > 0 ? std::sqrt (norm / (changes * scoredBands)) : 0.0;
         }
 
+        // The sections taken here (two at least, each 1.1 s + H or longer) are longer than the
+        // second of blocks responsiveness() scores each change against, so it has a change to
+        // score in them too.
         result.lead = responsiveness (parameters, sampleRate, sectionSeconds, sections).shape.t50 - result.shape.t50;
         return result;
     }
