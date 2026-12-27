@@ -203,7 +203,14 @@ namespace unfurl
         if (! juce::MessageManager::existsAndIsCurrentThread())
             return;
 
-        const std::lock_guard<std::recursive_mutex> guard (lock);
+        // JUCE holds this parameter's listener lock while we run, and the audio thread takes
+        // that lock to deliver host automation, so never wait here. Another thread can only
+        // hold our lock inside clear() (a session loading), which drops any open step and its
+        // order anyway; the lock is recursive, so re-entry on this thread still gets in.
+        const std::unique_lock<std::recursive_mutex> guard (lock, std::try_to_lock);
+        if (! guard.owns_lock())
+            return;
+
         if (applying || ! juce::isPositiveAndBelow (index, static_cast<int> (ordered.size())) || ! isOpen())
             return;
 

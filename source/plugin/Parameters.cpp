@@ -16,11 +16,12 @@ namespace unfurl
         // which is sorted by hint and then by a hash of the ID, so a parameter added later
         // needs a hint above every earlier one or it moves some of them (StateTests checks the
         // order). VST3, CLAP and the saved state go by the ID and ignore the hint.
-        // 1: the first beta's 18 parameters (build 29, the only build testers have had), so
-        // they keep the places that build gave them. 2: every parameter added since, up to and
-        // including Full mix target. Whatever is added next: 3, and so on.
+        // 1: every parameter up to Stereo link. 2: Full mix target. Whatever is added next: 3.
+        // Hint 1 keeps the order every build since Stereo link gave; builds before it had other
+        // orders, and which of them to keep is Simon's call (docs/SCORECARD.md), not a change to
+        // make here unasked.
         constexpr int version = 1;
-        constexpr int versionSinceBeta = 2;
+        constexpr int versionFullMix = 2;
 
         juce::String percent (float value, int) { return juce::String (juce::roundToInt (value * 100.0f)) + " %"; }
         float fromPercent (const juce::String& text) { return text.retainCharacters ("-0123456789.").getFloatValue() / 100.0f; }
@@ -61,9 +62,9 @@ namespace unfurl
                                             Attributes().withStringFromValueFunction (hertz).withValueFromStringFunction (fromHertz));
         }
 
-        std::unique_ptr<Float> percentParameter (const char* id, const juce::String& name, float defaultValue, int hint = version)
+        std::unique_ptr<Float> percentParameter (const char* id, const juce::String& name, float defaultValue)
         {
-            return std::make_unique<Float> (juce::ParameterID { id, hint }, name, juce::NormalisableRange<float> (0.0f, 1.0f),
+            return std::make_unique<Float> (juce::ParameterID { id, version }, name, juce::NormalisableRange<float> (0.0f, 1.0f),
                                             defaultValue,
                                             Attributes().withStringFromValueFunction (percent).withValueFromStringFunction (fromPercent));
         }
@@ -165,42 +166,42 @@ namespace unfurl
         // Added after the first beta. Steady level, Long-term match (with Full reach, Precise
         // and Band fit) and Clean are on in new instances; a session that doesn't mention
         // them plays them off, as it did (legacyNormalised).
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, versionSinceBeta }, "Steady level", true));
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, versionSinceBeta }, "Long-term match", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::steadyLevel, version }, "Steady level", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::longTermMatch, version }, "Long-term match", true));
         // Universal is the one target every earlier session used. Append new profiles at the
         // end only (TargetProfile's values are saved).
-        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::targetProfile, versionSinceBeta }, "Target",
+        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::targetProfile, version }, "Target",
                                               juce::StringArray { "Universal", "Vocal", "Bass" }, 0));
         // Linear is how Normal and High played before; Low latency ignores it.
-        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::phase, versionSinceBeta }, "Phase",
+        layout.add (std::make_unique<Choice> (juce::ParameterID { ids::phase, version }, "Phase",
                                               juce::StringArray { "Linear", "Minimum" }, 0));
         // Refines Long-term match; does nothing without it.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::fullReach, versionSinceBeta }, "Full reach", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::fullReach, version }, "Full reach", true));
         // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
         // the Target parameter's steps (and any automation of it) stay as they were.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::useCaptured, versionSinceBeta }, "Captured target", false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::useCaptured, version }, "Captured target", false));
         // Off analyses the input, as before; on with nothing routed to the sidechain input
         // (or the host offering none) analyses the input too.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::sidechain, versionSinceBeta }, "Sidechain", false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::sidechain, version }, "Sidechain", false));
         // Refines Long-term match; does nothing without it.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::preciseMatch, versionSinceBeta }, "Precise match", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::preciseMatch, version }, "Precise match", true));
         // Refines Long-term match; does nothing without it.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::bandFit, versionSinceBeta }, "Band fit", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::bandFit, version }, "Band fit", true));
         // Low latency ignores it.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::clean, versionSinceBeta }, "Clean", true));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::clean, version }, "Clean", true));
         // Off is the Target choice, as before. A switch rather than a fourth Target choice, so
         // the Target parameter's steps (and any automation of it) stay as they were; the
         // editor shows it as Drums in the Target menu. Captured target, when on, wins.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::drumsTarget, versionSinceBeta }, "Drums target", false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::drumsTarget, version }, "Drums target", false));
         // Left/Right and Mid/Side only. 0 % keeps each channel's gains its own, as before;
         // 100 % gives both channels the same gains.
-        layout.add (percentParameter (ids::stereoLink, "Stereo link", 0.0f, versionSinceBeta));
+        layout.add (percentParameter (ids::stereoLink, "Stereo link", 0.0f));
         // Off is the Target choice, as before. Like Drums target, a switch rather than another
         // Target choice, so the Target parameter's steps (and any automation of it) stay as they
         // were; the editor shows it as Full mix in the Target menu (not "Mix", which is the
-        // dry/wet control). Captured target and Drums target, when on, win. Added last, so no
-        // other parameter's index moves in any format, and its AU place is after the first beta's.
-        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, versionSinceBeta }, "Full mix target", false));
+        // dry/wet control). Captured target and Drums target, when on, win. Added last, and
+        // with a higher AU version hint, so no other parameter's index moves in any format.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, versionFullMix }, "Full mix target", false));
         return layout;
     }
 

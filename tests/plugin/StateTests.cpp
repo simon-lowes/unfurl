@@ -599,7 +599,7 @@ TEST_CASE ("Full mix target: added last, off unless a session saved it on, and o
     }
 }
 
-TEST_CASE ("Audio Unit parameter order: the first beta's parameters keep their places, every later one comes after", "[state][compatibility]")
+TEST_CASE ("Audio Unit parameter order: every earlier parameter keeps its place, new ones come after", "[state][compatibility]")
 {
     // JUCE's AU wrapper (GetParameterList) lists the parameters sorted by version hint, then by
     // AU ID, the ID string's hash with its top bit cleared. Logic Pro and GarageBand keep AU
@@ -628,30 +628,26 @@ TEST_CASE ("Audio Unit parameter order: the first beta's parameters keep their p
     for (std::size_t i = 1; i < list.size(); ++i)
         REQUIRE (list[i].auId != list[i - 1].auId);
 
-    // The order build 29 gave Logic: the first beta, the only build testers have had. Its 18
-    // parameters keep hint 1, so they keep these places.
+    // The order every build from Stereo link (32aeae2) to main at 997463d gave Logic. Earlier
+    // builds put some of these elsewhere (each parameter added had the same hint, so it moved
+    // others along; the scorecard's Simon's calls).
     const char* const earlier[] {
-        unfurl::ids::air, unfurl::ids::mix, unfurl::ids::body, unfurl::ids::focusLow, unfurl::ids::delta,
-        unfurl::ids::speed, unfurl::ids::speedFine, unfurl::ids::quality, unfurl::ids::amount, unfurl::ids::colour,
-        unfurl::ids::presence, unfurl::ids::output, unfurl::ids::squash, unfurl::ids::stereo, unfurl::ids::weight,
-        unfurl::ids::autoGain, unfurl::ids::focusHigh, unfurl::ids::squashCharacter
+        unfurl::ids::air, unfurl::ids::mix, unfurl::ids::body, unfurl::ids::focusLow, unfurl::ids::clean,
+        unfurl::ids::delta, unfurl::ids::phase, unfurl::ids::speed, unfurl::ids::sidechain, unfurl::ids::fullReach,
+        unfurl::ids::speedFine, unfurl::ids::quality, unfurl::ids::longTermMatch, unfurl::ids::stereoLink, unfurl::ids::amount,
+        unfurl::ids::colour, unfurl::ids::presence, unfurl::ids::output, unfurl::ids::drumsTarget, unfurl::ids::useCaptured,
+        unfurl::ids::squash, unfurl::ids::stereo, unfurl::ids::weight, unfurl::ids::autoGain, unfurl::ids::focusHigh,
+        unfurl::ids::bandFit, unfurl::ids::steadyLevel, unfurl::ids::squashCharacter, unfurl::ids::preciseMatch, unfurl::ids::targetProfile
     };
-    // Then every parameter added since, with hint 2 (the next one added gets 3, and goes after these).
-    const char* const added[] {
-        unfurl::ids::clean, unfurl::ids::phase, unfurl::ids::sidechain, unfurl::ids::fullReach, unfurl::ids::mixTarget,
-        unfurl::ids::longTermMatch, unfurl::ids::stereoLink, unfurl::ids::drumsTarget, unfurl::ids::useCaptured,
-        unfurl::ids::bandFit, unfurl::ids::steadyLevel, unfurl::ids::preciseMatch, unfurl::ids::targetProfile
-    };
-    for (std::size_t i = 0; i < list.size(); ++i)
-    {
-        INFO (list[i].id);
-        REQUIRE (list[i].hint == (i < std::size (earlier) ? 1 : 2));
-    }
+    // Then each added since, with a hint above all before it.
+    const char* const added[] { unfurl::ids::mixTarget };
 
     REQUIRE (list.size() == std::size (earlier) + std::size (added));
     for (std::size_t i = 0; i < list.size(); ++i)
     {
-        INFO (i);
+        INFO (i << ": " << list[i].id);
         REQUIRE (list[i].id == (i < std::size (earlier) ? earlier[i] : added[i - std::size (earlier)]));
+        // Every earlier parameter keeps hint 1, as every build so far gave it.
+        REQUIRE (list[i].hint == (i < std::size (earlier) ? 1 : 2));
     }
 }

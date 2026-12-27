@@ -20,7 +20,7 @@ namespace unfurl
         parameter, so one left open (a drag cut short when the window closes) can't stop later
         changes being recorded. Message thread only: anything from another thread is not
         recorded (and costs that thread one check); clear() is synchronised for off-thread
-        session loads. */
+        session loads, and noting the order of a value change never waits for it. */
     class UndoHistory final : private juce::AudioProcessorParameter::Listener
     {
     public:

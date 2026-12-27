@@ -952,8 +952,9 @@ TEST_CASE ("Scorecard: the real master starts nearer the Full mix curve than Uni
     INFO ("unprocessed: " << fromUniversal << " dB from Universal, " << fromMix << " from Full mix");
     CHECK (fromMix < fromUniversal - 1.0);
 
-    // At a new instance's settings, Amount 100%, it ends at least 1 dB nearer the Full mix
-    // curve through Full mix than through Universal (scorecard row 16).
+    // At a new instance's settings, Amount 100%, Full mix takes it nearer the Full mix curve
+    // than it started (0.36 against 3.34 dB in tools/measure), and at least 1 dB nearer than
+    // Universal does (scorecard row 16).
     const auto score = [&] (const unfurl::ToneShaperParameters& p)
     { return ms::targetError (ms::longTermBands (ms::render ({ looped }, rate, p)[0], rate, skip), mix, centres, &dryBands); };
     unfurl::ToneShaperParameters p;
@@ -964,6 +965,7 @@ TEST_CASE ("Scorecard: the real master starts nearer the Full mix curve than Uni
     const auto viaUniversal = score (p);
     p.profile = unfurl::TargetProfile::mix;
     const auto viaMix = score (p);
-    INFO ("against Full mix: " << viaUniversal << " dB through Universal, " << viaMix << " through Full mix");
+    INFO ("against Full mix: " << fromMix << " dB unprocessed, " << viaUniversal << " through Universal, " << viaMix << " through Full mix");
+    CHECK (viaMix < fromMix);
     CHECK (viaMix < viaUniversal - 1.0);
 }
