@@ -49,6 +49,11 @@ namespace unfurl
 
     void SpectrumDisplay::setFrame (const DisplayFrame& frame)
     {
+        setFrame (frame, juce::Time::getMillisecondCounterHiRes() * 0.001);
+    }
+
+    void SpectrumDisplay::setFrame (const DisplayFrame& frame, double nowSeconds)
+    {
         // Ease the input curve so it reads calmly at the display's frame rate.
         const auto fresh = latest.numBands != frame.numBands;
         latest = frame;
@@ -56,7 +61,7 @@ namespace unfurl
         for (std::size_t b = 0; b < frame.numBands; ++b)
             smoothedInput[b] = fresh ? frame.inputDb[b] : 0.7f * smoothedInput[b] + 0.3f * frame.inputDb[b];
 
-        updateGainScale (frame);
+        updateGainScale (frame, nowSeconds);
         repaint();
     }
 
@@ -169,7 +174,7 @@ namespace unfurl
         return juce::jmax (0.0f, h * 0.5f - gainMarginPx) / (h * 0.42f) * range;
     }
 
-    void SpectrumDisplay::updateGainScale (const DisplayFrame& frame)
+    void SpectrumDisplay::updateGainScale (const DisplayFrame& frame, double nowSeconds)
     {
         // The largest gain either line draws in this frame (none without a signal). Between band
         // centres the lines interpolate, so they never go beyond the band values.
@@ -186,20 +191,31 @@ namespace unfurl
             // Widen at once, as far as this frame needs.
             while (gainScale < widest && ! fits (gainScale))
                 ++gainScale;
-            narrowerFitFrames = 0;
+            narrowerFitSince.reset();
         }
         else if (gainScale > 0 && fits (gainScale - 1))
         {
-            // Narrow one step once the frames have fitted it for the hold.
-            if (++narrowerFitFrames >= gainScaleHoldFrames)
+            // Narrow one step once the frames have fitted it for the hold, timed by the clock
+            // rather than counted, since frames come once per host block at most. A clock that
+            // seems to run backwards (or isn't a number) starts the hold again.
+            if (! std::isfinite (nowSeconds))
             {
+                narrowerFitSince.reset();
+            }
+            else if (! narrowerFitSince.has_value() || nowSeconds < *narrowerFitSince)
+            {
+                narrowerFitSince = nowSeconds;
+            }
+            else if (nowSeconds - *narrowerFitSince >= gainScaleHoldSeconds)
+            {
+                // The next step down waits a whole hold of its own, from here.
                 --gainScale;
-                narrowerFitFrames = 0;
+                narrowerFitSince = nowSeconds;
             }
         }
         else
         {
-            narrowerFitFrames = 0;
+            narrowerFitSince.reset();
         }
     }
 
@@ -293,11 +309,18 @@ namespace unfurl
         if (! latest.hasSignal || bands < 2)
             return points;
 
-        // As the engine applies band gains (BandLayout::bandGainsToBinGains(), interpolate()):
+        // The engine's own band-to-bin rule (BandLayout::bandGainsToBinGains(), interpolate()):
         // linear on the ERB-rate scale between band centres, held flat beyond the first and
-        // last. Normal and High apply exactly this, bin by bin; Low latency applies its peaking
-        // filters' response, whose gains are solved to land on the band values at the centres,
-        // so between them it is close to this but not identical.
+        // last, up to Nyquist. Normal and High give each FFT bin exactly this gain. What a
+        // steady tone hears is that curve blurred over the bins about a bin and a half either
+        // side of it by the frame's windows, and smoothed further with Clean (whose filter is
+        // the curve's impulse response held to a quarter of the FFT size either side of zero):
+        // the same as the line wherever the curve changes little over a few bins, but at the
+        // lowest bands, whose centres are only 1.6 to 3.3 bins apart (Normal at 48 kHz, 23.4 Hz
+        // a bin), a steep change between bands comes out shallower than drawn (scorecard row
+        // 22, display.gainline.*). Low latency applies its peaking filters' response, solved to
+        // land on the band values at the centres, so between them it is close to this but not
+        // identical.
         std::array<float, DisplayFrame::maxBands> erb {};
         for (std::size_t b = 0; b < bands; ++b)
             erb[b] = BandLayout::hzToErbRate (latest.centresHz[b]);
@@ -317,20 +340,26 @@ namespace unfurl
         };
 
         // A point at every band centre, the band's own value (so with a scale of +/-15 dB the
-        // line passes exactly where earlier betas drew it), and every gainStepPx between.
+        // line passes exactly where earlier betas drew it), and every gainStepPx between, as
+        // far as Nyquist: at rates below about 40.8 kHz the bands stop short of 20 kHz
+        // (BandLayout puts the last centre at 0.98 of Nyquist), and above Nyquist there is no
+        // audio to apply a gain to.
         const auto w = static_cast<float> (getWidth());
-        points.reserve (static_cast<std::size_t> (std::max (0.0f, w) / gainStepPx) + bands + 2);
+        const auto right = latest.sampleRate > 0.0 && std::isfinite (latest.sampleRate)
+                               ? juce::jlimit (0.0f, w, xForHz (static_cast<float> (latest.sampleRate * 0.5)))
+                               : w;
+        points.reserve (static_cast<std::size_t> (std::max (0.0f, right) / gainStepPx) + bands + 2);
         std::size_t next = 0;
         for (auto x = 0.0f;; x += gainStepPx)
         {
-            const auto at = std::min (x, w);
+            const auto at = std::min (x, right);
             for (; next < bands && xForHz (latest.centresHz[next]) <= at; ++next)
                 points.push_back ({ xForHz (latest.centresHz[next]), gainYForDb (finiteOrZero (values[next])) });
 
             if (points.empty() || points.back().x < at)
                 points.push_back ({ at, gainYForDb (valueAt (hzForX (at))) });
 
-            if (at >= w)
+            if (at >= right)
                 break;
         }
 

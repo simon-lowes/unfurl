@@ -23,6 +23,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using Catch::Matchers::MessageMatches;
 using Catch::Matchers::StartsWith;
@@ -257,6 +258,11 @@ TEST_CASE ("The gain range probe reads the gains the display is sent, within the
         REQUIRE (finite (legacy));
         const auto rendered = source.size() + static_cast<std::size_t> (unfurl::ToneShaper::latencyFor (old.quality, rate));
         CHECK (legacy.blocks == (rendered + 255) / 256);   // one reading after every block
+
+        // The share counts only the blocks from Long-term match's 2 s warm-up to the input's end
+        // (here 2 s to 6 s, both on a block boundary), not the latency's worth appended.
+        REQUIRE (unfurl::LongTermMatch::warmUpSeconds == 2.0);
+        CHECK (legacy.countedBlocks == static_cast<std::size_t> ((6.0 - 2.0) * rate) / 256);
         CHECK (legacy.peakBoostDb <= unfurl::GainComputer::maxBoostDb + 0.01);
         CHECK (legacy.peakBoostDb > 1.0);
         CHECK (legacy.peakCutDb >= -unfurl::GainComputer::maxCutDb - 0.01);
@@ -279,6 +285,159 @@ TEST_CASE ("The gain range probe reads the gains the display is sent, within the
         CHECK (wide.offPanelShare > 0.0);
         CHECK (wide.offPanelShare <= 1.0);
     }
+
+    // Counted from the warm-up, the warm-up's blocks no longer weigh more the shorter the source
+    // (counting every block from a reset, as it did, they did): the bass at a new instance's
+    // settings is past the old panel in all but the first few blocks after it (the trim
+    // rising), at 6 s and 12 s alike. A source whose gains keep moving after the warm-up still
+    // gives a different share at another length (the synthetic vocal does, full run and quick).
+    unfurl::ToneShaperParameters fresh;
+    fresh.amount = 1.0f;
+    fresh.steadyLevel = true;
+    fresh.longTermMatch = fresh.fullReach = fresh.preciseMatch = fresh.bandFit = true;
+    fresh.clean = true;
+    std::vector<double> shares;
+    for (const auto seconds : { 6.0, 12.0 })
+    {
+        const auto r = ms::gainRange (ms::corpus::bass (rate, seconds), rate, fresh, edge);
+        INFO (seconds << " s: " << r.offPanelShare << " of " << r.countedBlocks << " blocks counted, " << r.blocks << " in all");
+        CHECK (r.offPanelShare > 0.99);
+        CHECK (r.offPanelShare <= 1.0);
+        shares.push_back (r.offPanelShare);
+    }
+    CHECK_THAT (shares[0], WithinAbs (shares[1], 0.005));
+}
+
+TEST_CASE ("The settled gains are the band gains averaged over the input's last seconds", "[measure][gainrange]")
+{
+    const auto source = ms::corpus::vocal (rate, 6.0);
+    unfurl::ToneShaperParameters p;
+    p.amount = 1.0f;
+
+    // Averaged over the last 2 s: the blocks ending after 4 s, read here as the render goes.
+    std::vector<double> sum;
+    std::size_t blocks = 0, counted = 0;
+    ms::render ({ source }, rate, p, 256, false, [&] (const unfurl::ToneShaper& shaper)
+    {
+        if ((++blocks) * 256 <= static_cast<std::size_t> (4.0 * rate))
+            return;
+        const auto& g = shaper.activePath().core (0).bandGainsDb();
+        sum.resize (g.size(), 0.0);
+        for (std::size_t b = 0; b < g.size(); ++b)
+            sum[b] += g[b];
+        ++counted;
+    });
+    REQUIRE (counted == static_cast<std::size_t> (2.0 * rate) / 256);
+
+    const auto settled = ms::settledBandGains (source, rate, p, 2.0);
+    REQUIRE (settled.size() == sum.size());
+    auto any = 0.0;
+    for (std::size_t b = 0; b < settled.size(); ++b)
+    {
+        CHECK_THAT (settled[b], WithinAbs (sum[b] / static_cast<double> (counted), 1.0e-9));
+        any = std::max (any, std::abs (settled[b]));
+    }
+    CHECK (any > 1.0);
+
+    // At Amount 0 nothing is applied.
+    p.amount = 0.0f;
+    for (const auto g : ms::settledBandGains (source, rate, p, 2.0))
+        CHECK (g == 0.0);
+}
+
+TEST_CASE ("The Gain line probe hears what the engine applies, and the drawn line against it", "[measure][gainline]")
+{
+    // Every 9 Hz from 21 to 300 Hz, where the band centres are only a few of Normal's bins apart, the
+    // first three band centres, and a few tones above (the scorecard's run uses more).
+    std::vector<double> tones { 20.0, 57.9, 101.6, 400.0, 1000.0, 5000.0, 15000.0 };
+    for (auto hz = 21.0; hz <= 300.0; hz += 9.0)
+        tones.push_back (hz);
+    std::sort (tones.begin(), tones.end());
+
+    const auto worst = [] (const ms::GainLine& line, double above, bool drawn)
+    {
+        auto w = 0.0;
+        for (const auto& t : line.tones)
+            if (t.hz > above)
+                w = std::max (w, std::abs ((drawn ? t.drawnDb : t.beforeDb) - t.heardDb));
+        return w;
+    };
+    const auto rmsUpTo300 = [] (const ms::GainLine& line, bool drawn)
+    {
+        auto sum = 0.0;
+        std::size_t n = 0;
+        for (const auto& t : line.tones)
+            if (t.hz <= 300.0)
+            {
+                const auto d = (drawn ? t.drawnDb : t.beforeDb) - t.heardDb;
+                sum += d * d;
+                ++n;
+            }
+        return std::sqrt (sum / static_cast<double> (std::max<std::size_t> (n, 1)));
+    };
+
+    // The method itself: at Amount 0 every gain is 0 dB, so every tone comes out as it went in,
+    // in Normal and with Clean, and both lines are flat at 0.
+    for (const auto clean : { false, true })
+    {
+        unfurl::ToneShaperParameters p;
+        p.amount = 0.0f;
+        p.clean = clean;
+        p.sidechain = true;
+        const auto line = ms::gainLineAgainstHeard (p, tones, 2.0);
+        REQUIRE (line.tones.size() == tones.size());
+        for (const auto& t : line.tones)
+        {
+            INFO ((clean ? "Clean, " : "Normal, ") << t.hz << " Hz: heard " << t.heardDb << " dB");
+            CHECK_THAT (t.heardDb, WithinAbs (0.0, 0.01));
+            CHECK (t.drawnDb == 0.0);
+            CHECK (t.beforeDb == 0.0);
+        }
+    }
+
+    // The defaults: the frame held lifts the two lowest bands (nothing in the key below 93.75
+    // Hz). Above 300 Hz the line drawn now is within 0.02 dB of what is heard; up to 300 Hz it
+    // is nearer it than the straight lines were (RMS), and its largest difference is no larger.
+    unfurl::ToneShaperParameters plain;
+    plain.sidechain = true;
+    const auto normal = ms::gainLineAgainstHeard (plain, tones, 8.0);
+    INFO ("defaults: largest step " << normal.largestStepDb << " dB; up to " << worst (normal, 0.0, true) << " dB off (before "
+                                    << worst (normal, 0.0, false) << "), RMS to 300 Hz " << rmsUpTo300 (normal, true) << " (before "
+                                    << rmsUpTo300 (normal, false) << ")");
+    CHECK (normal.largestStepDb > 2.0);
+    CHECK (worst (normal, 300.0, true) < 0.02);
+    CHECK (worst (normal, 0.0, true) < 0.5);
+    CHECK (rmsUpTo300 (normal, true) < rmsUpTo300 (normal, false));
+    CHECK (worst (normal, 0.0, true) <= worst (normal, 0.0, false) + 1.0e-4);   // the largest at band 0's centre, the same for both
+
+    // Clean on the same frame (Clean changes how the gains are applied, not the analysis): its
+    // shorter filter smooths the bins' gains further, so a tone hears the lowest bands further
+    // from the line (the user guide's "more so with Clean").
+    auto plainClean = plain;
+    plainClean.clean = true;
+    const auto normalClean = ms::gainLineAgainstHeard (plainClean, tones, 8.0);
+    REQUIRE (normalClean.bandGainsDb.size() == normal.bandGainsDb.size());
+    for (std::size_t b = 0; b < normal.bandGainsDb.size(); ++b)
+        CHECK_THAT (normalClean.bandGainsDb[b], WithinAbs (normal.bandGainsDb[b], 1.0e-3));
+    INFO ("with Clean: up to " << worst (normalClean, 0.0, true) << " dB off, RMS to 300 Hz " << rmsUpTo300 (normalClean, true));
+    CHECK (rmsUpTo300 (normalClean, true) > rmsUpTo300 (normal, true));
+    CHECK (worst (normalClean, 0.0, true) > worst (normal, 0.0, true));
+
+    // A new instance's settings (Clean): Long-term match lifts the empty bottom further, a
+    // steep frame whose lowest bands a tone hears blurred by several dB, by either line.
+    unfurl::ToneShaperParameters fresh;
+    fresh.steadyLevel = true;
+    fresh.longTermMatch = fresh.fullReach = fresh.preciseMatch = fresh.bandFit = true;
+    fresh.clean = true;
+    fresh.sidechain = true;
+    const auto clean = ms::gainLineAgainstHeard (fresh, tones);
+    INFO ("a new instance: largest step " << clean.largestStepDb << " dB; up to " << worst (clean, 0.0, true) << " dB off (before "
+                                          << worst (clean, 0.0, false) << "), RMS to 300 Hz " << rmsUpTo300 (clean, true) << " (before "
+                                          << rmsUpTo300 (clean, false) << ")");
+    CHECK (clean.largestStepDb > 10.0);
+    CHECK (worst (clean, 0.0, true) > 2.0);
+    CHECK (worst (clean, 300.0, true) < 0.3);
+    CHECK (rmsUpTo300 (clean, true) < rmsUpTo300 (clean, false));
 }
 
 TEST_CASE ("Scorecard: Steady level stops a kick pumping the top end, and changes nothing when off", "[measure][scorecard][steady]")

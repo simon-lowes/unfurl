@@ -9,6 +9,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace unfurl
@@ -22,9 +23,10 @@ namespace unfurl
         Everything stays on the panel. The shapes use 0.36 of the height per 24 dB about 0.42
         of it, unless the target curve (Bass, say, or a captured curve), with its handles
         anywhere in their range, wouldn't fit: then fewer pixels per dB, chosen from the curve
-        alone, so a drag never rescales. The gain's scale widens from +/-15 dB to +/-24 or
-        +/-36 dB as soon as a frame needs it, and narrows again only once the frames have fitted
-        the narrower scale for a few seconds. */
+        alone, so a drag never rescales (the input's balance is drawn to the same scale). The
+        gain's scale widens from +/-15 dB to +/-24 or +/-36 dB as soon as a frame needs it, and
+        narrows again a step at a time once the frames have fitted the narrower scale for
+        gainScaleHoldSeconds. */
     class SpectrumDisplay final : public juce::Component, public juce::SettableTooltipClient
     {
     public:
@@ -32,7 +34,12 @@ namespace unfurl
                                   std::function<juce::String()> capturedTarget = {});
         ~SpectrumDisplay() override;
 
+        /** A new frame from the audio thread, arriving now. */
         void setFrame (const DisplayFrame& frame);
+
+        /** The same, at a given time in seconds on any steady clock (setFrame() uses the
+            system's), which only the gain scale's hold reads. */
+        void setFrame (const DisplayFrame& frame, double nowSeconds);
 
         void paint (juce::Graphics&) override;
         void mouseMove (const juce::MouseEvent&) override;
@@ -53,9 +60,11 @@ namespace unfurl
             middle. The first is the one scale earlier betas had. */
         static constexpr std::array<float, 3> gainScalesDb { 15.0f, 24.0f, 36.0f };
 
-        /** How many frames in a row (given to setFrame()) must fit the next narrower scale
-            before the gain scale narrows: 3 s at the editor's 30 frames a second. */
-        static constexpr int gainScaleHoldFrames = 90;
+        /** How long the frames (given to setFrame()) must keep fitting the next narrower scale
+            before the gain scale narrows to it, in seconds of the clock setFrame() reads, however
+            often frames arrive (once per host block at most, so less often than the editor's
+            30 Hz with long host buffers). */
+        static constexpr double gainScaleHoldSeconds = 3.0;
 
         /** Where handle i is drawn now. */
         juce::Point<float> handlePosition (int handle) const;
@@ -90,8 +99,12 @@ namespace unfurl
         std::vector<juce::Point<float>> targetCurve() const;
 
         /** The Gain (green) and Squash lines as paint() draws them (empty with no signal): a
-            point at every band centre and every 2 px between, the band values interpolated as
-            the engine applies them. */
+            point at every band centre and every 2 px between, up to Nyquist (or the axis's
+            end), the band values interpolated by the engine's own band-to-bin rule
+            (BandLayout::interpolate()). That is the gain each FFT bin is given in Normal and
+            High; what a steady tone hears is that curve blurred over a few bins (more with
+            Clean), which differs from it only where the curve changes a lot within a few bins,
+            at the lowest bands (scorecard row 22, display.gainline.*). */
         std::vector<juce::Point<float>> gainCurve() const;
         std::vector<juce::Point<float>> squashCurve() const;
 
@@ -110,7 +123,7 @@ namespace unfurl
         };
         ShapeMapping shapeMapping (const std::vector<TargetCurve::Point>& base) const;
         float fittedPxPerDb (const std::vector<TargetCurve::Point>& base) const;
-        void updateGainScale (const DisplayFrame& frame);
+        void updateGainScale (const DisplayFrame& frame, double nowSeconds);
         float gainEdgeDb (int scale) const noexcept;
         std::vector<juce::Point<float>> appliedCurve (const std::array<float, DisplayFrame::maxBands>& values) const;
         const std::vector<TargetCurve::Point>& targetBase() const;
@@ -137,8 +150,8 @@ namespace unfurl
         };
         mutable ShapeFit shapeFit;
 
-        int gainScale = 0;               // index into gainScalesDb
-        int narrowerFitFrames = 0;       // frames in a row that fitted the next narrower scale
+        int gainScale = 0;                       // index into gainScalesDb
+        std::optional<double> narrowerFitSince;  // when the frames began fitting the next narrower scale
 
         static constexpr float shapeRangeDb = 24.0f;
     };

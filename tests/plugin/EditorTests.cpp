@@ -142,13 +142,23 @@ namespace
             result.fittedBefore = result.fittedBefore && before >= 0.0f && before <= height;
         }
 
+        const auto width = static_cast<float> (display.getWidth());
         for (int h = 0; h < unfurl::SpectrumDisplay::numHandles; ++h)
         {
             const auto p = display.handlePosition (h);
             INFO ("handle " << h << " at " << p.y << " of " << height);
             REQUIRE (p.y >= r);
             REQUIRE (p.y <= height - r);
-            REQUIRE (display.handleAt (p) == h);
+
+            // Grabbed anywhere on its dot (as drawn while hovered) that the mouse can reach on
+            // the panel, and by no other handle.
+            for (const auto dx : { -r, 0.0f, r })
+                for (const auto dy : { -r, 0.0f, r })
+                {
+                    const juce::Point<float> at { juce::jlimit (0.0f, width, p.x + dx), juce::jlimit (0.0f, height, p.y + dy) };
+                    INFO ("mouse at (" << at.x << ", " << at.y << ")");
+                    REQUIRE (display.handleAt (at) == h);
+                }
 
             const auto hz = unfurl::SpectrumDisplay::handleDisplayHz[static_cast<std::size_t> (h)];
             REQUIRE_THAT (p.x, WithinAbs (display.xForHz (hz), 1.0e-4));
@@ -193,12 +203,14 @@ namespace
         return layout;
     }
 
-    /** A display frame with a signal, the input flat, and these gains and Squash per band. */
+    /** A display frame with a signal, the input flat, and these gains and Squash per band, at
+        the layout's sample rate. */
     unfurl::DisplayFrame frameWith (const unfurl::BandLayout& layout, const std::function<float (std::size_t)>& gain,
                                     const std::function<float (std::size_t)>& squash = {})
     {
         unfurl::DisplayFrame f;
         f.numBands = layout.numBands();
+        f.sampleRate = layout.sampleRate();
         f.hasSignal = true;
         for (std::size_t b = 0; b < f.numBands; ++b)
         {
@@ -215,6 +227,15 @@ namespace
     {
         const auto h = static_cast<float> (display.getHeight());
         return (h * 0.5f - p.y) / (h * 0.42f) * display.gainRangeDb();
+    }
+
+    /** The shapes' scale a display of this one's size works out from scratch, with the handles
+        where they are now (a new display has nothing cached): what the curve alone gives. */
+    float freshPxPerDb (unfurl::UnfurlProcessor& p, const unfurl::SpectrumDisplay& display)
+    {
+        unfurl::SpectrumDisplay fresh (p.state(), [&p] { return p.capturedTargetText(); });
+        fresh.setSize (display.getWidth(), display.getHeight());
+        return fresh.shapePxPerDb();
     }
 }
 
@@ -643,7 +664,9 @@ TEST_CASE ("Every Target curve stays on the display, handles and all, at the sma
                 if (profile.fitted)
                     REQUIRE (check.largestChange <= 0.01f);
 
-                // The scale comes from the curve alone, never from where the handles are.
+                // The scale comes from the curve alone, never from where the handles are: a
+                // display made now, with the handles here, works out the same one.
+                REQUIRE (juce::exactlyEqual (freshPxPerDb (processor, display), pxPerDb));
                 REQUIRE (juce::exactlyEqual (display.shapePxPerDb(), pxPerDb));
             }
 
@@ -668,10 +691,12 @@ TEST_CASE ("Every Captured curve stays on the display, handles and all: the corp
     unfurl::UnfurlEditor editor (processor);
     auto& display = editor.display();
 
-    // A capture is whatever the reference was, floored 30 dB under its median. The corpus's raw
-    // bass DI fell off the panel at both ends; the vocal, drums and mix fitted (and still draw
-    // exactly as they did). The synthetic ones are as far as a capture goes: tilted 30 dB
-    // either way across the bands, and on the floor at either end.
+    // A capture is whatever the reference was, floored 30 dB under its median with no ceiling
+    // above it (a session's text may hold up to 200 dB either way). The corpus's raw bass DI
+    // fell off the panel at both ends; the vocal, drums and mix fitted (and still draw exactly
+    // as they did). The synthetic ones go further: tilted 30 dB either way across the bands, on
+    // the floor at either end, a narrow peak 50 dB up, the lowest 15 bands (a sub-heavy
+    // reference) 40 dB up, and one band at the 200 dB a session can hold.
     struct Curve
     {
         juce::String name;
@@ -705,6 +730,10 @@ TEST_CASE ("Every Captured curve stays on the display, handles and all: the corp
     synthetic ("on the floor below 100 Hz", [] (float hz) { return hz < 100.0f ? -30.0f : 0.0f; });
     synthetic ("on the floor above 5 kHz", [] (float hz) { return hz > 5000.0f ? -30.0f : 0.0f; });
     synthetic ("on the floor at both ends", [] (float hz) { return hz < 100.0f || hz > 5000.0f ? -30.0f : 0.0f; });
+    const auto band = [&] (std::size_t b) { return bands.centreHz (b); };
+    synthetic ("a narrow peak 50 dB up", [&] (float hz) { return juce::exactlyEqual (hz, band (16)) ? 50.0f : 0.0f; });
+    synthetic ("the lowest 15 bands 40 dB up", [&] (float hz) { return hz <= band (14) ? 40.0f : 0.0f; });
+    synthetic ("one band 200 dB up", [&] (float hz) { return juce::exactlyEqual (hz, band (3)) ? 200.0f : 0.0f; });
 
     set (processor, unfurl::ids::useCaptured, 1.0f);
     for (const auto& curve : curves)
@@ -727,6 +756,7 @@ TEST_CASE ("Every Captured curve stays on the display, handles and all: the corp
                 const auto check = checkOnPanel (display, today, handlesNow (processor));
                 fittedBefore = fittedBefore && check.fittedBefore;
                 largestChange = std::max (largestChange, check.largestChange);
+                REQUIRE (juce::exactlyEqual (freshPxPerDb (processor, display), pxPerDb));
                 REQUIRE (juce::exactlyEqual (display.shapePxPerDb(), pxPerDb));
             }
 
@@ -769,10 +799,12 @@ TEST_CASE ("Bass with Air at -6 dB: the Air handle grabs, drags where dragged, c
         REQUIRE (start.y <= height - unfurl::SpectrumDisplay::handleRadius);
         REQUIRE (display.handleAt (start) == air);
 
-        // Up 15 px: the handle lands where it was dragged, and the scale holds.
+        // Up 15 px: the handle lands where it was dragged, and the scale holds, here and in a
+        // display made afresh with the handle where the drag left it (the editor reopened).
         display.mouseDown (mouseAt (display, start));
         display.mouseDrag (mouseAt (display, start.translated (0.0f, -15.0f)));
         REQUIRE (juce::exactlyEqual (display.shapePxPerDb(), pxPerDb));
+        REQUIRE (juce::exactlyEqual (freshPxPerDb (processor, display), pxPerDb));
         display.mouseUp (mouseAt (display, start.translated (0.0f, -15.0f)));
         const auto dragged = value (processor, unfurl::ids::air);
         CHECK (dragged > -6.0f + 0.3f);
@@ -785,6 +817,7 @@ TEST_CASE ("Bass with Air at -6 dB: the Air handle grabs, drags where dragged, c
         display.mouseUp (mouseAt (display, at.translated (0.0f, -1000.0f)));
         CHECK_THAT (value (processor, unfurl::ids::air), WithinAbs (6.0, 1.0e-3));
         REQUIRE (juce::exactlyEqual (display.shapePxPerDb(), pxPerDb));
+        REQUIRE (juce::exactlyEqual (freshPxPerDb (processor, display), pxPerDb));
 
         at = display.handlePosition (air);
         REQUIRE (display.handleAt (at) == air);
@@ -793,6 +826,7 @@ TEST_CASE ("Bass with Air at -6 dB: the Air handle grabs, drags where dragged, c
         display.mouseUp (mouseAt (display, at.translated (0.0f, 1000.0f)));
         CHECK_THAT (value (processor, unfurl::ids::air), WithinAbs (-6.0, 1.0e-3));
         REQUIRE (juce::exactlyEqual (display.shapePxPerDb(), pxPerDb));
+        REQUIRE (juce::exactlyEqual (freshPxPerDb (processor, display), pxPerDb));
 
         // At -6 dB again it can still be grabbed: a double-click (as the mouse delivers one)
         // puts it back to 0.
@@ -958,6 +992,70 @@ TEST_CASE ("The display gets frames from the audio thread", "[editor][display]")
     REQUIRE_FALSE (processor.readDisplay (frame));
 }
 
+TEST_CASE ("The Squash line is Squash's part of the gain: none where Focus leaves a band alone", "[editor][display][gain]")
+{
+    // The engine adds Squash's reduction weighted by Focus (AdaptiveCore::updateBands()). The
+    // display used to be sent the reduction alone, so outside Focus the rose line showed a cut
+    // that was never applied, under a green line rightly at 0 dB.
+    unfurl::UnfurlProcessor processor;
+    set (processor, unfurl::ids::squash, 12.0f);
+    set (processor, unfurl::ids::focusLow, 250.0f);
+    set (processor, unfurl::ids::focusHigh, 2000.0f);
+
+    // Pink noise with bursts for Squash to catch, outside Focus (60 Hz, 6 kHz) and inside (700
+    // Hz): 40 ms of each every half second.
+    constexpr double rate = 48000.0;
+    const auto length = static_cast<std::size_t> (rate * 4.0);
+    auto audio = testing::pinkNoise (length, 5, 0.05f);
+    for (const auto hz : { 60.0, 700.0, 6000.0 })
+    {
+        const auto tone = testing::sine (length, hz, rate, 0.4f);
+        for (std::size_t i = 0; i < length; ++i)
+            if (std::fmod (static_cast<double> (i) / rate, 0.5) < 0.04)
+                audio[i] += tone[i];
+    }
+    processor.setPlayConfigDetails (2, 2, rate, 512);
+    processor.prepareToPlay (rate, 512);
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+
+    // In every frame, half an octave beyond Focus's edges a band is left alone: no gain, and no
+    // Squash in it. Inside, Squash is at work on the 700 Hz bursts.
+    auto frames = 0;
+    auto squashInside = 0.0f;
+    unfurl::DisplayFrame frame;
+    for (std::size_t i = 0; i + 512 <= length; i += 512)
+    {
+        buffer.copyFrom (0, 0, audio.data() + i, 512);
+        buffer.copyFrom (1, 0, audio.data() + i, 512);
+        processor.processBlock (buffer, midi);
+        if (! processor.readDisplay (frame) || ! frame.hasSignal)
+            continue;
+
+        ++frames;
+        REQUIRE (juce::exactlyEqual (frame.sampleRate, rate));
+        auto outside = 0;
+        for (std::size_t b = 0; b < frame.numBands; ++b)
+        {
+            const auto hz = frame.centresHz[b];
+            INFO ("band " << b << " at " << hz << " Hz: gain " << frame.gainDb[b] << " dB, Squash " << frame.squashDb[b]);
+            if (hz < 250.0f / std::sqrt (2.0f) * 0.99f || hz > 2000.0f * std::sqrt (2.0f) * 1.01f)
+            {
+                ++outside;
+                REQUIRE (std::abs (frame.squashDb[b]) < 1.0e-6f);
+                REQUIRE (std::abs (frame.gainDb[b]) < 1.0e-6f);
+            }
+            else if (hz >= 250.0f && hz <= 2000.0f)
+            {
+                squashInside = std::min (squashInside, frame.squashDb[b]);
+            }
+        }
+        REQUIRE (outside >= 15);
+    }
+    CHECK (frames > 100);
+    CHECK (squashInside < -1.0f);
+}
+
 namespace
 {
     /** The display's size in the editor at each window extreme. */
@@ -1003,9 +1101,10 @@ TEST_CASE ("Frames within +/-15 dB draw the Gain line and its scale exactly as b
         unfurl::SpectrumDisplay display (processor.state());
         display.setSize (size.x, size.y);
         const auto h = static_cast<float> (size.y);
-        for (int i = 0; i < 3 * unfurl::SpectrumDisplay::gainScaleHoldFrames; ++i)
+        // Three holds' worth of frames at the editor's rate.
+        for (int i = 0; i < 3 * 90; ++i)
         {
-            display.setFrame (frame);
+            display.setFrame (frame, i / 30.0);
             REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
         }
 
@@ -1038,7 +1137,7 @@ TEST_CASE ("The gain scale shows the engine's whole range, widening on the frame
 {
     unfurl::UnfurlProcessor processor;
     const auto layout = displayLayout();
-    constexpr auto hold = unfurl::SpectrumDisplay::gainScaleHoldFrames;
+    constexpr auto hold = unfurl::SpectrumDisplay::gainScaleHoldSeconds;
 
     // The engine's extremes: Full reach lets the balance go to +/-21 dB and Squash takes up to 12
     // dB more off (GainComputer::fullReachGuardDb, Squash::maxRangeDb).
@@ -1047,91 +1146,116 @@ TEST_CASE ("The gain scale shows the engine's whole range, widening on the frame
     const auto extremes = frameWith (layout, [] (std::size_t b) { return b == 30 ? 21.0f : (b == 3 ? -33.0f : -12.0f); },
                                      [] (std::size_t b) { return b == 3 || b == 10 ? -12.0f : 0.0f; });
 
-    for (const auto& size : displaySizes())
-    {
-        unfurl::SpectrumDisplay display (processor.state());
-        display.setSize (size.x, size.y);
-        const auto w = static_cast<float> (size.x), h = static_cast<float> (size.y);
-        INFO (size.toString());
-
-        display.setFrame (quiet);
-        REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
-
-        // On the frame that needs it: +21 dB takes +/-24, and everything is drawn inside.
-        display.setFrame (lifted);
-        REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 24.0f));
-        requireOnPanel (display.gainCurve(), w, h);
-
-        // +21 and -33 dB, with Squash at -12 dB, take +/-36 at once.
-        display.setFrame (extremes);
-        REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 36.0f));
-        requireOnPanel (display.gainCurve(), w, h);
-        requireOnPanel (display.squashCurve(), w, h);
-        const auto ticks = display.gainTicks();
-        REQUIRE (ticks.size() == 4);
-        CHECK (ticks.back().text == "+30");
-        CHECK (ticks.front().text == "-30");
-        for (const auto& t : ticks)
+    // Frames come once per host block at most, and the editor reads them 30 times a second: as
+    // often as that (here 32 a second, so the times add up exactly), and as rarely as 4096-sample
+    // host buffers bring them (11.7 a second at 48 kHz; here 8). The hold is the same 3 s either
+    // way (it was 90 frames: 7.7 s per step with 4096-sample buffers).
+    for (const auto step : { 1.0 / 32.0, 1.0 / 8.0 })
+        for (const auto& size : displaySizes())
         {
-            CHECK (t.y >= 0.0f);
-            CHECK (t.y <= h);
-        }
-
-        // Narrowing waits for the hold, one step at a time.
-        for (int i = 1; i < hold; ++i)
-        {
-            display.setFrame (quiet);
-            REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 36.0f));
-        }
-        display.setFrame (quiet);
-        REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 24.0f));
-        for (int i = 1; i < hold; ++i)
-        {
-            display.setFrame (quiet);
-            REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 24.0f));
-        }
-        display.setFrame (quiet);
-        REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
-
-        // Frames that keep needing a scale hold it, however the others between them fit: no
-        // breathing from frame to frame.
-        for (const auto& [loud, range] : { std::pair { &lifted, 24.0f }, std::pair { &extremes, 36.0f } })
-        {
-            display.setFrame (*loud);
-            for (int i = 0; i < 10 * hold; ++i)
+            unfurl::SpectrumDisplay display (processor.state());
+            display.setSize (size.x, size.y);
+            const auto w = static_cast<float> (size.x), h = static_cast<float> (size.y);
+            INFO (size.toString() << ", a frame every " << step << " s");
+            auto now = 0.0;
+            const auto next = [&] (const unfurl::DisplayFrame& f)
             {
-                display.setFrame (i % 2 == 0 ? quiet : *loud);
-                REQUIRE (juce::exactlyEqual (display.gainRangeDb(), range));
-            }
-            for (int i = 0; i < 2 * hold; ++i)
-                display.setFrame (quiet);
+                now += step;
+                display.setFrame (f, now);
+            };
+            const auto framesPerHold = static_cast<int> (hold / step);   // exactly: both steps divide 3 s
+            REQUIRE (juce::exactlyEqual (framesPerHold * step, hold));
+
+            next (quiet);
             REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
-        }
 
-        // +/-36 held through frames that need only +/-24, until they have fitted it for the hold.
-        display.setFrame (extremes);
-        for (int i = 0; i < 10 * hold; ++i)
-        {
-            display.setFrame (i % 3 == 0 ? extremes : lifted);
+            // On the frame that needs it: +21 dB takes +/-24, and everything is drawn inside.
+            next (lifted);
+            REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 24.0f));
+            requireOnPanel (display.gainCurve(), w, h);
+
+            // +21 and -33 dB, with Squash at -12 dB, take +/-36 at once.
+            next (extremes);
             REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 36.0f));
+            requireOnPanel (display.gainCurve(), w, h);
+            requireOnPanel (display.squashCurve(), w, h);
+            const auto ticks = display.gainTicks();
+            REQUIRE (ticks.size() == 4);
+            CHECK (ticks.back().text == "+30");
+            CHECK (ticks.front().text == "-30");
+            for (const auto& t : ticks)
+            {
+                CHECK (t.y >= 0.0f);
+                CHECK (t.y <= h);
+            }
+
+            // Narrowing waits for the hold, timed from the first frame that fits, one step at a
+            // time: frames that fit +/-15 from now on take +/-36 to +/-24 after 3 s, then to
+            // +/-15 after 3 s more.
+            const auto firstFit = now + step;
+            for (int i = 0; i <= 2 * framesPerHold; ++i)
+            {
+                next (quiet);
+                const auto since = now - firstFit;
+                INFO (since << " s after the first frame that fitted");
+                REQUIRE (juce::exactlyEqual (display.gainRangeDb(), since < hold ? 36.0f : (since < 2.0 * hold ? 24.0f : 15.0f)));
+            }
+
+            // Frames that keep needing a scale hold it, however the others between them fit: no
+            // breathing from frame to frame.
+            for (const auto& [loud, range] : { std::pair { &lifted, 24.0f }, std::pair { &extremes, 36.0f } })
+            {
+                next (*loud);
+                for (int i = 0; i < 10 * framesPerHold; ++i)
+                {
+                    next (i % 2 == 0 ? quiet : *loud);
+                    REQUIRE (juce::exactlyEqual (display.gainRangeDb(), range));
+                }
+                for (int i = 0; i <= 2 * framesPerHold; ++i)
+                    next (quiet);
+                REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
+            }
+
+            // +/-36 held through frames that need only +/-24, until they have fitted it for the hold.
+            next (extremes);
+            for (int i = 0; i < 10 * framesPerHold; ++i)
+            {
+                next (i % 3 == 0 ? extremes : lifted);
+                REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 36.0f));
+            }
+
+            // A frame with no signal draws no line, and counts as fitting.
+            auto silent = extremes;
+            silent.hasSignal = false;
+            for (int i = 0; i <= 2 * framesPerHold + 1; ++i)
+                next (silent);
+            CHECK (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
+            CHECK (display.gainCurve().empty());
+            CHECK (display.squashCurve().empty());
+            CHECK (display.inputCurve().empty());
+
+            const auto image = display.createComponentSnapshot (display.getLocalBounds());
+            REQUIRE (image.getWidth() == size.x);
         }
 
-        // A frame with no signal draws no line, and counts as fitting.
-        auto silent = extremes;
-        silent.hasSignal = false;
-        for (int i = 0; i < 2 * hold; ++i)
-            display.setFrame (silent);
-        CHECK (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
-        CHECK (display.gainCurve().empty());
-        CHECK (display.squashCurve().empty());
-        CHECK (display.inputCurve().empty());
-
-        const auto image = display.createComponentSnapshot (display.getLocalBounds());
-        REQUIRE (image.getWidth() == size.x);
-    }
+    // However rarely frames come: two fitting frames 3 s apart narrow a step, and a clock that
+    // runs backwards starts the hold again rather than narrowing early.
+    unfurl::SpectrumDisplay display (processor.state());
+    display.setSize (800, 300);
+    display.setFrame (extremes, 100.0);
+    REQUIRE (juce::exactlyEqual (display.gainRangeDb(), 36.0f));
+    display.setFrame (lifted, 100.5);
+    display.setFrame (lifted, 103.5);
+    CHECK (juce::exactlyEqual (display.gainRangeDb(), 24.0f));
+    display.setFrame (quiet, 104.0);
+    display.setFrame (quiet, 90.0);
+    display.setFrame (quiet, 92.9);
+    CHECK (juce::exactlyEqual (display.gainRangeDb(), 24.0f));
+    display.setFrame (quiet, 93.0);
+    CHECK (juce::exactlyEqual (display.gainRangeDb(), 15.0f));
 }
 
-TEST_CASE ("The Gain and Squash lines are drawn as the engine applies them, between band centres too", "[editor][display][gain]")
+TEST_CASE ("The Gain and Squash lines follow the engine's band-to-bin rule between band centres, up to Nyquist", "[editor][display][gain]")
 {
     unfurl::UnfurlProcessor processor;
     const auto layout = displayLayout();
@@ -1143,61 +1267,88 @@ TEST_CASE ("The Gain and Squash lines are drawn as the engine applies them, betw
     const auto wide = frameWith (layout, [] (std::size_t b) { return b % 2 == 0 ? 21.0f : -20.0f; },
                                  [] (std::size_t b) { return b % 2 == 0 ? 0.0f : -12.0f; });
 
+    // The same gains at 22.05 kHz, where the bands stop at 0.98 of Nyquist (10.8 kHz): the lines
+    // end at Nyquist, held flat from the last centre as the engine holds its bins, with nothing
+    // drawn above it (they used to run on to 20 kHz). A frame that doesn't say its rate draws
+    // to the axis's end.
+    unfurl::BandLayout low;
+    low.prepare (22050.0, 1024, {});
+    const auto lowBusy = frameWith (low, [] (std::size_t b) { return 14.0f * std::sin (1.3f * static_cast<float> (b)) + (b % 5 == 0 ? 4.0f : 0.0f); },
+                                    [] (std::size_t b) { return b % 3 == 0 ? -9.0f : -1.0f; });
+    auto unknownRate = busy;
+    unknownRate.sampleRate = 0.0;
+
+    struct Case
+    {
+        const unfurl::DisplayFrame* frame;
+        const unfurl::BandLayout* bands;
+        double nyquistHz;   // where the lines should end (20 kHz or above: the axis's end)
+    };
     for (const auto& size : displaySizes())
     {
         unfurl::SpectrumDisplay display (processor.state());
         display.setSize (size.x, size.y);
         INFO (size.toString());
 
-        for (const auto* frame : { &step, &busy, &wide })
+        for (const auto& c : { Case { &step, &layout, 24000.0 }, Case { &busy, &layout, 24000.0 }, Case { &wide, &layout, 24000.0 },
+                               Case { &lowBusy, &low, 11025.0 }, Case { &unknownRate, &layout, 24000.0 } })
         {
-            display.setFrame (*frame);
-            for (const auto& [line, values] : { std::pair { display.gainCurve(), frame->gainDb }, std::pair { display.squashCurve(), frame->squashDb } })
-            {
-                REQUIRE (line.size() > static_cast<std::size_t> (size.x) / 3);
-                CHECK (juce::exactlyEqual (line.front().x, 0.0f));
-                CHECK (juce::exactlyEqual (line.back().x, static_cast<float> (size.x)));
+            const auto& frame = *c.frame;
+            display.setFrame (frame);
+            const auto end = c.nyquistHz >= 20000.0 ? static_cast<float> (size.x) : display.xForHz (static_cast<float> (c.nyquistHz));
+            INFO (frame.sampleRate << " Hz frame, lines to " << end << " px");
+            if (c.nyquistHz < 20000.0)
+                REQUIRE (end < 0.95f * static_cast<float> (size.x));
 
-                // Every point is the bands' values interpolated at its frequency as the engine
-                // applies them (BandLayout::bandGainsToBinGains()), within 0.01 dB; a point
-                // every 2 px, and one at every band centre.
+            for (const auto& [line, values] : { std::pair { display.gainCurve(), frame.gainDb }, std::pair { display.squashCurve(), frame.squashDb } })
+            {
+                REQUIRE (line.size() > static_cast<std::size_t> (end) / 3);
+                CHECK (juce::exactlyEqual (line.front().x, 0.0f));
+                CHECK_THAT (line.back().x, WithinAbs (end, 1.0e-3));
+
+                // Every point is the bands' values interpolated at its frequency by the engine's
+                // band-to-bin rule (BandLayout::interpolate(), the gain bandGainsToBinGains()
+                // gives each FFT bin in Normal and High), within 0.01 dB; a point every 2 px, and
+                // one at every band centre. (What a steady tone hears is that rule blurred over a
+                // few bins: tools/measure's display.gainline.*.)
                 for (std::size_t i = 0; i < line.size(); ++i)
                 {
-                    const auto applied = layout.interpolate (values.data(), display.hzForX (line[i].x));
+                    const auto rule = c.bands->interpolate (values.data(), display.hzForX (line[i].x));
                     INFO ("point " << i << " at " << line[i].x << " px (" << display.hzForX (line[i].x) << " Hz): drawn "
-                                   << drawnGainDb (display, line[i]) << " dB, applied " << applied);
-                    REQUIRE_THAT (drawnGainDb (display, line[i]), WithinAbs (applied, 0.01));
+                                   << drawnGainDb (display, line[i]) << " dB, the rule " << rule);
+                    REQUIRE_THAT (drawnGainDb (display, line[i]), WithinAbs (rule, 0.01));
+                    REQUIRE (line[i].x <= end + 1.0e-3f);
                     if (i > 0)
                     {
                         REQUIRE (line[i].x > line[i - 1].x);
                         REQUIRE (line[i].x - line[i - 1].x <= 2.0f + 1.0e-3f);
                     }
                 }
-                for (std::size_t b = 0; b < frame->numBands; ++b)
+                for (std::size_t b = 0; b < frame.numBands; ++b)
                 {
-                    const auto x = display.xForHz (frame->centresHz[b]);
+                    const auto x = display.xForHz (frame.centresHz[b]);
                     CHECK (std::any_of (line.begin(), line.end(), [x] (auto p) { return std::abs (p.x - x) < 1.0e-4f; }));
                 }
             }
         }
 
         // Before, the lines ran straight between band centres on the log-frequency axis: from 20 Hz
-        // to the next band centre that put a step's middle at 34 Hz, where the engine applies
-        // only 38% of it (0.11 of the step off; scorecard row 22).
+        // to the next band centre that put a step's middle at 34 Hz, where the rule gives only 38%
+        // of it (0.11 of the step off the rule; scorecard row 22).
         display.setFrame (step);
         const auto x0 = display.xForHz (step.centresHz[0]), x1 = display.xForHz (step.centresHz[1]);
         auto worst = 0.0f, worstHz = 0.0f;
         for (auto x = x0; x <= x1; x += 0.25f)
         {
             const auto straight = 10.0f * (x - x0) / (x1 - x0);
-            const auto applied = layout.interpolate (step.gainDb.data(), display.hzForX (x));
-            if (std::abs (straight - applied) > worst)
+            const auto rule = layout.interpolate (step.gainDb.data(), display.hzForX (x));
+            if (std::abs (straight - rule) > worst)
             {
-                worst = std::abs (straight - applied);
+                worst = std::abs (straight - rule);
                 worstHz = display.hzForX (x);
             }
         }
-        INFO ("straight lines were up to " << worst / 10.0f << " of the step off, at " << worstHz << " Hz");
+        INFO ("straight lines were up to " << worst / 10.0f << " of the step off the rule, at " << worstHz << " Hz");
         CHECK (worst / 10.0f > 0.10f);
         CHECK (worst / 10.0f < 0.13f);
         CHECK (worstHz > 30.0f);

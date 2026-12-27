@@ -21,6 +21,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace unfurl::measure
@@ -1017,17 +1018,23 @@ namespace unfurl::measure
         return UNFURL_REAL_CORPUS_DIR;
     }
 
-    GainRange gainRange (const Signal& input, double sampleRate, const ToneShaperParameters& parameters, double edgeDb, int blockSize)
+    GainRange gainRange (const Signal& input, double sampleRate, const ToneShaperParameters& parameters, double edgeDb,
+                         double countFromSeconds, int blockSize)
     {
         GainRange r;
         auto highest = -std::numeric_limits<double>::infinity();
         auto lowest = std::numeric_limits<double>::infinity();
         std::size_t beyond = 0;
+        const auto countFrom = static_cast<std::size_t> (std::max (0.0, countFromSeconds) * sampleRate);
+        const auto block = static_cast<std::size_t> (blockSize);
 
         // What publishDisplay() sends as gainDb (a new frame's gains, when a block ends one):
-        // reading after every block weighs each frame by how long the display shows it.
+        // reading after every block weighs each frame by how long the display shows it. The
+        // share counts the blocks wholly between countFrom and the input's end.
         render ({ input }, sampleRate, parameters, blockSize, true, [&] (const ToneShaper& shaper)
         {
+            const auto start = r.blocks * block;
+            const auto counted = start >= countFrom && start + block <= input.size();
             bool off = false;
             for (const auto g : shaper.activePath().core (0).bandGainsDb())
             {
@@ -1035,7 +1042,8 @@ namespace unfurl::measure
                 lowest = std::min (lowest, static_cast<double> (g));
                 off = off || std::abs (static_cast<double> (g)) > edgeDb;
             }
-            beyond += off ? 1 : 0;
+            beyond += off && counted ? 1 : 0;
+            r.countedBlocks += counted ? 1 : 0;
             ++r.blocks;
         });
 
@@ -1043,9 +1051,171 @@ namespace unfurl::measure
         {
             r.peakBoostDb = highest;
             r.peakCutDb = lowest;
-            r.offPanelShare = static_cast<double> (beyond) / static_cast<double> (r.blocks);
         }
+        if (r.countedBlocks > 0)
+            r.offPanelShare = static_cast<double> (beyond) / static_cast<double> (r.countedBlocks);
         return r;
+    }
+
+    std::vector<double> settledBandGains (const Signal& input, double sampleRate, const ToneShaperParameters& parameters,
+                                          double seconds, int blockSize)
+    {
+        std::vector<double> sum;
+        std::size_t blocks = 0, counted = 0;
+        const auto block = static_cast<std::size_t> (blockSize);
+        const auto window = static_cast<std::size_t> (std::max (0.0, seconds) * sampleRate);
+        const auto from = input.size() > window ? input.size() - window : 0;
+
+        // Raw time (no latency appended): the gains after a block are what the analysis made of
+        // the input up to its end.
+        render ({ input }, sampleRate, parameters, blockSize, false, [&] (const ToneShaper& shaper)
+        {
+            const auto end = std::min ((++blocks) * block, input.size());
+            if (end <= from)
+                return;
+
+            const auto& gains = shaper.activePath().core (0).bandGainsDb();
+            sum.resize (gains.size(), 0.0);
+            for (std::size_t b = 0; b < gains.size(); ++b)
+                sum[b] += static_cast<double> (gains[b]);
+            ++counted;
+        });
+
+        for (auto& s : sum)
+            s /= static_cast<double> (std::max<std::size_t> (counted, 1));
+        return sum;
+    }
+
+    std::vector<double> gainLineTones()
+    {
+        std::vector<double> hz;
+        for (auto f = 21.0; f < 400.0; f += 3.0)
+            hz.push_back (f);
+        for (auto f = 400.0; f <= 20000.0; f *= std::pow (2.0, 1.0 / 6.0))
+            hz.push_back (f);
+
+        // And every band centre, where the display's line is the band's own value (the first
+        // is the axis's 20 Hz).
+        for (const auto c : bandCentres (48000.0))
+            hz.push_back (static_cast<double> (c));
+        std::sort (hz.begin(), hz.end());
+        return hz;
+    }
+
+    GainLine gainLineAgainstHeard (const ToneShaperParameters& parameters, const std::vector<double>& toneHz, double settleSeconds)
+    {
+        constexpr double rate = 48000.0;
+        constexpr std::size_t period = 512;     // Normal's hop at 48 kHz (2048-point frames)
+        constexpr double turnSeconds = 0.4, fitSeconds = 0.25;
+        constexpr double toneAmplitude = 0.1;
+        constexpr int blockSize = 256;
+
+        const auto settle = static_cast<std::size_t> (std::max (0.0, settleSeconds) * rate);
+        const auto turn = static_cast<std::size_t> (turnSeconds * rate);
+        const auto fit = static_cast<std::size_t> (fitSeconds * rate);
+        const auto length = settle + turn * toneHz.size();
+
+        // The key: lines every 93.75 Hz to 20 kHz, falling 3 dB an octave, at the golden angle to
+        // one another in phase (so they never line up), one period repeated exactly: every
+        // analysis frame hears the same.
+        std::vector<double> cycle (period, 0.0);
+        for (std::size_t h = 1; static_cast<double> (h) * rate / period < 20000.0; ++h)
+        {
+            const auto f = static_cast<double> (h) * rate / period;
+            const auto amplitude = 0.05 / std::sqrt (f / 100.0);
+            const auto phase = 2.399963229728653 * static_cast<double> (h);
+            for (std::size_t i = 0; i < period; ++i)
+                cycle[i] += amplitude * std::cos (2.0 * pi * f * static_cast<double> (i) / rate + phase);
+        }
+        Channels key (1, Signal (length, 0.0f));
+        for (std::size_t i = 0; i < length; ++i)
+            key[0][i] = static_cast<float> (cycle[i % period]);
+
+        // The audio: silence while the gains settle, then each tone in turn.
+        Signal audio (length, 0.0f);
+        for (std::size_t t = 0; t < toneHz.size(); ++t)
+            for (std::size_t i = 0; i < turn; ++i)
+            {
+                const auto n = settle + t * turn + i;
+                audio[n] = static_cast<float> (toneAmplitude * std::cos (2.0 * pi * toneHz[t] * static_cast<double> (n) / rate));
+            }
+
+        std::vector<std::vector<float>> gains;
+        BandLayout layout;
+        const auto heard = render ({ audio }, rate, parameters, blockSize, true, [&] (const ToneShaper& shaper)
+        {
+            const auto& core = shaper.activePath().core (0);
+            if (gains.empty())
+                layout = core.layout();
+            gains.push_back (core.bandGainsDb());
+        }, {}, &key)[0];
+
+        // The gains applied to output sample n (latency removed) were made by raw time n + latency.
+        const auto latency = static_cast<std::size_t> (std::max (0, ToneShaper::latencyFor (parameters.quality, rate)));
+        const auto bands = layout.numBands();
+        GainLine result;
+        result.bandGainsDb.assign (bands, 0.0);
+        if (bands < 2 || gains.empty())
+            return result;
+
+        const auto& centres = layout.centresHz();
+        const auto straight = [&] (const std::vector<float>& g, double hz)
+        {
+            if (hz <= centres.front())
+                return static_cast<double> (g.front());
+            if (hz >= centres.back())
+                return static_cast<double> (g.back());
+            const auto upper = static_cast<std::size_t> (std::upper_bound (centres.begin(), centres.end(), static_cast<float> (hz)) - centres.begin());
+            const auto lower = upper - 1;
+            const auto u = std::log (hz / centres[lower]) / std::log (static_cast<double> (centres[upper]) / centres[lower]);
+            return static_cast<double> (g[lower]) + u * static_cast<double> (g[upper] - g[lower]);
+        };
+
+        for (std::size_t t = 0; t < toneHz.size(); ++t)
+        {
+            const auto hz = toneHz[t];
+            const auto from = settle + (t + 1) * turn - fit, to = settle + (t + 1) * turn;
+
+            // The tone's component: least squares on cos and sin over the window.
+            double cc = 0.0, ss = 0.0, cs = 0.0, yc = 0.0, ys = 0.0;
+            for (auto n = from; n < to; ++n)
+            {
+                const auto w = 2.0 * pi * hz * static_cast<double> (n) / rate;
+                const auto c = std::cos (w), s = std::sin (w), y = static_cast<double> (heard[n]);
+                cc += c * c;
+                ss += s * s;
+                cs += c * s;
+                yc += y * c;
+                ys += y * s;
+            }
+            const auto det = cc * ss - cs * cs;
+            const auto a = (yc * ss - ys * cs) / det, b = (ys * cc - yc * cs) / det;
+
+            // The band gains over the same stretch: the blocks ending in it, raw time.
+            std::vector<float> mean (bands, 0.0f);
+            std::size_t count = 0;
+            for (std::size_t k = 0; k < gains.size(); ++k)
+            {
+                const auto end = (k + 1) * static_cast<std::size_t> (blockSize);
+                if (end > from + latency && end <= to + latency)
+                {
+                    for (std::size_t g = 0; g < bands; ++g)
+                        mean[g] += gains[k][g];
+                    ++count;
+                }
+            }
+            for (auto& m : mean)
+                m /= static_cast<float> (std::max<std::size_t> (count, 1));
+            for (std::size_t g = 0; g < bands; ++g)
+                result.bandGainsDb[g] += static_cast<double> (mean[g]) / static_cast<double> (toneHz.size());
+
+            result.tones.push_back ({ hz, 20.0 * std::log10 (std::max (std::hypot (a, b), 1.0e-12) / toneAmplitude),
+                                      static_cast<double> (layout.interpolate (mean.data(), static_cast<float> (hz))), straight (mean, hz) });
+        }
+
+        for (std::size_t g = 0; g + 1 < bands; ++g)
+            result.largestStepDb = std::max (result.largestStepDb, std::abs (result.bandGainsDb[g + 1] - result.bandGainsDb[g]));
+        return result;
     }
 
     std::vector<RenderSetting> renderSettings()
@@ -2604,7 +2774,11 @@ namespace unfurl::measure
         //     from a reset (the synthetic sources at the harness's length, the real excerpts
         //     once). Until scorecard row 22 the display mapped +/-15 dB to 0.42 of its height
         //     either side of the middle, so its panel ended at +/-17.86 dB; gain.offpanel.before.*
-        //     is the share of blocks with any band beyond that.
+        //     is the share of blocks with any band beyond that, counted from Long-term match's
+        //     2 s warm-up to the input's end (gainRange()), leaving out the warm-up and the
+        //     silence a render appends, which would weigh more in a short source than a long
+        //     one (the synthetic sources' shares still differ between the full run and
+        //     --quick: their gains keep changing after the first 2 s).
         {
             const auto oldPanelEdgeDb = 15.0 / 0.42 * 0.5;
             struct Source { std::string id; std::string name; Signal signal; };
@@ -2657,7 +2831,7 @@ namespace unfurl::measure
                         add ("gain.peak.cut." + source.id + ".newinstance", "Lowest band gain in any block, " + source.name + ", " + setting.label, r.peakCutDb, "dB");
                     }
                     if (setting.id == "newinstance" || setting.id == "newinstance100")
-                        add ("gain.offpanel.before." + source.id + "." + setting.id, "Share of blocks with a band beyond the old display's +/-17.86 dB, " + source.name + ", " + setting.label,
+                        add ("gain.offpanel.before." + source.id + "." + setting.id, "Share of blocks after the first 2 s with a band beyond the old display's +/-17.86 dB, " + source.name + ", " + setting.label,
                              100.0 * r.offPanelShare, "%");
                 }
 
@@ -2667,8 +2841,93 @@ namespace unfurl::measure
                 add ("gain.peak.boost.min." + setting.id, "Lowest of the sources' highest band gains, " + setting.label, boostMin, "dB");
                 add ("gain.peak.cut.min." + setting.id, "Lowest band gain over the corpus (the deepest cut any source reached), " + setting.label, cutMin, "dB");
                 add ("gain.peak.cut.max." + setting.id, "Highest of the sources' lowest band gains (the shallowest deepest cut), " + setting.label, cutMax, "dB");
-                add ("gain.offpanel.before.max." + setting.id, "Largest share of blocks, over the corpus, with a band beyond the old display's +/-17.86 dB, " + setting.label,
+                add ("gain.offpanel.before.max." + setting.id, "Largest share of blocks after the first 2 s, over the corpus, with a band beyond the old display's +/-17.86 dB, " + setting.label,
                      100.0 * offMax, "%");
+            }
+
+            // Where the gains settle (each band's gain averaged over the last 4 s of the excerpt,
+            // rendered once from a reset) at a new instance's settings, Amount 50%: Long-term
+            // match with Full reach lifting the nearly empty top of the raw DI bass (Universal)
+            // and the nearly empty bottom of the raw vocal through Vocal (scorecard, Simon's calls).
+            const auto settledRange = [&] (const std::string& id, const std::string& label, const Signal& signal, const ToneShaperParameters& p,
+                                            const std::vector<std::tuple<std::string, std::string, double, double>>& ranges)
+            {
+                const auto gains = settledBandGains (signal, rate, p, 4.0);
+                const auto centres = bandCentres (rate);
+                for (const auto& [rangeId, rangeLabel, low, high] : ranges)
+                {
+                    auto lowest = std::numeric_limits<double>::infinity(), highest = -std::numeric_limits<double>::infinity();
+                    for (std::size_t b = 0; b < std::min (gains.size(), centres.size()); ++b)
+                        if (centres[b] >= low && centres[b] <= high)
+                        {
+                            lowest = std::min (lowest, gains[b]);
+                            highest = std::max (highest, gains[b]);
+                        }
+                    if (! std::isfinite (lowest))
+                        continue;
+                    add ("gain.settled." + id + "." + rangeId + ".min", "Least settled gain of the bands centred " + rangeLabel + ", " + label, lowest, "dB");
+                    add ("gain.settled." + id + "." + rangeId + ".max", "Most settled gain of the bands centred " + rangeLabel + ", " + label, highest, "dB");
+                }
+            };
+            for (const auto& source : sources)
+            {
+                if (source.id == "real.bass")
+                    settledRange ("real.bass.newinstance", "real bass, a new instance's settings (Amount 50%, Universal), the last 4 s",
+                                  source.signal, newInstance (0.5f),
+                                  { { "2to8k", "from 2 to 8 kHz", 2000.0, 8000.0 }, { "8to20k", "from 8 to 20 kHz", 8000.0, 20500.0 } });
+                if (source.id == "real.vocal")
+                    settledRange ("real.vocal.vocalprofile.newinstance", "real vocal through Vocal, a new instance's settings (Amount 50%), the last 4 s",
+                                  source.signal, newInstance (0.5f, TargetProfile::vocal),
+                                  { { "55to155", "from 55 to 155 Hz (the second to fourth)", 55.0, 155.0 } });
+            }
+        }
+
+        // 3d. The display's Gain line against what a steady tone hears (display.gainline.*): a
+        //     key the engine analyses holds the band gains still while tones play through
+        //     (gainLineAgainstHeard()), at the defaults (Normal) and at a new instance's settings
+        //     (Clean), Amount 50%. How far the gain heard is from the line drawn now (the
+        //     engine's band-to-bin rule) and from the straight lines earlier betas drew: the
+        //     largest difference over every tone and above 300 Hz, and the RMS difference over
+        //     the tones up to 300 Hz, where the band centres are only a few bins apart; and the
+        //     largest step between neighbouring bands in the frame held.
+        {
+            auto plain = defaults();
+            plain.sidechain = true;
+            auto fresh = newInstance (0.5f);
+            fresh.sidechain = true;
+            struct Setting { std::string id; std::string label; ToneShaperParameters p; };
+            const auto tones = gainLineTones();
+            for (const auto& setting : { Setting { "default", "the defaults (Normal, Amount 50%)", plain },
+                                         Setting { "newinstance", "a new instance's settings (Clean, Amount 50%)", fresh } })
+            {
+                const auto line = gainLineAgainstHeard (setting.p, tones);
+                double now = 0.0, before = 0.0, nowAbove = 0.0, beforeAbove = 0.0, nowLow = 0.0, beforeLow = 0.0;
+                std::size_t low = 0;
+                for (const auto& t : line.tones)
+                {
+                    const auto drawn = std::abs (t.drawnDb - t.heardDb), straight = std::abs (t.beforeDb - t.heardDb);
+                    now = std::max (now, drawn);
+                    before = std::max (before, straight);
+                    if (t.hz > 300.0)
+                    {
+                        nowAbove = std::max (nowAbove, drawn);
+                        beforeAbove = std::max (beforeAbove, straight);
+                    }
+                    else
+                    {
+                        nowLow += drawn * drawn;
+                        beforeLow += straight * straight;
+                        ++low;
+                    }
+                }
+                const auto rms = [low] (double sum) { return low > 0 ? std::sqrt (sum / static_cast<double> (low)) : 0.0; };
+                add ("display.gainline.error.max." + setting.id, "Gain line drawn against the gain a steady tone hears, largest difference, 20 Hz-20 kHz, " + setting.label, now, "dB");
+                add ("display.gainline.error.max." + setting.id + ".before", "The same for the straight lines earlier betas drew, " + setting.label, before, "dB");
+                add ("display.gainline.error.rms.below300." + setting.id, "Gain line drawn against the gain heard, RMS difference over the tones up to 300 Hz, " + setting.label, rms (nowLow), "dB");
+                add ("display.gainline.error.rms.below300." + setting.id + ".before", "The same for the straight lines earlier betas drew, " + setting.label, rms (beforeLow), "dB");
+                add ("display.gainline.error.max.above300." + setting.id, "Gain line drawn against the gain heard, largest difference above 300 Hz, " + setting.label, nowAbove, "dB");
+                add ("display.gainline.error.max.above300." + setting.id + ".before", "The same for the straight lines earlier betas drew, " + setting.label, beforeAbove, "dB");
+                add ("display.gainline.frame.maxstep." + setting.id, "Largest step between neighbouring bands in the frame held, " + setting.label, line.largestStepDb, "dB");
             }
         }
 

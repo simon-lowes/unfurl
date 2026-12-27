@@ -202,17 +202,56 @@ namespace unfurl::measure
 
     /** The range the display's Gain line has to show (README.md here, gain.*): the band gains
         the plug-in sends the display (publishDisplay()'s gainDb: the first core's
-        bandGainsDb(), the balance gains plus Squash's reduction), read after every block of a
-        render of input from a reset. */
+        bandGainsDb(), the balance gains plus Squash's reduction where Focus lets it act), read
+        after every block of a render of input from a reset. The peaks are over every block;
+        the share beyond +/-edgeDb only over the blocks from countFromSeconds (by default
+        Long-term match's warm-up, before which no long-term trim is applied) to the input's
+        end, leaving out the warm-up and the latency's worth of silence the render appends,
+        which would weigh more in a short input than a long one. */
     struct GainRange
     {
         double peakBoostDb = 0.0;     // the highest gain any band had in any block
         double peakCutDb = 0.0;       // the lowest (a cut is negative)
-        double offPanelShare = 0.0;   // share of the blocks, 0 to 1, in which any band was beyond +/-edgeDb
-        std::size_t blocks = 0;
+        double offPanelShare = 0.0;   // share of the counted blocks, 0 to 1, in which any band was beyond +/-edgeDb
+        std::size_t blocks = 0;       // every block rendered
+        std::size_t countedBlocks = 0;
     };
     GainRange gainRange (const Signal& input, double sampleRate, const ToneShaperParameters& parameters, double edgeDb,
-                         int blockSize = 256);
+                         double countFromSeconds = LongTermMatch::warmUpSeconds, int blockSize = 256);
+
+    /** Each band's gain (the bandGainsDb() the display is sent), in dB, averaged over the
+        blocks that end in the input's last `seconds` (gain.settled.*): where a render of input
+        from a reset has settled. */
+    std::vector<double> settledBandGains (const Signal& input, double sampleRate, const ToneShaperParameters& parameters,
+                                          double seconds, int blockSize = 256);
+
+    /** The display's Gain line against what a steady tone hears (display.gainline.*). The
+        engine analyses a key with lines every 93.75 Hz (period 512 samples, the hop of Normal's
+        2048-point frames at 48 kHz, so every analysis frame is the same and the band gains
+        settle and hold) while the audio is a tone at each frequency in turn, 0.4 s each after
+        settleSeconds; the output's component at the tone's frequency (a least-squares fit over
+        the last 0.25 s of its turn, latency removed) against the tone gives the gain heard.
+        Against it: the line the display draws from the band gains averaged over the same
+        blocks (BandLayout::interpolate(), the engine's band-to-bin rule), and the straight
+        lines on the log-frequency axis between band centres that earlier betas drew. Needs
+        parameters.sidechain on and 48 kHz. */
+    struct GainLineTone
+    {
+        double hz = 0.0, heardDb = 0.0, drawnDb = 0.0, beforeDb = 0.0;
+    };
+    struct GainLine
+    {
+        std::vector<GainLineTone> tones;
+        std::vector<double> bandGainsDb;   // the held frame, averaged over every tone's turn
+        double largestStepDb = 0.0;        // the largest difference between neighbouring bands in it
+    };
+    GainLine gainLineAgainstHeard (const ToneShaperParameters& parameters, const std::vector<double>& toneHz,
+                                   double settleSeconds = 20.0);
+
+    /** The tones gainLineAgainstHeard() plays for the scorecard: every 3 Hz from 21 to 399 Hz,
+        where the band centres are only a few of Normal's bins apart, then a sixth of an octave
+        apart to 20 kHz, and every band centre (20 Hz to 20 kHz). */
+    std::vector<double> gainLineTones();
 
     /** One setting renderPairs() renders every source through. */
     struct RenderSetting
