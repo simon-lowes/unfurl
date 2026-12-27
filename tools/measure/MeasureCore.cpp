@@ -1257,16 +1257,16 @@ namespace unfurl::measure
     } // namespace
 
     Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections, bool drums,
-                                   int drumPhases, double smoothSeconds)
+                                   int drumPhases, double smoothSeconds, double drumOffsetSeconds)
     {
-        // Render k starts the drums k (10 + 1/phases) s in: each render meets the changes at a
-        // different point of the one-second bar, and with different drum noise after them (a
-        // shift of a fraction of a second would leave most of it the same).
+        // Render k starts the drums a further k (10 + 1/phases) s in: each render meets the
+        // changes at a different point of the one-second bar, and with different drum noise
+        // after them (a shift of a fraction of a second would leave most of it the same).
         const auto phases = drums ? std::max (drumPhases, 1) : 1;
         std::vector<Responsiveness> runs;
         for (int k = 0; k < phases; ++k)
             runs.push_back (responsivenessOnce (parameters, sampleRate, sectionSeconds, sections, drums,
-                                                static_cast<double> (k) * (10.0 + 1.0 / phases), smoothSeconds));
+                                                drumOffsetSeconds + static_cast<double> (k) * (10.0 + 1.0 / phases), smoothSeconds));
         if (runs.size() == 1)
             return runs.front();
 
@@ -2474,11 +2474,19 @@ namespace unfurl::measure
                 // crossing would depend on where the beats fall and on the drum noise after each
                 // change: each figure there is the median over five renders, the drums started
                 // 0, 10.2, 20.4, 30.6 and 40.8 s in (0, 0.2 ... 0.8 s into their bar), and t90 is
-                // read off r averaged over 0.5 s.
+                // read off r averaged over 0.5 s. Even so the balance's t90 at Fast is a draw of
+                // about 4.8 s (4.7 to 5.1 s over scratch renders with other drum seeds and starts;
+                // seed 1's 4.67 s the lowest): r falls about 0.02 a second there, so treat a move
+                // of under about 0.4 s in it as noise, not a change in behaviour.
                 const auto sectionSeconds = c.longTerm ? (quick ? 16.0 : (c.drums ? 48.0 : 24.0)) : (quick ? 8.0 : 12.0);
                 const auto sections = (quick ? 4 : 6) * (c.drums ? 2 : 1);
                 const auto steadied = c.longTerm && c.drums;
                 const auto r = responsiveness (c.p, rate, sectionSeconds, sections, c.drums, steadied ? 5 : 1, steadied ? 0.5 : 0.0);
+
+                // Their descriptions name that reading, so they are not taken for one render read
+                // off r itself, as the drums with Steady level alone are.
+                const std::string how = steadied ? "; the median of five renders" : "";
+                const std::string how90 = steadied ? "; the median of five renders, read off r averaged over 0.5 s" : "";
 
                 for (const auto shapeOnly : { false, true })
                 {
@@ -2486,9 +2494,9 @@ namespace unfurl::measure
                     const std::string kind = shapeOnly ? ".shape" : "";
                     const std::string what = shapeOnly ? "the balance (level offset taken out)" : "the band gains";
                     const std::string covers = shapeOnly ? " covers " : " cover ";
-                    add ("respond.t50" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "half of a change in balance (" + c.label + ")", t.t50, "s");
-                    add ("respond.t90" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "nine tenths of a change in balance (" + c.label + ")", t.t90, "s");
-                    add ("respond.change" + kind + c.suffix, "Responsiveness: RMS change of " + what + " between the dark and bright sections (" + c.label + ")", t.changeDb, "dB");
+                    add ("respond.t50" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "half of a change in balance (" + c.label + how + ")", t.t50, "s");
+                    add ("respond.t90" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "nine tenths of a change in balance (" + c.label + how90 + ")", t.t90, "s");
+                    add ("respond.change" + kind + c.suffix, "Responsiveness: RMS change of " + what + " between the dark and bright sections (" + c.label + how + ")", t.changeDb, "dB");
                 }
             }
         }

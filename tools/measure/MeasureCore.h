@@ -124,10 +124,11 @@ namespace unfurl::measure
         Where r crawls through 0.1 (on the drums at a new instance's settings) its first crossing
         depends on where the beats fall, so t90 can be read off r averaged over the smoothSeconds
         around each block (t50 is always read off r itself), and the drums can be rendered
-        drumPhases times, render k started k (10 + 1/drumPhases) s into them (drumOffsetSeconds;
-        for five, 0, 10.2, 20.4, 30.6 and 40.8 s), so that each meets the changes at a different
-        point of the bar and with different drum noise after them, each figure then the median
-        over those renders. */
+        drumPhases times, render k started drumOffsetSeconds + k (10 + 1/drumPhases) s into them
+        (corpus::balanceSwitches()' drumOffsetSeconds; five renders with no offset start 0, 10.2,
+        20.4, 30.6 and 40.8 s in), so that each meets the changes at a different point of the bar
+        and with different drum noise after them, each figure then the median over those
+        renders. */
     struct ResponseTimes
     {
         double t50 = 0.0;      // seconds after a change until r falls to 0.5 (the section's length if never)
@@ -143,9 +144,9 @@ namespace unfurl::measure
 
     /** drums: the synthetic drums switch balance instead of pink noise, so responsiveness is
         scored on the material movement (row 3) is measured on. Sections are rounded to whole
-        256-sample blocks. drumPhases applies to the drums only. */
+        256-sample blocks. drumPhases and drumOffsetSeconds apply to the drums only. */
     Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
-                                   bool drums = false, int drumPhases = 1, double smoothSeconds = 0.0);
+                                   bool drums = false, int drumPhases = 1, double smoothSeconds = 0.0, double drumOffsetSeconds = 0.0);
 
     /** The EQ as heard (README.md here, respond.heard.*): what the music actually gets, read from
         the output rather than from the gains the analysis computes. The key goes to the
