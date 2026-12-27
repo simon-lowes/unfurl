@@ -108,12 +108,19 @@ namespace unfurl::measure
 
     /** How fast the band gains follow a real change in balance (README.md here, respond.*): the
         parameters' render of corpus::balanceSwitches() (the balance switching between dark and
-        bright every sectionSeconds, at the same level). After each change but the first, the
-        share of the way the gains still have to go, projected on the change itself (so
-        fluctuation, which goes either way, averages out):
+        bright every sectionSeconds, at the same level). After each change (the first section only
+        lets the gains settle after the reset), the share of the way the gains still have to go,
+        projected on the change itself:
             r(t) = sum (g(t) - after) (before - after) / sum (before - after)^2
         over the scored bands and every change, before and after being each band's mean gain over
-        the last second of the sections either side. */
+        the last second of the sections either side. Random fluctuation, which goes either way,
+        averages out over bands and changes; the beat's does not, since it moves the gains the
+        same way every bar. So on the drums each section is a further 1/(sections - 1) s long,
+        which spreads the changes evenly through the drums' one-second bar, before and after are
+        means over the last four seconds, and g(t) is compared not with after but with the after
+        section's mean gain at the same point of the bar.
+        Since after is taken from the section's own end, r always reaches 0.1 within it: the
+        sections must be several times the slowest t90, or the times come out cut short. */
     struct ResponseTimes
     {
         double t50 = 0.0;      // seconds after a change until r falls to 0.5 (the section's length if never)
@@ -128,7 +135,8 @@ namespace unfurl::measure
     };
 
     /** drums: the synthetic drums switch balance instead of pink noise, so responsiveness is
-        scored on the material movement (row 3) is measured on. */
+        scored on the material movement (row 3) is measured on. Sections are rounded to whole
+        256-sample blocks. */
     Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
                                    bool drums = false);
 

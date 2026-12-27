@@ -330,7 +330,7 @@ TEST_CASE ("Scorecard: the balance follows a change at the Speed's pace; Steady 
 
         // The material really changes the balance, and the gains follow it at the Speed's pace.
         CHECK (plain.shape.changeDb > 2.0);
-        CHECK (plain.shape.t50 < plain.shape.t90);
+        CHECK (plain.shape.t50 > 0.03);   // not half covered at once
         CHECK (plain.shape.t90 < (speed == unfurl::Speed::fast ? 0.4 : 1.4));
 
         // Steady level holds the level offset still over seconds (its job), and leaves the
@@ -343,6 +343,16 @@ TEST_CASE ("Scorecard: the balance follows a change at the Speed's pace; Steady 
 
     // Fast follows faster than Medium.
     CHECK (balanceT90[0] < 0.5 * balanceT90[1]);
+
+    // The same on the synthetic drums (the changes spread through the bar, the beat's own
+    // movement taken out), at Fast with Steady level: five changes, 6 s apart.
+    unfurl::ToneShaperParameters p;
+    p.speed = unfurl::Speed::fast;
+    p.steadyLevel = true;
+    const auto drums = ms::responsiveness (p, rate, 6.0, 6, true);
+    CHECK (drums.shape.changeDb > 1.0);
+    CHECK (drums.shape.t50 > 0.03);
+    CHECK (drums.shape.t90 < 0.4);
 }
 
 TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes nothing when off", "[measure][scorecard][longterm]")
