@@ -17,8 +17,9 @@ namespace unfurl
         std::array<float, maxBands> inputDb {};    // followed band levels (dB density)
         std::array<float, maxBands> targetDb {};   // target curve at each band
         std::array<float, maxBands> gainDb {};     // gain applied (balance plus Squash)
-        std::array<float, maxBands> squashDb {};   // Squash's part of it
+        std::array<float, maxBands> squashDb {};   // Squash's part of it (its reduction where Focus lets it act)
         std::uint64_t frame = 0;
+        double sampleRate = 0.0;                   // the audio's, so nothing is drawn above Nyquist (0: not known)
         bool hasSignal = false;
     };
 } // namespace unfurl
