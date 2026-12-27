@@ -19,6 +19,8 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <stdexcept>
+#include <utility>
 
 namespace unfurl::measure
 {
@@ -1237,6 +1239,212 @@ namespace unfurl::measure
         return result;
     }
 
+    std::vector<std::vector<float>> heardGains (const ToneShaperParameters& parameters, double sampleRate, const Signal& key,
+                                                std::size_t step)
+    {
+        // The analysis hears the key alone; the clicks on the input only show what it does. The
+        // click reads the EQ only while the path from input to output is linear for given gains.
+        if (parameters.colour > 0.0f || parameters.autoGain || parameters.delta || parameters.mix < 1.0f)
+            throw std::invalid_argument ("heardGains: Colour, auto-gain, Delta and a Mix below 100% would make the clicks read more than the EQ");
+
+        auto p = parameters;
+        p.sidechain = true;
+
+        const auto half = ToneShaper::fftSizeFor (Quality::high, sampleRate);
+        const auto size = 2 * half;
+        if (step == 0 || size % step != 0)
+            throw std::invalid_argument ("heardGains: the step must divide twice High's FFT size");
+
+        std::vector<std::size_t> grid;
+        for (auto tau = half; tau + half <= key.size(); tau += step)
+            grid.push_back (tau);
+
+        // A click's response reaches at most H either side of it in the spectral paths (High's
+        // frame), and Low latency's filters ring down long before, so one every 2H samples keeps
+        // each read on its own.
+        BandLayout layout;
+        layout.prepare (sampleRate, size, {});
+        Fft fft (size);
+        const auto bins = size / 2 + 1;
+        std::vector<float> frame (size), spectrum (size + 2), powers (bins, 1.0f);
+        std::vector<float> flat (layout.numBands()), densities (layout.numBands());
+        layout.binPowersToBandDensities (powers.data(), flat.data());
+
+        const Channels keyChannels { key };
+        const auto trains = size / step;
+        std::vector<std::vector<float>> gains (grid.size());
+
+        for (std::size_t o = 0; o < trains && o < grid.size(); ++o)
+        {
+            Signal clicks (key.size(), 0.0f);
+            for (auto m = o; m < grid.size(); m += trains)
+                clicks[grid[m]] = 1.0f;
+
+            const auto out = render ({ clicks }, sampleRate, p, 256, true, {}, {}, &keyChannels)[0];
+
+            for (auto m = o; m < grid.size(); m += trains)
+            {
+                std::copy_n (out.begin() + static_cast<std::ptrdiff_t> (grid[m] - half), size, frame.begin());
+                fft.forward (frame.data(), spectrum.data());
+                for (std::size_t k = 0; k < bins; ++k)
+                    powers[k] = spectrum[2 * k] * spectrum[2 * k] + spectrum[2 * k + 1] * spectrum[2 * k + 1];
+                layout.binPowersToBandDensities (powers.data(), densities.data());
+
+                auto& g = gains[m];
+                g.resize (densities.size());
+                for (std::size_t b = 0; b < g.size(); ++b)
+                    g[b] = static_cast<float> (10.0 * std::log10 (std::max (static_cast<double> (densities[b]), 1.0e-30)
+                                                                  / static_cast<double> (flat[b])));
+            }
+        }
+
+        return gains;
+    }
+
+    HeardResponsiveness heardResponsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds,
+                                             int sections, std::size_t step)
+    {
+        // The sections responsiveness() renders on noise: rounded to whole 256-sample blocks, so
+        // the lead compares the two on the same material.
+        constexpr std::size_t blockSize = 256;
+        const auto blocksPerSection = static_cast<std::size_t> (std::llround (std::max (0.0, sectionSeconds * sampleRate / blockSize)));
+        const auto sectionLength = blocksPerSection * blockSize;   // samples
+        const auto sectionTime = static_cast<double> (sectionLength) / sampleRate;
+        const auto half = ToneShaper::fftSizeFor (Quality::high, sampleRate);
+
+        // Checked before anything is rendered.
+        if (step == 0 || sectionLength == 0 || sectionLength % step != 0 || half % step != 0)
+            throw std::invalid_argument ("heardResponsiveness: the section's length must be a multiple of the step (once rounded to whole "
+                                         "256-sample blocks, as responsiveness() rounds it), and High's FFT size a multiple of the step");
+
+        // Grid point m is at sample half + m * step, while one fits with half to spare in the key
+        // (as heardGains() lays them out), so a change (a multiple of the step, as is half) falls
+        // on one. Change k is scored on the points from it to 0.1 s ahead of the next change,
+        // against each band's mean over the points from 1.1 s to 0.1 s ahead of it (before) and
+        // of the next change (after).
+        const auto margin = static_cast<std::size_t> (std::lround (0.1 * sampleRate));
+        const auto span = static_cast<std::size_t> (std::lround (1.1 * sampleRate));
+        const auto scored = (sectionLength - std::min (margin, sectionLength) + step - 1) / step;  // points from a change to 0.1 s ahead of the next
+        const auto keyLength = sectionLength * static_cast<std::size_t> (std::max (sections, 1));   // as balanceSwitches() has it
+        const auto points = keyLength >= 2 * half ? (keyLength - 2 * half) / step + 1 : 0;
+
+        // The points [first, end) from 1.1 s to 0.1 s ahead of a change; none where the grid
+        // doesn't hold them all.
+        using Range = std::pair<std::size_t, std::size_t>;
+        const auto ahead = [&] (std::size_t change)
+        {
+            if (change < span + half)
+                return Range {};
+            const auto first = (change - span - half + step - 1) / step;
+            const auto end = (change - margin - half + step - 1) / step;
+            return end > points || end <= first ? Range {} : Range { first, end };
+        };
+
+        // Whether the grid holds change k: the points before it, after it and while it is followed.
+        const auto scorable = [&] (int k)
+        {
+            const auto change = static_cast<std::size_t> (k) * sectionLength;
+            const auto before = ahead (change), after = ahead (change + sectionLength);
+            return before.first < before.second && after.first < after.second && (change - half) / step + scored <= points;
+        };
+
+        // Changes are scored from the first while the grid holds them, so it takes two sections
+        // (with one, change 1 is the key's end and nothing follows it), each at least 1.1 s and
+        // H long; otherwise nothing would be scored, every time would read the section's length
+        // and the lead a computed time less that. Checked here, before any rendering.
+        if (! scorable (1))
+            throw std::invalid_argument ("heardResponsiveness: these sections leave no change to score (it takes two, each at least 1.1 s and "
+                                         "High's FFT size long)");
+
+        const auto key = corpus::balanceSwitches (sampleRate, sectionTime, sections);
+        const auto heard = heardGains (parameters, sampleRate, key, step);
+        if (heard.size() != points)
+            throw std::logic_error ("heardResponsiveness: the grid isn't the one heardGains() lays out");
+
+        const auto hz = bandCentres (sampleRate);
+        const auto bands = hz.size();
+
+        // Each grid point's mean over the scored bands (taken out for the shape figures).
+        std::vector<double> pointMean (heard.size(), 0.0);
+        for (std::size_t m = 0; m < heard.size(); ++m)
+        {
+            int n = 0;
+            for (std::size_t b = 0; b < bands; ++b)
+                if (inScoredRange (hz[b]))
+                {
+                    pointMean[m] += heard[m][b];
+                    ++n;
+                }
+            pointMean[m] /= std::max (n, 1);
+        }
+
+        HeardResponsiveness result;
+
+        for (const auto shapeOnly : { false, true })
+        {
+            const auto gain = [&] (std::size_t m, std::size_t b) { return heard[m][b] - (shapeOnly ? pointMean[m] : 0.0); };
+
+            // Each band's mean over the grid points from 1.1 s to 0.1 s ahead of a change.
+            const auto meanAhead = [&] (std::size_t change)
+            {
+                const auto [first, end] = ahead (change);
+                std::vector<double> mean (bands, 0.0);
+                for (auto m = first; m < end; ++m)
+                    for (std::size_t b = 0; b < bands; ++b)
+                        mean[b] += gain (m, b);
+                for (auto& v : mean)
+                    v /= static_cast<double> (end - first);
+                return mean;
+            };
+
+            std::vector<double> remaining (scored, 0.0);
+            double norm = 0.0;
+            int changes = 0, scoredBands = 0;
+
+            for (int k = 1; k < sections && scorable (k); ++k)
+            {
+                const auto change = static_cast<std::size_t> (k) * sectionLength;
+                const auto start = (change - half) / step;
+                const auto before = meanAhead (change);
+                const auto after = meanAhead (change + sectionLength);
+
+                scoredBands = 0;
+                for (std::size_t b = 0; b < bands; ++b)
+                {
+                    if (! inScoredRange (hz[b]))
+                        continue;
+                    const auto moved = before[b] - after[b];
+                    norm += moved * moved;
+                    ++scoredBands;
+
+                    for (std::size_t j = 0; j < scored; ++j)
+                        remaining[j] += (gain (start + j, b) - after[b]) * moved;
+                }
+                ++changes;
+            }
+
+            auto& times = shapeOnly ? result.shape : result.gains;
+            times.t50 = times.t90 = sectionTime;
+            bool found50 = false, found90 = false;
+
+            for (std::size_t j = 0; norm > 0.0 && j < scored; ++j)
+            {
+                const auto r = remaining[j] / norm;
+                const auto t = static_cast<double> (j * step) / sampleRate;
+                if (! found50 && r <= 0.5) { times.t50 = t; found50 = true; }
+                if (! found90 && r <= 0.1) { times.t90 = t; found90 = true; }
+            }
+
+            times.changeDb = changes > 0 && scoredBands > 0 ? std::sqrt (norm / (changes * scoredBands)) : 0.0;
+        }
+
+        // The sections taken here (two at least, each 1.1 s + H or longer) are longer than the
+        // second of blocks responsiveness() scores each change against, so it has a change to
+        // score in them too.
+        result.lead = responsiveness (parameters, sampleRate, sectionSeconds, sections).shape.t50 - result.shape.t50;
+        return result;
+    }
+
     std::vector<Figure> measureAll (bool quick)
     {
         std::vector<Figure> out;
@@ -1246,8 +1454,8 @@ namespace unfurl::measure
         const auto centres = bandCentres (rate);
         const auto target = targetBands (rate);
 
-        auto add = [&] (std::string id, std::string what, double value, std::string unit)
-        { out.push_back ({ std::move (id), std::move (what), value, std::move (unit) }); };
+        auto add = [&] (std::string id, std::string what, double value, std::string unit, int decimals = 2)
+        { out.push_back ({ std::move (id), std::move (what), value, std::move (unit), decimals }); };
 
         // 1. Reaching the target: long-term shape error, dry and processed, per source.
         {
@@ -2222,6 +2430,38 @@ namespace unfurl::measure
             }
         }
 
+        // 3a, as heard (heardResponsiveness()): the same switches, read from the EQ the music
+        //     actually gets (clicks on the input, the noise on the sidechain), so look-ahead and
+        //     each Quality's apply path count: Normal and High apply a frame's gains to that
+        //     frame, about half a frame ahead of when the analysis has heard it all; Low latency
+        //     computes Normal's gains and glides its filters to them after the frame. The lead
+        //     is how far ahead of the computed gains the music gets the balance (at t50).
+        {
+            struct Path { const char* name; const char* label; Quality quality; bool clean; };
+            const Path paths[] { { "lowlat", "Low latency", Quality::lowLatency, false },
+                                 { "normal", "Normal", Quality::normal, false },
+                                 { "normal.clean", "Normal, Clean", Quality::normal, true },
+                                 { "high", "High", Quality::high, false } };
+
+            for (const auto speed : { Speed::fast, Speed::medium })
+            for (const auto& path : paths)
+            {
+                auto p = defaults (path.quality);
+                p.speed = speed;
+                p.clean = path.clean;
+                const auto r = heardResponsiveness (p, rate, quick ? 4.0 : 6.0, quick ? 4 : 6, static_cast<std::size_t> (quick ? 512 : 256));
+
+                const std::string suffix = std::string (speed == Speed::fast ? ".fast." : ".medium.") + path.name;
+                const std::string label = std::string (speed == Speed::fast ? "Fast, " : "Medium, ") + path.label;
+                add ("respond.heard.t50.shape" + suffix, "Responsiveness as heard: seconds until the balance the music gets (level offset taken out) covers half of a change in balance (" + label + ")", r.shape.t50, "s", 3);
+                add ("respond.heard.t90.shape" + suffix, "Responsiveness as heard: seconds until the balance the music gets (level offset taken out) covers nine tenths of a change in balance (" + label + ")", r.shape.t90, "s", 3);
+                add ("respond.heard.t50" + suffix, "Responsiveness as heard: seconds until the EQ the music gets covers half of a change in balance (" + label + ")", r.gains.t50, "s", 3);
+                add ("respond.heard.t90" + suffix, "Responsiveness as heard: seconds until the EQ the music gets covers nine tenths of a change in balance (" + label + ")", r.gains.t90, "s", 3);
+                add ("respond.heard.change.shape" + suffix, "Responsiveness as heard: RMS change of the balance the music gets between the dark and bright sections (" + label + ")", r.shape.changeDb, "dB");
+                add ("respond.heard.lead" + suffix, "Responsiveness as heard: seconds the balance reaches the music ahead of the computed gains (their t50 less its t50; " + label + ")", r.lead, "s", 3);
+            }
+        }
+
         // 3b. The settings a new instance has (Steady, and Long-term with Full reach, Precise
         //     and Band fit): pumping once Long-term match has settled, and how long it takes
         //     to settle after a reset (as when the plug-in is prepared, which hosts usually do before an offline bounce).
@@ -2561,7 +2801,7 @@ namespace unfurl::measure
         std::ostringstream s;
         s << "| ID | Measure | Value | Unit |\n|---|---|---:|---|\n";
         for (const auto& f : figures)
-            s << "| `" << f.id << "` | " << f.what << " | " << std::fixed << std::setprecision (2) << f.value << " | " << f.unit << " |\n";
+            s << "| `" << f.id << "` | " << f.what << " | " << std::fixed << std::setprecision (f.decimals) << f.value << " | " << f.unit << " |\n";
         return s.str();
     }
 } // namespace unfurl::measure
