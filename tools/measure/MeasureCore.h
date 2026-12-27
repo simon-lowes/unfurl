@@ -106,6 +106,29 @@ namespace unfurl::measure
     /** RMS of a against b (a - b over b), in dB. */
     double residualDb (const Signal& a, const Signal& b, std::size_t skip = 0);
 
+    /** How fast the band gains follow a real change in balance (README.md here, respond.*): the
+        parameters' render of corpus::balanceSwitches() (the balance switching between dark and
+        bright every sectionSeconds, at the same level). After each change but the first, the
+        share of the way the gains still have to go, projected on the change itself (so
+        fluctuation, which goes either way, averages out):
+            r(t) = sum (g(t) - after) (before - after) / sum (before - after)^2
+        over the scored bands and every change, before and after being each band's mean gain over
+        the last second of the sections either side. */
+    struct ResponseTimes
+    {
+        double t50 = 0.0;      // seconds after a change until r falls to 0.5 (the section's length if never)
+        double t90 = 0.0;      // until r falls to 0.1
+        double changeDb = 0.0; // RMS over bands and changes of before - after
+    };
+
+    struct Responsiveness
+    {
+        ResponseTimes gains;   // the band gains as applied
+        ResponseTimes shape;   // the balance alone: each set of gains' mean over the scored bands taken out first
+    };
+
+    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections);
+
     /** One measured figure. */
     struct Figure
     {
@@ -166,5 +189,10 @@ namespace unfurl::measure
         Signal bumpedNoise (double rate, double seconds, float rms, unsigned seed = 7);
         /** Steady pink noise with a kick-like 60 Hz thump every half second. */
         Signal noiseAndKick (double rate, double seconds);
+        /** Pink noise whose balance changes every sectionSeconds: dark sections (a +4 dB shelf
+            below 250 Hz, -4 dB above 4 kHz) alternating with bright ones (the opposite),
+            starting dark, each at the same RMS (0.05) so only the balance changes, with a
+            10 ms crossfade at each change. */
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections);
     }
 } // namespace unfurl::measure

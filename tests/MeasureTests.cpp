@@ -8,6 +8,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -312,6 +313,36 @@ TEST_CASE ("Scorecard: a new instance's settings don't pump the top end once Lon
         const auto [lo, hi] = std::minmax_element (track.begin(), track.end());
         CHECK (*hi - *lo < (speed == unfurl::Speed::fast ? 1.0 : 0.5));
     }
+}
+
+TEST_CASE ("Scorecard: the balance follows a change at the Speed's pace; Steady level slows only the level offset", "[measure][scorecard][respond][steady]")
+{
+    // The balance switches between dark and bright every 8 s; the two changes are scored.
+    std::array<double, 2> balanceT90 {};
+
+    for (const auto speed : { unfurl::Speed::fast, unfurl::Speed::medium })
+    {
+        unfurl::ToneShaperParameters p;
+        p.speed = speed;
+        const auto plain = ms::responsiveness (p, rate, 8.0, 3);
+        p.steadyLevel = true;
+        const auto steady = ms::responsiveness (p, rate, 8.0, 3);
+
+        // The material really changes the balance, and the gains follow it at the Speed's pace.
+        CHECK (plain.shape.changeDb > 2.0);
+        CHECK (plain.shape.t50 < plain.shape.t90);
+        CHECK (plain.shape.t90 < (speed == unfurl::Speed::fast ? 0.4 : 1.4));
+
+        // Steady level holds the level offset still over seconds (its job), and leaves the
+        // balance's pace alone.
+        CHECK (steady.shape.t90 < 1.1 * plain.shape.t90 + 0.02);
+        CHECK (steady.gains.t90 > plain.gains.t90);
+
+        balanceT90[speed == unfurl::Speed::fast ? 0 : 1] = plain.shape.t90;
+    }
+
+    // Fast follows faster than Medium.
+    CHECK (balanceT90[0] < 0.5 * balanceT90[1]);
 }
 
 TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes nothing when off", "[measure][scorecard][longterm]")
