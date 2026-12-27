@@ -4,6 +4,9 @@
 #include <CompareCore.h>
 #include <MeasureCore.h>
 
+#include <unfurl/BandLayout.h>
+#include <unfurl/Fft.h>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -356,10 +359,43 @@ TEST_CASE ("Scorecard: the balance follows a change at the Speed's pace; Steady 
     CHECK (drums.shape.t90 < 0.4);
 }
 
+TEST_CASE ("The EQ as heard renders the sections responsiveness() does, rounded to whole blocks", "[measure][respond]")
+{
+    // responsiveness() reads the gains after every 256-sample block and rounds each section to
+    // whole blocks, so each change falls on a block's start. The as-heard probe must render the
+    // same sections, or its lead (responsiveness()'s t50 less its own) would compare different
+    // material. 224 blocks less 100 samples round to 224 blocks (57344 samples, 56 steps of
+    // 1024); cut down to whole blocks they would be 223, which no step of 1024 divides. So that
+    // section must give exactly what 224 whole blocks give, computed and as heard.
+    unfurl::ToneShaperParameters p;
+    p.speed = unfurl::Speed::fast;
+    const auto whole = 224.0 * 256.0 / rate;
+    const auto offBlock = (224.0 * 256.0 - 100.0) / rate;   // rounds to 224 blocks
+
+    const auto computed = ms::responsiveness (p, rate, whole, 2);
+    const auto computedOff = ms::responsiveness (p, rate, offBlock, 2);
+    const auto heard = ms::heardResponsiveness (p, rate, whole, 2, 1024);
+    const auto heardOff = ms::heardResponsiveness (p, rate, offBlock, 2, 1024);
+
+    const auto same = [] (const ms::ResponseTimes& a, const ms::ResponseTimes& b)
+    { return a.t50 == b.t50 && a.t90 == b.t90 && a.changeDb == b.changeDb; };
+    CHECK (same (computedOff.gains, computed.gains));
+    CHECK (same (computedOff.shape, computed.shape));
+    CHECK (same (heardOff.gains, heard.gains));
+    CHECK (same (heardOff.shape, heard.shape));
+    CHECK (heardOff.lead == heard.lead);
+
+    // The lead is the computed t50 on that material less the heard one, and there is a change.
+    CHECK (heard.lead == computed.shape.t50 - heard.shape.t50);
+    CHECK (heard.shape.changeDb > 1.0);
+}
+
 TEST_CASE ("The EQ as heard reads 0 dB where Unfurl changes nothing", "[measure]")
 {
     // At Amount 0 every gain is 0 dB, so every click must come out reading flat in every apply
-    // path: a check of the probe itself (the clicks kept apart, the window, the band reading).
+    // path: a check of the probe's band reading and alignment. Each click comes out as a lone,
+    // delayed sample here, so whether the clicks are kept apart and each window holds a whole
+    // response is checked where the EQ isn't flat (the next test).
     const auto key = ms::corpus::balanceSwitches (rate, 1.0, 2);
     const auto centres = ms::bandCentres (rate);
 
@@ -392,12 +428,109 @@ TEST_CASE ("The EQ as heard reads 0 dB where Unfurl changes nothing", "[measure]
     CHECK_THROWS_AS (ms::heardGains (coloured, rate, key, 4096), std::invalid_argument);
 }
 
+TEST_CASE ("The EQ as heard reads each click whole and alone where the EQ isn't flat", "[measure]")
+{
+    // Away from Amount 0 a click comes out spread (in High's standard path up to H - 1 samples
+    // either side of it, against a read window of H either side), so the grid's reading could
+    // catch a neighbour's response (2H away in the same render) or cut off part of its own. So
+    // the same click is rendered alone, and must read as the grid reads it through the same
+    // window (no neighbour reaches it), and that window zero-padded to four times the length
+    // must read as a window four times as long (nothing of its own lies outside it), each all
+    // but exactly. The long window then reads within 0.005 dB of the grid: only its finer
+    // reading of the bands differs. At Amount 50%, where respond.heard.* is measured, and 100%,
+    // Fast, in every path measured, away from a change in balance and while the EQ follows one.
+    const auto key = ms::corpus::balanceSwitches (rate, 1.0, 2);   // dark, then bright from 1 s
+    const auto centres = ms::bandCentres (rate);
+    const auto half = unfurl::ToneShaper::fftSizeFor (unfurl::Quality::high, rate);   // H
+    REQUIRE (half == 4096);
+
+    // The grid's window (2H points) and one four times as long.
+    unfurl::BandLayout gridLayout, longLayout;
+    gridLayout.prepare (rate, 2 * half, {});
+    longLayout.prepare (rate, 8 * half, {});
+    unfurl::Fft gridFft (2 * half), longFft (8 * half);
+
+    // Band gains (dB) of out through a window centred on tau, read as heardGains() reads its
+    // window, with only the samples within keep of tau (the rest zero).
+    const auto read = [&] (const unfurl::BandLayout& layout, unfurl::Fft& fft, const ms::Signal& out, std::size_t tau, std::size_t keep)
+    {
+        const auto size = fft.size();
+        const auto w = size / 2;
+        std::vector<float> frame (size, 0.0f), spectrum (size + 2), powers (size / 2 + 1, 1.0f);
+        std::vector<float> flat (layout.numBands()), densities (layout.numBands());
+        std::copy (out.begin() + static_cast<std::ptrdiff_t> (tau - keep), out.begin() + static_cast<std::ptrdiff_t> (tau + keep),
+                   frame.begin() + static_cast<std::ptrdiff_t> (w - keep));
+        layout.binPowersToBandDensities (powers.data(), flat.data());
+        fft.forward (frame.data(), spectrum.data());
+        for (std::size_t k = 0; k < powers.size(); ++k)
+            powers[k] = spectrum[2 * k] * spectrum[2 * k] + spectrum[2 * k + 1] * spectrum[2 * k + 1];
+        layout.binPowersToBandDensities (powers.data(), densities.data());
+
+        std::vector<double> gains (densities.size());
+        for (std::size_t b = 0; b < gains.size(); ++b)
+            gains[b] = 10.0 * std::log10 (std::max (static_cast<double> (densities[b]), 1.0e-30) / static_cast<double> (flat[b]));
+        return gains;
+    };
+
+    const ms::Channels keyChannels { key };
+
+    struct Path { unfurl::Quality quality; bool clean; };
+    for (const auto amount : { 0.5f, 1.0f })
+    for (const auto path : { Path { unfurl::Quality::lowLatency, false }, Path { unfurl::Quality::normal, false },
+                             Path { unfurl::Quality::high, false }, Path { unfurl::Quality::normal, true } })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = path.quality;
+        p.clean = path.clean;
+        p.speed = unfurl::Speed::fast;
+        p.amount = amount;
+
+        // A click every H samples from H, so one every 2H in each of the two renders.
+        const auto heard = ms::heardGains (p, rate, key, half);
+        REQUIRE (heard.size() == 22);
+
+        auto keyed = p;
+        keyed.sidechain = true;
+
+        // Grid point m is the click at (m + 1) H (its long window inside the key): two away from
+        // the change at 1 s (0.68 s into the dark section, and 0.62 s after the change), one
+        // 61 ms ahead of it (look-ahead) and three while the EQ follows it (24, 109, 195 ms).
+        for (const std::size_t m : { 7u, 10u, 11u, 12u, 13u, 18u })
+        {
+            const auto tau = (m + 1) * half;
+            ms::Signal click (key.size(), 0.0f);
+            click[tau] = 1.0f;
+            const auto out = ms::render ({ click }, rate, keyed, 256, true, {}, {}, &keyChannels)[0];
+
+            const auto alone = read (gridLayout, gridFft, out, tau, half);
+            const auto padded = read (longLayout, longFft, out, tau, half);
+            const auto longer = read (longLayout, longFft, out, tau, 4 * half);
+
+            double lowest = 1.0e9, highest = -1.0e9;
+            for (std::size_t b = 0; b < centres.size(); ++b)
+            {
+                if (centres[b] < 40.0f || centres[b] > 16000.0f)
+                    continue;
+                CHECK_THAT (heard[m][b], WithinAbs (alone[b], 1.0e-4));
+                CHECK_THAT (padded[b], WithinAbs (longer[b], 1.0e-4));
+                CHECK_THAT (heard[m][b], WithinAbs (longer[b], 0.005));
+                lowest = std::min (lowest, longer[b]);
+                highest = std::max (highest, longer[b]);
+            }
+
+            // The EQ there really isn't flat, so there is something to catch or cut off.
+            CHECK (highest - lowest > 1.0);
+        }
+    }
+}
+
 TEST_CASE ("Scorecard: as heard, Normal's look-ahead brings the balance to the music before Low latency does, from the same gains", "[measure][scorecard][respond]")
 {
     // Low latency runs Normal's analysis on the side and computes exactly its gains; Normal
     // applies each frame's gains to that frame, about half a frame ahead of when the analysis
-    // has heard it all, while Low latency's filters glide to them after the frame. Fast, the
-    // balance switching every 4 s (a multiple of 512 samples), a click every 512 samples.
+    // has heard it all, while Low latency applies them through its filters (fitted to them at
+    // the band centres), which glide to them after the frame. Fast, the balance switching every
+    // 4 s (a multiple of 512 samples), a click every 512 samples.
     unfurl::ToneShaperParameters lowLatency;
     lowLatency.quality = unfurl::Quality::lowLatency;
     lowLatency.speed = unfurl::Speed::fast;
@@ -429,8 +562,12 @@ TEST_CASE ("Scorecard: as heard, Normal's look-ahead brings the balance to the m
     constexpr double fullRunGap = 0.032;
     CHECK (heardLowLatency.shape.t50 - heardNormal.shape.t50 >= std::max (0.01, 0.5 * fullRunGap));
 
-    // Normal's EQ is ahead of its computed gains, Low latency's behind them.
-    CHECK (heardNormal.lead > heardLowLatency.lead);
+    // Normal's EQ reaches the music ahead of its computed gains (look-ahead: +0.021 s here, two
+    // 512-sample steps), Low latency's after them (its filters glide after the frame: -0.011 s
+    // here). Their signs, not their difference: with the computed gains identical, the two
+    // leads differ by exactly the gap checked above.
+    CHECK (heardNormal.lead >= 0.01);
+    CHECK (heardLowLatency.lead < 0.0);
 }
 
 TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes nothing when off", "[measure][scorecard][longterm]")

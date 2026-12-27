@@ -166,7 +166,7 @@ namespace unfurl::measure
         after are each band's mean over the grid points from 1.1 s to 0.1 s ahead of the change
         and of the next one, and r runs until 0.1 s ahead of the next change: as heard, the EQ
         can start to move up to a frame before a change. The section's length and H must be
-        multiples of step (std::invalid_argument otherwise). */
+        multiples of step (std::invalid_argument otherwise, before anything is rendered). */
     struct HeardResponsiveness
     {
         ResponseTimes gains;   // the EQ applied to the music

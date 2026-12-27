@@ -1309,12 +1309,14 @@ namespace unfurl::measure
         const auto blocksPerSection = static_cast<std::size_t> (std::llround (std::max (0.0, sectionSeconds * sampleRate / blockSize)));
         const auto sectionLength = blocksPerSection * blockSize;   // samples
         const auto sectionTime = static_cast<double> (sectionLength) / sampleRate;
+        const auto half = ToneShaper::fftSizeFor (Quality::high, sampleRate);
+
+        // Checked before anything is rendered.
+        if (step == 0 || sectionLength == 0 || sectionLength % step != 0 || half % step != 0)
+            throw std::invalid_argument ("heardResponsiveness: the section's length must be a multiple of the step (once rounded to whole "
+                                         "256-sample blocks, as responsiveness() rounds it), and High's FFT size a multiple of the step");
 
         const auto key = corpus::balanceSwitches (sampleRate, sectionTime, sections);
-        const auto half = ToneShaper::fftSizeFor (Quality::high, sampleRate);
-        if (step == 0 || sectionLength % step != 0 || half % step != 0)
-            throw std::invalid_argument ("heardResponsiveness: the section's length and High's FFT size must be multiples of the step");
-
         const auto heard = heardGains (parameters, sampleRate, key, step);
         const auto hz = bandCentres (sampleRate);
         const auto bands = hz.size();
