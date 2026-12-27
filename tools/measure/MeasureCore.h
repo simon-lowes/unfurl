@@ -127,7 +127,10 @@ namespace unfurl::measure
         ResponseTimes shape;   // the balance alone: each set of gains' mean over the scored bands taken out first
     };
 
-    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections);
+    /** drums: the synthetic drums switch balance instead of pink noise, so responsiveness is
+        scored on the material movement (row 3) is measured on. */
+    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
+                                   bool drums = false);
 
     /** One measured figure. */
     struct Figure
@@ -189,10 +192,10 @@ namespace unfurl::measure
         Signal bumpedNoise (double rate, double seconds, float rms, unsigned seed = 7);
         /** Steady pink noise with a kick-like 60 Hz thump every half second. */
         Signal noiseAndKick (double rate, double seconds);
-        /** Pink noise whose balance changes every sectionSeconds: dark sections (a +4 dB shelf
-            below 250 Hz, -4 dB above 4 kHz) alternating with bright ones (the opposite),
-            starting dark, each at the same RMS (0.05) so only the balance changes, with a
-            10 ms crossfade at each change. */
-        Signal balanceSwitches (double rate, double sectionSeconds, int sections);
+        /** Pink noise (or, with drums, the synthetic drums) whose balance changes every
+            sectionSeconds: dark sections (a +4 dB shelf below 250 Hz, -4 dB above 4 kHz)
+            alternating with bright ones (the opposite), starting dark, each at the same RMS
+            (0.05) so only the balance changes, with a 10 ms crossfade at each change. */
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums = false);
     }
 } // namespace unfurl::measure

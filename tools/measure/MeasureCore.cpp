@@ -860,11 +860,12 @@ namespace unfurl::measure
             return s;
         }
 
-        Signal balanceSwitches (double rate, double sectionSeconds, int sections)
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums)
         {
             const auto sectionLength = static_cast<std::size_t> (rate * sectionSeconds);
             const auto length = sectionLength * static_cast<std::size_t> (std::max (sections, 1));
-            const auto noise = testing::pinkNoise (length, 13);
+            auto noise = drums ? corpus::drums (rate, static_cast<double> (length) / rate) : testing::pinkNoise (length, 13);
+            noise.resize (length, 0.0f);
 
             // The same noise through two opposite tilts, each set to the same RMS, so switching
             // between them changes the balance and nothing else.
@@ -1115,9 +1116,9 @@ namespace unfurl::measure
         return written;
     }
 
-    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections)
+    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections, bool drums)
     {
-        const auto material = corpus::balanceSwitches (sampleRate, sectionSeconds, sections);
+        const auto material = corpus::balanceSwitches (sampleRate, sectionSeconds, sections, drums);
 
         std::vector<std::vector<float>> history;
         std::vector<float> hz;
@@ -2039,7 +2040,7 @@ namespace unfurl::measure
         //     each set of gains' mean out first, so only the balance counts, not the level offset
         //     (which Steady level moves slowly on purpose).
         {
-            struct Case { std::string suffix; std::string label; ToneShaperParameters p; bool longTerm; };
+            struct Case { std::string suffix; std::string label; ToneShaperParameters p; bool longTerm; bool drums = false; };
             std::vector<Case> cases;
             for (const auto speed : { Speed::fast, Speed::medium, Speed::slow })
             {
@@ -2061,12 +2062,30 @@ namespace unfurl::measure
                 }
             }
 
+            // The same on the synthetic drums, the material gain movement is measured on (row 3):
+            // a follower that slows down on busy material would look quick on noise alone.
+            for (const auto speed : { Speed::fast, Speed::medium })
+            {
+                const std::string name = speed == Speed::fast ? "fast" : "medium";
+                const std::string label = speed == Speed::fast ? "Fast" : "Medium";
+                auto steady = defaults();
+                steady.speed = speed;
+                steady.steadyLevel = true;
+                cases.push_back ({ ".drums." + name + ".steady", label + ", Steady level, drums", steady, false, true });
+
+                auto fresh = newInstance (0.5f);
+                fresh.speed = speed;
+                cases.push_back ({ ".drums." + name + ".newinstance", label + ", a new instance's settings, drums", fresh, true, true });
+            }
+
             for (const auto& c : cases)
             {
                 // Long enough for the slowest case to settle before the next change: Slow's
-                // release is 2.7 s; Long-term match averages over 6 s.
+                // release is 2.7 s; Long-term match averages over 6 s. The drums fluctuate far
+                // more than noise, so they get twice as many changes to average over.
                 const auto sectionSeconds = c.longTerm ? (quick ? 16.0 : 24.0) : (quick ? 8.0 : 12.0);
-                const auto r = responsiveness (c.p, rate, sectionSeconds, quick ? 4 : 6);
+                const auto sections = (quick ? 4 : 6) * (c.drums ? 2 : 1);
+                const auto r = responsiveness (c.p, rate, sectionSeconds, sections, c.drums);
 
                 for (const auto shapeOnly : { false, true })
                 {
