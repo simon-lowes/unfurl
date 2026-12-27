@@ -200,8 +200,9 @@ and -53.3 (High) there, and Steady doesn't help (-57.8 with Clean and Steady alo
 the level offset. Removing it means applying a frame's gains only after the frame has heard the
 click, which costs responsiveness (Low latency computes exactly Normal's gains and applies them
 through its filters after the frame, and, as heard, lands half of a change 0.032 s after Normal
-at Fast: row 21's yardstick for such an option) and would change the sound, so it could only
-arrive as an option; at -56 dB under a click it is unlikely to be heard, so it isn't next.
+at Fast, 0.021 s of it Normal's look-ahead and 0.011 s its filters' glide: row 21's yardstick
+for such an option) and would change the sound, so it could only arrive as an option; at -56 dB
+under a click it is unlikely to be heard, so it isn't next.
 
 Row 2 is now scored at a new instance's settings once Long-term match has settled: Medium 0.40,
 Fast 0.73 dB p-p, both within target. The 0.75 the 20 s render reads is the long-term trim

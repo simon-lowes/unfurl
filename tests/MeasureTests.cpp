@@ -413,6 +413,7 @@ TEST_CASE ("The EQ as heard refuses sections that leave no change to score", "[m
         return s;
     };
     const auto steps55 = seconds (55 * 1024), steps56 = seconds (56 * 1024);
+    const auto blocks222 = seconds (222 * 256), blocks223 = seconds (223 * 256);
     const auto noChange = MessageMatches (StartsWith ("heardResponsiveness: these sections leave no change to score"));
 
     // One section: no change at all.
@@ -426,6 +427,14 @@ TEST_CASE ("The EQ as heard refuses sections that leave no change to score", "[m
     const auto heard = ms::heardResponsiveness (p, rate, steps56, 2, 1024);
     CHECK (heard.shape.changeDb > 1.0);
     CHECK (ms::responsiveness (p, rate, steps56, 2).shape.changeDb > 1.0);
+
+    // In steps of 256, as in the full run: 223 blocks (57088 samples), the shortest the probe
+    // takes at any step, against 222 (56832), short of 56896 at any step. The same holds there:
+    // responsiveness() has a change to score in them too.
+    CHECK_THROWS_MATCHES (ms::heardResponsiveness (p, rate, blocks222, 2, 256), std::invalid_argument, noChange);
+    const auto shortest = ms::heardResponsiveness (p, rate, blocks223, 2, 256);
+    CHECK (shortest.shape.changeDb > 1.0);
+    CHECK (ms::responsiveness (p, rate, blocks223, 2).shape.changeDb > 1.0);
 }
 
 TEST_CASE ("The EQ as heard refuses a step that puts changes or clicks off its grid", "[measure][respond]")
