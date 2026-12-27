@@ -21,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -397,7 +398,9 @@ TEST_CASE ("The Gain line probe hears what the engine applies, and the drawn lin
 
     // The defaults: the frame held lifts the two lowest bands (nothing in the key below 93.75
     // Hz). Above 300 Hz the line drawn now is within 0.02 dB of what is heard; up to 300 Hz it
-    // is nearer it than the straight lines were (RMS), and its largest difference is no larger.
+    // is nearer it than the straight lines were (RMS), and its largest difference is smaller
+    // (the line's at band 0's centre, where both lines draw the band's own value; the straight
+    // lines' between the two lowest centres).
     unfurl::ToneShaperParameters plain;
     plain.sidechain = true;
     const auto normal = ms::gainLineAgainstHeard (plain, tones, 8.0);
@@ -408,7 +411,7 @@ TEST_CASE ("The Gain line probe hears what the engine applies, and the drawn lin
     CHECK (worst (normal, 300.0, true) < 0.02);
     CHECK (worst (normal, 0.0, true) < 0.5);
     CHECK (rmsUpTo300 (normal, true) < rmsUpTo300 (normal, false));
-    CHECK (worst (normal, 0.0, true) <= worst (normal, 0.0, false) + 1.0e-4);   // the largest at band 0's centre, the same for both
+    CHECK (worst (normal, 0.0, true) < worst (normal, 0.0, false));
 
     // Clean on the same frame (Clean changes how the gains are applied, not the analysis): its
     // shorter filter smooths the bins' gains further, so a tone hears the lowest bands further
@@ -438,6 +441,73 @@ TEST_CASE ("The Gain line probe hears what the engine applies, and the drawn lin
     CHECK (worst (clean, 0.0, true) > 2.0);
     CHECK (worst (clean, 300.0, true) < 0.3);
     CHECK (rmsUpTo300 (clean, true) < rmsUpTo300 (clean, false));
+}
+
+TEST_CASE ("The Gain line probe hears each tone as it is heard alone, whatever plays either side", "[measure][gainline]")
+{
+    // A steep frame held (Long-term match with Full reach lifts the key's empty bottom bands,
+    // more than 10 dB from one band to the next) and tones 3 Hz apart where the bands are only
+    // a few bins apart, as the scorecard plays them. A frame spreads each sample over the
+    // whole frame (Clean's filter over a quarter of it either side), so a fit running to the
+    // end of a tone's turn would hear this tone's end and the next one's onset: each tone in
+    // the run is heard as the same tone played alone for 2 s, with Clean and in Normal, and so
+    // in turns of 0.19 s, which leave just over the shortest stretch clear (0.1 s).
+    for (const auto clean : { true, false })
+    {
+        unfurl::ToneShaperParameters p;
+        p.steadyLevel = true;
+        p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+        p.clean = clean;
+        p.sidechain = true;
+
+        const std::vector<double> run { 75.0, 78.0, 81.0, 84.0, 87.0 };
+        const auto inRun = ms::gainLineAgainstHeard (p, run);
+        const auto inShortTurns = ms::gainLineAgainstHeard (p, run, 20.0, 0.19);
+        REQUIRE (inRun.tones.size() == run.size());
+        REQUIRE (inShortTurns.tones.size() == run.size());
+        INFO ((clean ? "Clean" : "Normal") << ": largest step " << inRun.largestStepDb << " dB");
+        CHECK (inRun.largestStepDb > 10.0);
+
+        for (const auto i : { std::size_t { 2 }, std::size_t { 3 } })
+        {
+            const auto alone = ms::gainLineAgainstHeard (p, { run[i] }, 20.0, 2.0);
+            REQUIRE (alone.tones.size() == 1);
+            INFO (run[i] << " Hz: heard alone " << alone.tones[0].heardDb << " dB, in the run " << inRun.tones[i].heardDb
+                         << ", in 0.19 s turns " << inShortTurns.tones[i].heardDb << "; drawn " << alone.tones[0].drawnDb);
+            CHECK_THAT (inRun.tones[i].drawnDb, WithinAbs (alone.tones[0].drawnDb, 0.001));   // the same frame, held
+            CHECK_THAT (inRun.tones[i].heardDb, WithinAbs (alone.tones[0].heardDb, 0.01));
+            CHECK_THAT (inShortTurns.tones[i].heardDb, WithinAbs (alone.tones[0].heardDb, 0.01));
+        }
+    }
+
+    // Turns too short to leave 0.1 s clear of both neighbours' frames (2 x 2048 + 4800 samples
+    // in Normal at 48 kHz, 2 x 4096 + 4800 in High), and times that aren't finite, are refused
+    // before anything renders.
+    unfurl::ToneShaperParameters p;
+    p.sidechain = true;
+    const std::vector<double> one { 100.0 };
+    const auto refused = MessageMatches (StartsWith ("gainLineAgainstHeard() needs finite times"));
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, 0.0, 0.18), std::invalid_argument, refused);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, 0.0, 0.0), std::invalid_argument, refused);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, 0.0, std::numeric_limits<double>::infinity()), std::invalid_argument, refused);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument, refused);
+    CHECK_NOTHROW (ms::gainLineAgainstHeard (p, one, 0.0, 0.19));
+
+    auto high = p;
+    high.quality = unfurl::Quality::high;
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (high, one, 0.0, 0.27), std::invalid_argument, refused);
+    CHECK_NOTHROW (ms::gainLineAgainstHeard (high, one, 0.0, 0.28));
+
+    // Without the key the gains would follow the tones, and Low latency's filters ring on after
+    // a tone with no bound on how long: both refused, whatever the turn.
+    auto noKey = p;
+    noKey.sidechain = false;
+    auto lowLatency = p;
+    lowLatency.quality = unfurl::Quality::lowLatency;
+    const auto unsupported = MessageMatches (StartsWith ("gainLineAgainstHeard() needs the sidechain on and Normal or High"));
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (noKey, one), std::invalid_argument, unsupported);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (lowLatency, one), std::invalid_argument, unsupported);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (lowLatency, one, 0.0, 2.0), std::invalid_argument, unsupported);
 }
 
 TEST_CASE ("Scorecard: Steady level stops a kick pumping the top end, and changes nothing when off", "[measure][scorecard][steady]")

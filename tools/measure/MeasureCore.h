@@ -228,13 +228,23 @@ namespace unfurl::measure
     /** The display's Gain line against what a steady tone hears (display.gainline.*). The
         engine analyses a key with lines every 93.75 Hz (period 512 samples, the hop of Normal's
         2048-point frames at 48 kHz, so every analysis frame is the same and the band gains
-        settle and hold) while the audio is a tone at each frequency in turn, 0.4 s each after
-        settleSeconds; the output's component at the tone's frequency (a least-squares fit over
-        the last 0.25 s of its turn, latency removed) against the tone gives the gain heard.
-        Against it: the line the display draws from the band gains averaged over the same
-        blocks (BandLayout::interpolate(), the engine's band-to-bin rule), and the straight
-        lines on the log-frequency axis between band centres that earlier betas drew. Needs
-        parameters.sidechain on and 48 kHz. */
+        settle and hold) while the audio is a tone at each frequency in turn, turnSeconds each
+        after settleSeconds; the output's component at the tone's frequency (a least-squares fit,
+        latency removed) against the tone gives the gain heard. The fit covers the last 0.25 s
+        of the turn that no frame carrying another tone reaches: with the latency taken out, an
+        output sample comes from frames reaching at most the latency (the FFT size) either side
+        of it (a Normal or High frame spreads each sample over the whole frame, Clean's filter
+        over a quarter of it either side), so the fit ends that far before the turn does, clear
+        of the next tone's onset and this one's end, and starts no sooner than that far after it
+        began (shorter than 0.25 s only if the turn leaves less between). Against it: the line
+        the display draws from the band gains averaged over the blocks that made the gains
+        applied there (BandLayout::interpolate(), the engine's band-to-bin rule), and the
+        straight lines on the log-frequency axis between band centres that earlier betas drew.
+        Renders at 48 kHz. Needs parameters.sidechain on (the gains would follow the tones
+        without the key) and Normal or High, with or without Clean (Low latency's filters ring
+        on after a tone for as long as their responses last, so no part of a turn is surely
+        clear of the tone before), and a turn that leaves at least 0.1 s between;
+        std::invalid_argument otherwise. */
     struct GainLineTone
     {
         double hz = 0.0, heardDb = 0.0, drawnDb = 0.0, beforeDb = 0.0;
@@ -246,7 +256,7 @@ namespace unfurl::measure
         double largestStepDb = 0.0;        // the largest difference between neighbouring bands in it
     };
     GainLine gainLineAgainstHeard (const ToneShaperParameters& parameters, const std::vector<double>& toneHz,
-                                   double settleSeconds = 20.0);
+                                   double settleSeconds = 20.0, double turnSeconds = 0.4);
 
     /** The tones gainLineAgainstHeard() plays for the scorecard: every 3 Hz from 21 to 399 Hz,
         where the band centres are only a few of Normal's bins apart, then a sixth of an octave

@@ -1102,13 +1102,28 @@ namespace unfurl::measure
         return hz;
     }
 
-    GainLine gainLineAgainstHeard (const ToneShaperParameters& parameters, const std::vector<double>& toneHz, double settleSeconds)
+    GainLine gainLineAgainstHeard (const ToneShaperParameters& parameters, const std::vector<double>& toneHz, double settleSeconds,
+                                   double turnSeconds)
     {
         constexpr double rate = 48000.0;
         constexpr std::size_t period = 512;     // Normal's hop at 48 kHz (2048-point frames)
-        constexpr double turnSeconds = 0.4, fitSeconds = 0.25;
+        constexpr double fitSeconds = 0.25, shortestFitSeconds = 0.1;
         constexpr double toneAmplitude = 0.1;
         constexpr int blockSize = 256;
+
+        // The frames that make an output sample (latency removed) reach at most the latency, the
+        // FFT size, either side of it: each tone is read only where no frame carrying another
+        // tone, or this one's onset or end, reaches. Low latency's filters have no such bound
+        // (they ring on after a tone for as long as their responses last), and without the key
+        // the gains would follow the tones rather than hold.
+        if (! parameters.sidechain || parameters.quality == Quality::lowLatency)
+            throw std::invalid_argument ("gainLineAgainstHeard() needs the sidechain on and Normal or High");
+
+        const auto latency = static_cast<std::size_t> (std::max (0, ToneShaper::latencyFor (parameters.quality, rate)));
+        const auto shortest = static_cast<std::size_t> (shortestFitSeconds * rate);
+        if (! std::isfinite (settleSeconds) || ! std::isfinite (turnSeconds) || turnSeconds <= 0.0
+            || static_cast<std::size_t> (turnSeconds * rate) < 2 * latency + shortest)
+            throw std::invalid_argument ("gainLineAgainstHeard() needs finite times and turns that leave 0.1 s clear of the tones either side");
 
         const auto settle = static_cast<std::size_t> (std::max (0.0, settleSeconds) * rate);
         const auto turn = static_cast<std::size_t> (turnSeconds * rate);
@@ -1150,8 +1165,6 @@ namespace unfurl::measure
             gains.push_back (core.bandGainsDb());
         }, {}, &key)[0];
 
-        // The gains applied to output sample n (latency removed) were made by raw time n + latency.
-        const auto latency = static_cast<std::size_t> (std::max (0, ToneShaper::latencyFor (parameters.quality, rate)));
         const auto bands = layout.numBands();
         GainLine result;
         result.bandGainsDb.assign (bands, 0.0);
@@ -1174,7 +1187,16 @@ namespace unfurl::measure
         for (std::size_t t = 0; t < toneHz.size(); ++t)
         {
             const auto hz = toneHz[t];
-            const auto from = settle + (t + 1) * turn - fit, to = settle + (t + 1) * turn;
+
+            // The last 0.25 s of the turn clear of the tones either side, in the music's time:
+            // ending the latency before the turn does (a Normal or High frame spreads each
+            // sample over the whole frame, Clean's filter a quarter of it either side, so a
+            // fit up to the turn's end would hear the next tone's onset and this one's end)
+            // and starting no sooner than the latency after it began. The turn leaves at least
+            // 0.1 s between (checked above).
+            const auto start = settle + t * turn;
+            const auto to = start + turn - latency;
+            const auto from = std::max (start + latency, to > fit ? to - fit : std::size_t { 0 });
 
             // The tone's component: least squares on cos and sin over the window.
             double cc = 0.0, ss = 0.0, cs = 0.0, yc = 0.0, ys = 0.0;
@@ -1191,7 +1213,10 @@ namespace unfurl::measure
             const auto det = cc * ss - cs * cs;
             const auto a = (yc * ss - ys * cs) / det, b = (ys * cc - yc * cs) / det;
 
-            // The band gains over the same stretch: the blocks ending in it, raw time.
+            // The band gains over the same stretch: the gains applied to output sample n (latency
+            // removed) were made by raw time n + latency, so the blocks ending in the stretch
+            // moved on by the latency. For the last tone that is still within the key (the render
+            // adds the latency's worth of silence after it, which the analysis would hear).
             std::vector<float> mean (bands, 0.0f);
             std::size_t count = 0;
             for (std::size_t k = 0; k < gains.size(); ++k)

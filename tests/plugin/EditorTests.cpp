@@ -1269,8 +1269,8 @@ TEST_CASE ("The Gain and Squash lines follow the engine's band-to-bin rule betwe
 
     // The same gains at 22.05 kHz, where the bands stop at 0.98 of Nyquist (10.8 kHz): the lines
     // end at Nyquist, held flat from the last centre as the engine holds its bins, with nothing
-    // drawn above it (they used to run on to 20 kHz). A frame that doesn't say its rate draws
-    // to the axis's end.
+    // drawn above it (earlier betas ended them at the last centre). A frame that doesn't say its
+    // rate draws to the axis's end.
     unfurl::BandLayout low;
     low.prepare (22050.0, 1024, {});
     const auto lowBusy = frameWith (low, [] (std::size_t b) { return 14.0f * std::sin (1.3f * static_cast<float> (b)) + (b % 5 == 0 ? 4.0f : 0.0f); },
