@@ -353,14 +353,68 @@ TEST_CASE ("Scorecard: the balance follows a change at the Speed's pace; Steady 
     CHECK (balanceT90[0] < 0.5 * balanceT90[1]);
 
     // The same on the synthetic drums (the changes spread through the bar, the beat's own
-    // movement taken out), at Fast with Steady level: five changes, 6 s apart.
+    // movement taken out), at Fast with Steady level: five changes, about 6.2 s apart (6 s and
+    // a fifth of the drums' one-second bar: 1163 blocks). With sections a quarter and a half
+    // second longer the changes fall elsewhere in the bar, and the times must not move with
+    // them: scored as before d53ee82, with the gains' ripple with the beat counted as landing,
+    // t90 ran from 0.08 to 0.54 s over these three lengths.
     unfurl::ToneShaperParameters p;
     p.speed = unfurl::Speed::fast;
     p.steadyLevel = true;
-    const auto drums = ms::responsiveness (p, rate, 6.0, 6, true);
-    CHECK (drums.shape.changeDb > 1.0);
-    CHECK (drums.shape.t50 > 0.03);
-    CHECK (drums.shape.t90 < 0.4);
+    std::vector<double> drumsT90;
+    for (const auto seconds : { 6.0, 6.25, 6.5 })
+    {
+        INFO ("sections of " << seconds << " s");
+        const auto drums = ms::responsiveness (p, rate, seconds, 6, true);
+        CHECK (drums.shape.changeDb > 1.0);
+        CHECK (drums.shape.t50 > 0.03);
+        CHECK (drums.shape.t90 > 0.15);
+        CHECK (drums.shape.t90 < 0.4);
+        drumsT90.push_back (drums.shape.t90);
+    }
+    const auto [fastest, slowest] = std::minmax_element (drumsT90.begin(), drumsT90.end());
+    CHECK (*slowest - *fastest < 0.06);
+}
+
+TEST_CASE ("Responsiveness on the drums: the median over drum phases, t90 read off r smoothed", "[measure][respond]")
+{
+    // balanceSwitches() can start the drums later in their pattern; at no offset it is the plain
+    // call, and noise ignores the offset.
+    const auto plain = ms::corpus::balanceSwitches (rate, 2.0, 2, true);
+    CHECK (ms::corpus::balanceSwitches (rate, 2.0, 2, true, 0.0) == plain);
+    CHECK (ms::corpus::balanceSwitches (rate, 2.0, 2, false, 0.4) == ms::corpus::balanceSwitches (rate, 2.0, 2));
+    const auto later = ms::corpus::balanceSwitches (rate, 2.0, 2, true, 0.4);
+    REQUIRE (later.size() == plain.size());
+    CHECK (later != plain);
+
+    unfurl::ToneShaperParameters p;
+    p.speed = unfurl::Speed::fast;
+    p.steadyLevel = true;
+    const auto one = ms::responsiveness (p, rate, 6.0, 6, true);
+
+    // Smoothing moves t90 only, and not far here, where r falls steeply through 0.1.
+    const auto smoothed = ms::responsiveness (p, rate, 6.0, 6, true, 1, 0.5);
+    for (const auto shapeOnly : { false, true })
+    {
+        const auto& a = shapeOnly ? one.shape : one.gains;
+        const auto& b = shapeOnly ? smoothed.shape : smoothed.gains;
+        CHECK (b.t50 == a.t50);
+        CHECK (b.changeDb == a.changeDb);
+        CHECK (std::abs (b.t90 - a.t90) < 0.15);
+    }
+
+    // The median over three drum phases is still the Speed's pace.
+    const auto three = ms::responsiveness (p, rate, 6.0, 6, true, 3);
+    CHECK (three.shape.changeDb > 1.0);
+    CHECK (three.shape.t50 > 0.03);
+    CHECK (three.shape.t90 > 0.15);
+    CHECK (three.shape.t90 < 0.4);
+
+    // On noise there is no beat to move: drumPhases changes nothing.
+    const auto noise = ms::responsiveness (p, rate, 4.0, 3);
+    const auto noisePhases = ms::responsiveness (p, rate, 4.0, 3, false, 3);
+    CHECK (noisePhases.shape.t90 == noise.shape.t90);
+    CHECK (noisePhases.gains.t50 == noise.gains.t50);
 }
 
 TEST_CASE ("The EQ as heard renders the sections responsiveness() does, rounded to whole blocks", "[measure][respond]")
