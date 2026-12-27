@@ -140,6 +140,44 @@ namespace unfurl::measure
     Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
                                    bool drums = false);
 
+    /** The EQ as heard (README.md here, respond.heard.*): what the music actually gets, read from
+        the output rather than from the gains the analysis computes. The key goes to the
+        sidechain (the parameters' sidechain is turned on), so the analysis hears only the key
+        (row 18), and unit clicks go to the input: with Colour off, auto-gain and Delta off and
+        Mix at 100% (std::invalid_argument otherwise) the audio path is linear for given gains,
+        so each click comes out as the impulse response of exactly the EQ applied at that
+        moment, look-ahead, apply path and the filters' glide included.
+
+        The clicks sit on a grid, tau_m = H + m * step while tau_m + H <= the key's length, H
+        being High's FFT size at the rate (4096 at 48 kHz). Each render carries one click every
+        2H samples (2H / step renders in all; step must divide 2H), so every response is read
+        on its own (the spectral paths' reach at most H either side; Low latency's filters ring
+        down long before): the output from tau_m - H to tau_m + H (latency taken out, so the
+        index is the music's time) through a 2H-point FFT, its bin powers read as the analysis
+        reads a band (BandLayout::binPowersToBandDensities()), against a flat response. Returns
+        the band gains in dB (the engine's 32 bands) at every grid point. */
+    std::vector<std::vector<float>> heardGains (const ToneShaperParameters& parameters, double sampleRate, const Signal& key,
+                                                std::size_t step);
+
+    /** responsiveness() for the EQ as heard: heardGains() with corpus::balanceSwitches() (pink
+        noise) as the key, in the sections responsiveness() renders (rounded to whole 256-sample
+        blocks), projected as responsiveness() projects the computed gains, with t counted from
+        each change to the grid point (the section's length if r never gets there). Before and
+        after are each band's mean over the grid points from 1.1 s to 0.1 s ahead of the change
+        and of the next one, and r runs until 0.1 s ahead of the next change: as heard, the EQ
+        can start to move up to a frame before a change. The section's length and H must be
+        multiples of step (std::invalid_argument otherwise). */
+    struct HeardResponsiveness
+    {
+        ResponseTimes gains;   // the EQ applied to the music
+        ResponseTimes shape;   // the balance alone: each grid point's mean over the scored bands taken out first
+        double lead = 0.0;     // seconds: responsiveness()'s shape t50 less this one; positive when the EQ reaches
+                               // the music before the analysis has heard that far (look-ahead)
+    };
+
+    HeardResponsiveness heardResponsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds,
+                                             int sections, std::size_t step);
+
     /** One measured figure. */
     struct Figure
     {
@@ -147,6 +185,7 @@ namespace unfurl::measure
         std::string what;      // plain description
         double value = 0.0;
         std::string unit;
+        int decimals = 2;      // places toMarkdown() prints (3 where a grid step of 5.3 ms matters)
     };
 
     /** Reads a WAV file of 16-bit PCM or 32-bit float samples, mixed to mono. Sets sampleRate.

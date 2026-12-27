@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 
 using Catch::Matchers::WithinAbs;
@@ -353,6 +354,83 @@ TEST_CASE ("Scorecard: the balance follows a change at the Speed's pace; Steady 
     CHECK (drums.shape.changeDb > 1.0);
     CHECK (drums.shape.t50 > 0.03);
     CHECK (drums.shape.t90 < 0.4);
+}
+
+TEST_CASE ("The EQ as heard reads 0 dB where Unfurl changes nothing", "[measure]")
+{
+    // At Amount 0 every gain is 0 dB, so every click must come out reading flat in every apply
+    // path: a check of the probe itself (the clicks kept apart, the window, the band reading).
+    const auto key = ms::corpus::balanceSwitches (rate, 1.0, 2);
+    const auto centres = ms::bandCentres (rate);
+
+    struct Path { unfurl::Quality quality; bool clean; };
+    for (const auto path : { Path { unfurl::Quality::lowLatency, false }, Path { unfurl::Quality::normal, false },
+                             Path { unfurl::Quality::high, false }, Path { unfurl::Quality::normal, true } })
+    {
+        unfurl::ToneShaperParameters p;
+        p.quality = path.quality;
+        p.clean = path.clean;
+        p.amount = 0.0f;
+
+        // 2 s, a click every 4096 samples from 4096 until 4096 short of the end.
+        const auto heard = ms::heardGains (p, rate, key, 4096);
+        REQUIRE (heard.size() == 22);
+
+        for (const auto& gains : heard)
+        {
+            REQUIRE (gains.size() == centres.size());
+            for (std::size_t b = 0; b < gains.size(); ++b)
+                if (centres[b] >= 40.0f && centres[b] <= 16000.0f)
+                    CHECK_THAT (gains[b], WithinAbs (0.0, 0.01));
+        }
+    }
+
+    // Settings under which a click would read more than the EQ (not linear for given gains)
+    // are refused.
+    unfurl::ToneShaperParameters coloured;
+    coloured.colour = 0.3f;
+    CHECK_THROWS_AS (ms::heardGains (coloured, rate, key, 4096), std::invalid_argument);
+}
+
+TEST_CASE ("Scorecard: as heard, Normal's look-ahead brings the balance to the music before Low latency does, from the same gains", "[measure][scorecard][respond]")
+{
+    // Low latency runs Normal's analysis on the side and computes exactly its gains; Normal
+    // applies each frame's gains to that frame, about half a frame ahead of when the analysis
+    // has heard it all, while Low latency's filters glide to them after the frame. Fast, the
+    // balance switching every 4 s (a multiple of 512 samples), a click every 512 samples.
+    unfurl::ToneShaperParameters lowLatency;
+    lowLatency.quality = unfurl::Quality::lowLatency;
+    lowLatency.speed = unfurl::Speed::fast;
+    auto normal = lowLatency;
+    normal.quality = unfurl::Quality::normal;
+
+    // The same gains, block for block, without a key.
+    const auto material = ms::corpus::balanceSwitches (rate, 4.0, 3);
+    const auto gainsOf = [&] (const unfurl::ToneShaperParameters& p)
+    {
+        std::vector<std::vector<float>> history;
+        ms::render ({ material }, rate, p, 256, false, [&] (const unfurl::ToneShaper& s)
+                    { history.push_back (s.activePath().core().bandGainsDb()); });
+        return history;
+    };
+    const auto lowLatencyGains = gainsOf (lowLatency);
+    REQUIRE (lowLatencyGains.size() == material.size() / 256);
+    REQUIRE (lowLatencyGains == gainsOf (normal));
+
+    const auto heardLowLatency = ms::heardResponsiveness (lowLatency, rate, 4.0, 3, 512);
+    const auto heardNormal = ms::heardResponsiveness (normal, rate, 4.0, 3, 512);
+
+    // The switches really move the balance the music gets.
+    CHECK (heardLowLatency.shape.changeDb > 2.0);
+    CHECK (heardNormal.shape.changeDb > 2.0);
+
+    // From the same gains, Normal's balance reaches the music sooner: by at least 0.01 s, and
+    // by at least half of what the full run measures (0.032 s, respond.heard.t50.shape.fast.*).
+    constexpr double fullRunGap = 0.032;
+    CHECK (heardLowLatency.shape.t50 - heardNormal.shape.t50 >= std::max (0.01, 0.5 * fullRunGap));
+
+    // Normal's EQ is ahead of its computed gains, Low latency's behind them.
+    CHECK (heardNormal.lead > heardLowLatency.lead);
 }
 
 TEST_CASE ("Scorecard: Long-term match reaches the target further, and changes nothing when off", "[measure][scorecard][longterm]")
