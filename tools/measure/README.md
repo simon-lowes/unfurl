@@ -7,7 +7,7 @@ CC BY 4.0, never shipped), so every figure is reproducible on any machine.
 
 ```bash
 cmake --build build --target unfurl_measure
-./build/tools/measure/unfurl_measure            # full figures (about 2 min 20 s on one core)
+./build/tools/measure/unfurl_measure            # full figures (about 2 min 30 s on one core)
 ./build/tools/measure/unfurl_measure --quick    # shorter material, as CI runs it (about 1 min)
 ./build/tools/measure/unfurl_measure --out figures.md
 
