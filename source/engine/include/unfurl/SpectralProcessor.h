@@ -32,6 +32,16 @@ namespace unfurl
         is the latency; the price is about twice the FFT work and a gain curve smoothed over a
         few bins (the shorter impulse response).
 
+        Look-ahead (on by default, as in earlier betas): each frame's gains shape that same
+        frame, so the EQ can move up to the FFT size before the audio it reacts to. Turned off
+        (setLookAhead(), AdaptiveCore::setLookAhead()), each frame gets the gains worked out
+        four hops earlier, from audio that ends where the frame begins (Clean's half-length
+        frame begins at least a quarter of the FFT size after that), so the EQ never moves
+        ahead of what it reacts to; it follows a change about the FFT size later. Long-term
+        match measures each frame against the gains it then gets, so its trim makes up for the
+        delay as well. Nothing else changes, the latency included, and it can be switched while
+        playing.
+
         Channels are analysed together (linked, one set of gains) or each on its own.
         prepare() allocates; process() is real-time safe. */
     class SpectralProcessor final : public ApplyPath

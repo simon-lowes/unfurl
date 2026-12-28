@@ -16,12 +16,13 @@ namespace unfurl
         // which is sorted by hint and then by a hash of the ID, so a parameter added later
         // needs a hint above every earlier one or it moves some of them (StateTests checks the
         // order). VST3, CLAP and the saved state go by the ID and ignore the hint.
-        // 1: every parameter up to Stereo link. 2: Full mix target. Whatever is added next: 3.
-        // Hint 1 keeps the order every build since Stereo link gave; builds before it had other
-        // orders, and which of them to keep is Simon's call (docs/SCORECARD.md), not a change to
-        // make here unasked.
+        // 1: every parameter up to Stereo link. 2: Full mix target. 3: Look-ahead. Whatever is
+        // added next: 4. Hint 1 keeps the order every build since Stereo link gave; builds before
+        // it had other orders, and which of them to keep is Simon's call (docs/SCORECARD.md), not
+        // a change to make here unasked.
         constexpr int version = 1;
         constexpr int versionFullMix = 2;
+        constexpr int versionLookAhead = 3;
 
         juce::String percent (float value, int) { return juce::String (juce::roundToInt (value * 100.0f)) + " %"; }
         float fromPercent (const juce::String& text) { return text.retainCharacters ("-0123456789.").getFloatValue() / 100.0f; }
@@ -200,8 +201,18 @@ namespace unfurl
         // Target choice, so the Target parameter's steps (and any automation of it) stay as they
         // were; the editor shows it as Full mix in the Target menu (not "Mix", which is the
         // dry/wet control). Captured target and Drums target, when on, win. Added last, and
-        // with a higher AU version hint, so no other parameter's index moves in any format.
+        // with a higher AU version hint, so no existing parameter's ID, range or AU position
+        // changes and none of the plug-in's own parameters moves in any format's list. In VST3,
+        // JUCE's own Bypass and Program parameters come after the plug-in's and move down a
+        // place; hosts key them by their fixed IDs, so their automation is unaffected.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, versionFullMix }, "Full mix target", false));
+        // On is how every earlier build played: Normal and High apply each frame's gains to that
+        // frame. Off, they apply them one frame (four hops) later, so the EQ never moves ahead
+        // of what it reacts to; the latency is the same. Low latency ignores it. Added last, and
+        // with a higher AU version hint, as Full mix target is above (the same holds, VST3's
+        // Bypass and Program included); on by default, so a session or preset that doesn't
+        // mention it plays as it did.
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::lookAhead, versionLookAhead }, "Look-ahead", true));
         return layout;
     }
 
@@ -236,7 +247,8 @@ namespace unfurl
           clean (state.getRawParameterValue (ids::clean)),
           drumsTarget (state.getRawParameterValue (ids::drumsTarget)),
           stereoLink (state.getRawParameterValue (ids::stereoLink)),
-          mixTarget (state.getRawParameterValue (ids::mixTarget))
+          mixTarget (state.getRawParameterValue (ids::mixTarget)),
+          lookAhead (state.getRawParameterValue (ids::lookAhead))
     {
     }
 
@@ -267,6 +279,7 @@ namespace unfurl
         p.preciseMatch = preciseMatch->load (std::memory_order_relaxed) > 0.5f;
         p.bandFit = bandFit->load (std::memory_order_relaxed) > 0.5f;
         p.clean = clean->load (std::memory_order_relaxed) > 0.5f;
+        p.lookAhead = lookAhead->load (std::memory_order_relaxed) > 0.5f;
         p.sidechain = sidechain->load (std::memory_order_relaxed) > 0.5f;
         p.stereoLink = stereoLink->load (std::memory_order_relaxed);
         // Captured > Drums > Full mix > the Target choice.

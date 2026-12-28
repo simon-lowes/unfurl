@@ -109,6 +109,11 @@ namespace unfurl
                                                                          "added tones (about 85 dB down) the standard way leaves, at about twice the processing. "
                                                                          "The EQ curve is a touch smoother. Low latency ignores it. Changing it while playing "
                                                                          "leaves a short gap. On in new instances; off is how earlier betas played." },
+                                        std::tuple { &lookAhead, ids::lookAhead, "Look-ahead. Normal and High: on, as in earlier betas, the EQ can start to move up to the "
+                                                                                 "latency (about 43 ms in Normal, 85 ms in High, at 48 kHz) before the sound it reacts to. "
+                                                                                 "Off, it never moves ahead of what it reacts to (with Phase Minimum and Clean, what comes "
+                                                                                 "before a hit is more than 110 dB down) and follows a change that much later. The latency "
+                                                                                 "is the same either way. Low latency ignores it." },
                                         std::tuple { &sidechain, ids::sidechain, "Listen to the sidechain input instead: another track's balance sets the EQ this one gets, "
                                                                                  "and Capture learns from it, so a reference can be captured without routing it through. "
                                                                                  "Route a track to Unfurl's sidechain in your DAW; with nothing routed, Unfurl hears its own input. Off: as before." } })
@@ -131,6 +136,7 @@ namespace unfurl
         preciseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::preciseMatch, precise);
         bandFitAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::bandFit, bandFit);
         cleanAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::clean, clean);
+        lookAheadAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state(), ids::lookAhead, lookAhead);
         // Full reach, Precise and Band fit ride with Long-term (setLongTerm), so they have no
         // buttons of their own; hosts still list them.
         for (auto* b : { &fullReach, &precise, &bandFit })
@@ -576,7 +582,7 @@ namespace unfurl
         // The target choice on a strip above the display's right-hand end.
         {
             auto strip = area.removeFromTop (28).reduced (0, 2);
-            // Exactly fills the narrowest window (736 px inside its margins).
+            // 654 px of the narrowest window's 736 (inside its margins).
             capture.setBounds (strip.removeFromRight (58));
             strip.removeFromRight (4);
             captureFile.setBounds (strip.removeFromRight (40));
@@ -592,6 +598,8 @@ namespace unfurl
             phaseLabel.setBounds (strip.removeFromRight (42));
             strip.removeFromRight (4);
             clean.setBounds (strip.removeFromRight (44));
+            strip.removeFromRight (6);
+            lookAhead.setBounds (strip.removeFromRight (80));
             strip.removeFromRight (6);
             sidechain.setBounds (strip.removeFromRight (64));
         }

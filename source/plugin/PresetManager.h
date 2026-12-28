@@ -29,7 +29,8 @@ namespace unfurl
         static const std::vector<FactoryPreset>& factoryPresets();
 
         /** The settings a factory preset leaves as they are: how you're listening and working
-            (Quality's latency, Stereo, Output level, Auto gain, Delta), not the sound. */
+            (Quality's latency, how Normal and High apply the EQ: Phase, Clean and Look-ahead,
+            Stereo, Output level, Auto gain, Delta), not the tone a preset sets. */
         static bool keepsSetting (const juce::String& parameterId);
 
         int numFactoryPresets() const noexcept { return static_cast<int> (factoryPresets().size()); }

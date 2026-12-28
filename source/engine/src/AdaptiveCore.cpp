@@ -37,6 +37,12 @@ namespace unfurl
         combinedDb.assign (bands.numBands(), 0.0f);
         binGainsDb.assign (bands.numBins(), 0.0f);
         binGainsLinear.assign (bands.numBins(), 1.0f);
+        gainHistory.assign (lookAheadFrames * bands.numBands(), 0.0f);
+        appliedDb.assign (bands.numBands(), 0.0f);
+        historyIndex = 0;
+        rawHistory.assign (lookAheadFrames * bands.numBands(), 0.0f);
+        rawApplied.assign (bands.numBands(), 0.0f);
+        rawIndex = 0;
     }
 
     void AdaptiveCore::reset() noexcept
@@ -51,6 +57,12 @@ namespace unfurl
         std::fill (combinedDb.begin(), combinedDb.end(), 0.0f);
         std::fill (binGainsDb.begin(), binGainsDb.end(), 0.0f);
         std::fill (binGainsLinear.begin(), binGainsLinear.end(), 1.0f);
+        std::fill (gainHistory.begin(), gainHistory.end(), 0.0f);
+        std::fill (appliedDb.begin(), appliedDb.end(), 0.0f);
+        historyIndex = 0;
+        std::fill (rawHistory.begin(), rawHistory.end(), 0.0f);
+        std::fill (rawApplied.begin(), rawApplied.end(), 0.0f);
+        rawIndex = 0;
     }
 
     void AdaptiveCore::setTimes (AnalysisTimes times) noexcept
@@ -133,20 +145,32 @@ namespace unfurl
 
         const auto& raw = gainComputer.gainsDb();
 
+        // The short-term balance gains the frame just analysed gets: this update's or, with
+        // look-ahead off, those of lookAheadFrames updates earlier (updateBins() applies all of
+        // its gains that late). Every update's are kept, gated or not, so this history keeps
+        // step with the one updateBins() keeps.
+        const auto numBands = raw.size();
+        const auto rawSlot = rawHistory.begin() + static_cast<std::ptrdiff_t> (rawIndex * numBands);
+        std::copy (rawSlot, rawSlot + static_cast<std::ptrdiff_t> (numBands), rawApplied.begin());
+        std::copy (raw.begin(), raw.end(), rawSlot);
+        rawIndex = (rawIndex + 1) % lookAheadFrames;
+        const auto& given = lookAhead ? raw : rawApplied;
+
         if (longTermOn)
         {
             // Gated frames (silence, fades) don't count towards the long-term balance.
             if (analysed && follower.hasLevels())
             {
-                // With band fit, what the short-term gains made of this frame is measured
-                // through the applied curve, not taken as set.
+                // The long-term balance is measured with the short-term gains this frame gets.
+                // With band fit, what they made of it is measured through the applied curve,
+                // not taken as set.
                 if (bandFitOn)
                 {
-                    fit.realisedOnFrame (analysis.binPowers().data(), raw.data(), realisedDb.data());
+                    fit.realisedOnFrame (analysis.binPowers().data(), given.data(), realisedDb.data());
                     fit.addFrame (analysis.binPowers().data());
                 }
 
-                longTerm.process (frameDb.data(), bandFitOn ? realisedDb.data() : raw.data(), target.bandsDb().data());
+                longTerm.process (frameDb.data(), bandFitOn ? realisedDb.data() : given.data(), target.bandsDb().data());
             }
 
             // With full reach the gains already carry a power-keeping offset beyond the
@@ -206,7 +230,16 @@ namespace unfurl
         if (! binGainsWanted)
             return;
 
-        bands.bandGainsToBinGains (combinedDb.data(), binGainsDb.data());
+        // The gains of lookAheadFrames updates ago leave the history and this update's take
+        // their place, whether look-ahead is on or not, so it can be switched at any time.
+        // These are the gains after any stereo link (link() runs before this).
+        const auto numBands = combinedDb.size();
+        const auto slot = gainHistory.begin() + static_cast<std::ptrdiff_t> (historyIndex * numBands);
+        std::copy (slot, slot + static_cast<std::ptrdiff_t> (numBands), appliedDb.begin());
+        std::copy (combinedDb.begin(), combinedDb.end(), slot);
+        historyIndex = (historyIndex + 1) % lookAheadFrames;
+
+        bands.bandGainsToBinGains ((lookAhead ? combinedDb : appliedDb).data(), binGainsDb.data());
 
         for (std::size_t k = 0; k < binGainsDb.size(); ++k)
             binGainsLinear[k] = dbToGain (binGainsDb[k]);
