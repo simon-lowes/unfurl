@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -87,6 +88,65 @@ namespace
         for (std::size_t i = from; i < to; ++i)
             h[i - from] = b[i] - a[i];
         return ms::impulseFigures (h, at - from, rate);
+    }
+
+    /** Stereo audio through a ToneShaper in 512-sample blocks, given each set of parameters
+        from the block that starts at its sample (the first at 0): the left channel's output. */
+    using Changes = std::vector<std::pair<std::size_t, unfurl::ToneShaperParameters>>;
+    std::vector<float> renderChanges (std::vector<float> left, std::vector<float> right, const Changes& changes)
+    {
+        unfurl::ToneShaper shaper;
+        shaper.prepare (rate, 512, 2);
+        for (std::size_t i = 0; i + 512 <= left.size(); i += 512)
+        {
+            for (const auto& [at, p] : changes)
+                if (at == i)
+                    shaper.setParameters (p);
+            float* ch[] = { left.data() + i, right.data() + i };
+            shaper.process (ch, 2, 512);
+        }
+        return left;
+    }
+
+    std::vector<float> renderSwitch (const std::vector<float>& left, const std::vector<float>& right, const unfurl::ToneShaperParameters& before,
+                                     const unfurl::ToneShaperParameters& after, std::size_t at)
+    {
+        return renderChanges (left, right, { { 0, before }, { at, after } });
+    }
+
+    /** The first sample after the silent run that follows from (where a switch's gap ends). */
+    std::size_t gapEnd (const std::vector<float>& out, std::size_t from)
+    {
+        auto i = from;
+        while (i < out.size() && out[i] != 0.0f)
+            ++i;
+        while (i < out.size() && out[i] == 0.0f)
+            ++i;
+        return i;
+    }
+
+    /** How much more the EQ lifts below 300 Hz than above 3 kHz over [from, from + length), in
+        dB: the output's power in each band against the input's latency samples earlier, each
+        through the same fourth-order filters run from the start (so they have settled). */
+    double eqTiltDb (const std::vector<float>& out, const std::vector<float>& in, std::size_t latency, std::size_t from, std::size_t length)
+    {
+        const auto power = [&] (const std::vector<float>& x, std::size_t delay, const unfurl::Biquad::Coefficients& c)
+        {
+            unfurl::Biquad a, b;
+            a.setCoefficients (c);
+            b.setCoefficients (c);
+            double sum = 0.0;
+            for (std::size_t i = 0; i < from + length; ++i)
+            {
+                const auto y = b.process (a.process (i >= delay ? x[i - delay] : 0.0f));
+                if (i >= from)
+                    sum += static_cast<double> (y) * y;
+            }
+            return sum;
+        };
+
+        const auto low = unfurl::Biquad::lowPass (rate, 300.0), high = unfurl::Biquad::highPass (rate, 3000.0);
+        return 10.0 * std::log10 ((power (out, 0, low) / power (in, latency, low)) / (power (out, 0, high) / power (in, latency, high)));
     }
 }
 
@@ -207,15 +267,15 @@ TEST_CASE ("With Look-ahead off a stereo-linked pair applies the linked gains of
     // gains kept for later are the linked ones, as the ones applied at once are with it on.
     const std::size_t fft = 1024;
     const auto hann = hannOf (fft);
-    unfurl::AdaptiveCore onLeft, onRight, offLeft, offRight;
-    for (auto* c : { &onLeft, &onRight, &offLeft, &offRight })
+    unfurl::AdaptiveCore onLeft, onRight, offLeft, offRight, soloLeft, soloRight;
+    for (auto* c : { &onLeft, &onRight, &offLeft, &offRight, &soloLeft, &soloRight })
         c->prepare (rate, fft, {}, hann.data());
     offLeft.setLookAhead (false);
     offRight.setLookAhead (false);
 
     std::vector<float> left (fft + 2), right (fft + 2);
     unsigned seedLeft = 3, seedRight = 4;
-    std::vector<std::vector<float>> linkedLeft, linkedRight;
+    std::vector<std::vector<float>> linkedLeft, linkedRight, unlinkedLeft, unlinkedRight;
 
     for (int frame = 0; frame < 30; ++frame)
     {
@@ -234,21 +294,51 @@ TEST_CASE ("With Look-ahead off a stereo-linked pair applies the linked gains of
             r->updateBins();
         }
 
+        // The same two sides unlinked, for what the link changes.
+        for (auto [c, spectrum] : { std::pair { &soloLeft, &left }, std::pair { &soloRight, &right } })
+        {
+            c->beginFrame();
+            c->addSpectrum (spectrum->data(), 1.0f);
+            c->updateBands();
+            c->updateBins();
+        }
+
         CAPTURE (frame);
         REQUIRE (offLeft.bandGainsDb() == onLeft.bandGainsDb());
         REQUIRE (offRight.bandGainsDb() == onRight.bandGainsDb());
         linkedLeft.push_back (onLeft.bandGainsDb());
         linkedRight.push_back (onRight.bandGainsDb());
+        unlinkedLeft.push_back (soloLeft.bandGainsDb());
+        unlinkedRight.push_back (soloRight.bandGainsDb());
         if (linkedLeft.size() > lookAheadFrames)
         {
             const auto k = linkedLeft.size() - 1 - lookAheadFrames;
             REQUIRE (offLeft.appliedBandGainsDb() == linkedLeft[k]);
             REQUIRE (offRight.appliedBandGainsDb() == linkedRight[k]);
+            // The linked ones, not the two sides' own: where those differ, the link moved them.
+            if (unlinkedLeft[k] != unlinkedRight[k])
+            {
+                REQUIRE_FALSE (offLeft.appliedBandGainsDb() == unlinkedLeft[k]);
+                REQUIRE_FALSE (offRight.appliedBandGainsDb() == unlinkedRight[k]);
+            }
         }
     }
 
-    // The link really moved them: the two sides' gains differ less than unlinked ones would.
-    REQUIRE_FALSE (linkedLeft.back() == linkedRight.back());
+    // The link really drew the sides together: the largest difference between their gains is
+    // smaller linked than unlinked (by 1 - 0.6 = 0.4 of it, were the link the only thing).
+    const auto widest = [] (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        float most = 0.0f;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            most = std::max (most, std::abs (a[i] - b[i]));
+        return most;
+    };
+    const auto linkedApart = widest (linkedLeft.back(), linkedRight.back());
+    const auto unlinkedApart = widest (unlinkedLeft.back(), unlinkedRight.back());
+    CAPTURE (linkedApart, unlinkedApart);
+    REQUIRE (unlinkedApart > 0.1f);
+    REQUIRE (linkedApart > 0.0f);
+    REQUIRE (linkedApart < 0.6f * unlinkedApart);
 }
 
 TEST_CASE ("Look-ahead is on by default, reaches Normal's and High's cores, and Low latency ignores it", "[lookahead]")
@@ -304,9 +394,18 @@ TEST_CASE ("With Look-ahead off, as heard, the EQ the music gets doesn't move be
     INFO ((quality == unfurl::Quality::high ? "High" : "Normal") << (clean ? ", Clean" : "") << ": on " << ahead << " dB, off " << behind << " dB");
     REQUIRE (behind == 0.0);
     REQUIRE (behindMinimum == 0.0);
-    // With a click every 512 samples, 0.09 dB the least (Normal with Clean) and 0.84 dB the
-    // most (High); every 256 (the full measurement) 0.28 and 1.10 dB.
-    REQUIRE (ahead > 0.05);
+    // The most at the click a sample before the change (it reads clicks 1 to 128 samples
+    // before it as well as the grid's): 0.62 dB the least (Normal with Clean) and 1.34 dB the
+    // most (High), whatever the grid's step.
+    REQUIRE (ahead > 0.5);
+
+    if (quality == unfurl::Quality::normal && ! clean)
+    {
+        // The grid's step no longer sets the figure: the full measurement's 256 reads the same.
+        p.lookAhead = true;
+        p.phase = unfurl::Phase::linear;
+        REQUIRE (ms::heardEarlyChangeDb (p, rate, 256) == ahead);
+    }
 }
 
 TEST_CASE ("The early-change probe refuses what the as-heard probe refuses, before rendering", "[lookahead][measure]")
@@ -454,4 +553,101 @@ TEST_CASE ("Switching Look-ahead while running neither allocates nor upsets the 
     REQUIRE (counter.count() == 0);
     REQUIRE (std::isfinite (peak));
     REQUIRE (peak < 2.0f);
+}
+
+TEST_CASE ("With Look-ahead off, a switch while playing stays silent until the new path's gains reach the music", "[lookahead][switch]")
+{
+    // A change of Quality, Clean or Stereo while playing fades out, resets the new path, holds
+    // silent while it fills and fades back in. Normal and High with Look-ahead off apply each
+    // frame's gains one FFT size after it, so the new path's first frames carry none: the hold
+    // lasts one FFT size more, so the music comes back with the EQ in place, as it does with
+    // Look-ahead on, not unshaped with the EQ sweeping in over the next FFT size.
+    const auto change = GENERATE (0, 1, 2, 3, 4);
+    auto before = params (unfurl::Quality::normal, unfurl::Phase::linear, false);
+    before.amount = 1.0f;
+    auto after = before;
+    if (change == 0) after.quality = unfurl::Quality::high;
+    if (change == 1) before.quality = unfurl::Quality::lowLatency;
+    if (change == 2) after.clean = true;
+    if (change == 3) after.stereo = unfurl::StereoMode::leftRight;
+    if (change == 4) after.quality = unfurl::Quality::lowLatency;   // Low latency ignores Look-ahead
+    CAPTURE (change);
+
+    // White noise, far brighter than the target, so the EQ tilts it steeply.
+    const auto left = testing::whiteNoise (48000 * 3, 11, 0.2f);
+    const auto right = testing::whiteNoise (48000 * 3, 12, 0.2f);
+    constexpr std::size_t at = 48128;   // a block boundary a second in
+
+    const auto on = renderSwitch (left, right, before, after, at);
+    auto beforeOff = before, afterOff = after;
+    beforeOff.lookAhead = afterOff.lookAhead = false;
+    const auto off = renderSwitch (left, right, beforeOff, afterOff, at);
+
+    const auto gapOn = gapEnd (on, at), gapOff = gapEnd (off, at);
+    const auto latency = static_cast<std::size_t> (unfurl::ToneShaper::latencyFor (after.quality, rate));
+    CAPTURE (gapOn, gapOff, latency);
+    REQUIRE (gapOn > at);
+    REQUIRE (gapOn < at + latency + 2048);
+
+    if (change == 4)
+    {
+        // The same gap, and from it on the same output, sample for sample.
+        REQUIRE (gapOff == gapOn);
+        REQUIRE (std::equal (off.begin() + static_cast<std::ptrdiff_t> (gapOn), off.end(), on.begin() + static_cast<std::ptrdiff_t> (gapOn)));
+        return;
+    }
+
+    // One FFT size longer: the time the first gains worked out take to reach the music.
+    REQUIRE (gapOff - gapOn == latency);
+
+    // The EQ the music gets once the 10 ms fade-in is done (and the band filters have settled),
+    // and again one FFT size later: the same as with Look-ahead on, and nowhere near flat.
+    const auto fadeIn = static_cast<std::size_t> (0.01 * rate);
+    for (const auto later : { std::size_t { 0 }, latency })
+    {
+        const auto tiltOn = eqTiltDb (on, left, latency, gapOn + fadeIn + 256 + later, 1024);
+        const auto tiltOff = eqTiltDb (off, left, latency, gapOff + fadeIn + 256 + later, 1024);
+        CAPTURE (later, tiltOn, tiltOff);
+        CHECK (tiltOn > 6.0);
+        CHECK_THAT (tiltOff, WithinAbs (tiltOn, 1.0));
+    }
+}
+
+TEST_CASE ("Look-ahead turned off during a switch's hold makes it as long as off throughout; turned on, it stays so", "[lookahead][switch]")
+{
+    // The hold checks Look-ahead every block: turned off part-way through, the frames worked out
+    // from then on carry no gains, so it lasts as long as with Look-ahead off from the start;
+    // turned on part-way through, the frames already worked out carry none, so it stays long.
+    auto on = params (unfurl::Quality::normal, unfurl::Phase::linear, false);
+    on.amount = 1.0f;
+    auto off = on;
+    off.lookAhead = false;
+    auto onHigh = on, offHigh = off;
+    onHigh.quality = offHigh.quality = unfurl::Quality::high;
+
+    const auto left = testing::whiteNoise (48000 * 3, 21, 0.2f);
+    const auto right = testing::whiteNoise (48000 * 3, 22, 0.2f);
+    constexpr std::size_t at = 48128;
+    // Half way through High's hold of 4096 samples (it starts at the block after the 10 ms
+    // fade-out, 48640), after two of its first four frames.
+    constexpr std::size_t during = at + 512 + 2048;
+    const auto latency = static_cast<std::size_t> (unfurl::ToneShaper::latencyFor (unfurl::Quality::high, rate));
+
+    const auto gapOn = gapEnd (renderChanges (left, right, { { 0, on }, { at, onHigh } }), at);
+    const auto gapOff = gapEnd (renderChanges (left, right, { { 0, off }, { at, offHigh } }), at);
+    REQUIRE (gapOff - gapOn == latency);
+
+    const auto turnedOff = renderChanges (left, right, { { 0, on }, { at, onHigh }, { during, offHigh } });
+    const auto turnedOn = renderChanges (left, right, { { 0, off }, { at, offHigh }, { during, onHigh } });
+    CHECK (gapEnd (turnedOff, at) == gapOff);
+    CHECK (gapEnd (turnedOn, at) == gapOff);
+
+    // Turned off part-way, the music still comes back with the EQ in place.
+    const auto onRender = renderChanges (left, right, { { 0, on }, { at, onHigh } });
+    const auto fadeIn = static_cast<std::size_t> (0.01 * rate);
+    const auto tiltOn = eqTiltDb (onRender, left, latency, gapOn + fadeIn + 256, 1024);
+    const auto tiltTurnedOff = eqTiltDb (turnedOff, left, latency, gapOff + fadeIn + 256, 1024);
+    CAPTURE (tiltOn, tiltTurnedOff);
+    CHECK (tiltOn > 6.0);
+    CHECK_THAT (tiltTurnedOff, WithinAbs (tiltOn, 1.0));
 }

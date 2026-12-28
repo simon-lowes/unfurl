@@ -201,13 +201,17 @@ namespace unfurl
         // Target choice, so the Target parameter's steps (and any automation of it) stay as they
         // were; the editor shows it as Full mix in the Target menu (not "Mix", which is the
         // dry/wet control). Captured target and Drums target, when on, win. Added last, and
-        // with a higher AU version hint, so no other parameter's index moves in any format.
+        // with a higher AU version hint, so no existing parameter's ID, range or AU position
+        // changes and none of the plug-in's own parameters moves in any format's list. In VST3,
+        // JUCE's own Bypass and Program parameters come after the plug-in's and move down a
+        // place; hosts key them by their fixed IDs, so their automation is unaffected.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::mixTarget, versionFullMix }, "Full mix target", false));
         // On is how every earlier build played: Normal and High apply each frame's gains to that
         // frame. Off, they apply them one frame (four hops) later, so the EQ never moves ahead
         // of what it reacts to; the latency is the same. Low latency ignores it. Added last, and
-        // with a higher AU version hint, so no other parameter's index moves in any format; on
-        // by default, so a session or preset that doesn't mention it plays as it did.
+        // with a higher AU version hint, as Full mix target is above (the same holds, VST3's
+        // Bypass and Program included); on by default, so a session or preset that doesn't
+        // mention it plays as it did.
         layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::lookAhead, versionLookAhead }, "Look-ahead", true));
         return layout;
     }

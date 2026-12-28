@@ -107,6 +107,7 @@ namespace unfurl
         switching = Switch::none;
         switchGain = 1.0f;
         holdLeft = 0;
+        holdLonger = false;
         fresh = true;
     }
 
@@ -398,7 +399,19 @@ namespace unfurl
                 applyStructure();
                 switching = Switch::holding;
                 holdLeft = active->latency();
+                holdLonger = false;
             }
+
+            // With Look-ahead off, Normal and High apply each frame's gains lookAheadFrames hops
+            // (one FFT size) after it, so the new path's first frames after its reset carry none:
+            // hold one FFT size more, until the first gains worked out reach the output. Checked
+            // every block, since Look-ahead can change during the hold; once longer, it stays so.
+            if (switching == Switch::holding && ! holdLonger && ! params.lookAhead && active != &lowLatency)
+            {
+                holdLeft += active->latency();
+                holdLonger = true;
+            }
+
             float* block[maxChannels] {};
 
             for (std::size_t ch = 0; ch < chans; ++ch)

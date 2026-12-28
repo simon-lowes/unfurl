@@ -430,6 +430,16 @@ TEST_CASE ("The Look-ahead switch drives its parameter, starts on, reaches the e
             REQUIRE_FALSE (bounds.intersects (other->getBounds()));
         }
         REQUIRE (editor.sidechainButton().getX() >= 0);
+
+        // Each at its full width, and room to spare at the strip's left-hand end (the window's
+        // 12 px margin): a strip too long for the window squeezes the controls taken off it last
+        // instead (JUCE clips what's taken off a rectangle to what is left of it).
+        REQUIRE (bounds.getWidth() == 80);
+        REQUIRE (editor.cleanButton().getWidth() == 44);
+        REQUIRE (editor.sidechainButton().getWidth() == 64);
+        REQUIRE (editor.sidechainButton().getX() > 12);
+        REQUIRE (editor.sidechainButton().getRight() < bounds.getX());
+        REQUIRE (bounds.getRight() < editor.cleanButton().getX());
     }
 
     // A factory preset leaves it as it is (how Normal and High apply the EQ, like Phase and Clean).

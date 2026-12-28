@@ -200,7 +200,7 @@ hear changes while it reads.</p>
 </tr>
 <tr class="odd">
 <td>Quality</td>
-<td>Low latency: no delay at all, filters do the work (for tracking and live use). Normal: spectral processing, a little latency (about 43 ms at 48 kHz). High: finer resolution, twice the latency. Your host compensates the latency automatically. Changing Quality while playing leaves a short gap while the new setting fills, and some hosts only take the new latency after you stop and start playback. Quality can’t be automated.</td>
+<td>Low latency: no delay at all, filters do the work (for tracking and live use). Normal: spectral processing, a little latency (about 43 ms at 48 kHz). High: finer resolution, twice the latency. Your host compensates the latency automatically. Changing Quality while playing leaves a short gap while the new setting fills (longer by the latency with Look-ahead off, so the music comes back with its EQ in place), and some hosts only take the new latency after you stop and start playback. Quality can’t be automated.</td>
 <td>Low latency, Normal, High</td>
 <td>Normal</td>
 </tr>
@@ -224,7 +224,7 @@ hear changes while it reads.</p>
 </tr>
 <tr class="odd">
 <td>Stereo</td>
-<td>Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched. Changing it while playing leaves a short gap.</td>
+<td>Linked: one set of gains for both channels, so the stereo image stays put. Left/Right: each channel shaped on its own. Mid/Side: mid and side each shaped on their own. Mid only or Side only: one is shaped and the other passes through untouched. Changing it while playing leaves a short gap, as changing Quality does.</td>
 <td></td>
 <td>Linked</td>
 </tr>

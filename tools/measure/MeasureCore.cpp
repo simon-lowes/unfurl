@@ -1466,6 +1466,45 @@ namespace unfurl::measure
         return result;
     }
 
+    namespace
+    {
+        /** The EQ a click at tau got (heardGains()): the output from half before it to half
+            after (latency taken out) through a 2 * half-point FFT, its bin powers read as the
+            analysis reads a band, against a flat response, in dB per band. */
+        class ClickReader
+        {
+        public:
+            ClickReader (double sampleRate, std::size_t halfSize)
+                : half (halfSize), size (2 * halfSize), fft (size), frame (size), spectrum (size + 2), powers (size / 2 + 1, 1.0f)
+            {
+                layout.prepare (sampleRate, size, {});
+                flat.resize (layout.numBands());
+                densities.resize (layout.numBands());
+                layout.binPowersToBandDensities (powers.data(), flat.data());
+            }
+
+            void read (const Signal& out, std::size_t tau, std::vector<float>& g)
+            {
+                std::copy_n (out.begin() + static_cast<std::ptrdiff_t> (tau - half), size, frame.begin());
+                fft.forward (frame.data(), spectrum.data());
+                for (std::size_t k = 0; k < powers.size(); ++k)
+                    powers[k] = spectrum[2 * k] * spectrum[2 * k] + spectrum[2 * k + 1] * spectrum[2 * k + 1];
+                layout.binPowersToBandDensities (powers.data(), densities.data());
+
+                g.resize (densities.size());
+                for (std::size_t b = 0; b < g.size(); ++b)
+                    g[b] = static_cast<float> (10.0 * std::log10 (std::max (static_cast<double> (densities[b]), 1.0e-30)
+                                                                  / static_cast<double> (flat[b])));
+            }
+
+        private:
+            std::size_t half, size;
+            BandLayout layout;
+            Fft fft;
+            std::vector<float> frame, spectrum, powers, flat, densities;
+        };
+    } // namespace
+
     std::vector<std::vector<float>> heardGains (const ToneShaperParameters& parameters, double sampleRate, const Signal& key,
                                                 std::size_t step)
     {
@@ -1489,14 +1528,7 @@ namespace unfurl::measure
         // A click's response reaches at most H either side of it in the spectral paths (High's
         // frame), and Low latency's filters ring down long before, so one every 2H samples keeps
         // each read on its own.
-        BandLayout layout;
-        layout.prepare (sampleRate, size, {});
-        Fft fft (size);
-        const auto bins = size / 2 + 1;
-        std::vector<float> frame (size), spectrum (size + 2), powers (bins, 1.0f);
-        std::vector<float> flat (layout.numBands()), densities (layout.numBands());
-        layout.binPowersToBandDensities (powers.data(), flat.data());
-
+        ClickReader reader (sampleRate, half);
         const Channels keyChannels { key };
         const auto trains = size / step;
         std::vector<std::vector<float>> gains (grid.size());
@@ -1510,19 +1542,7 @@ namespace unfurl::measure
             const auto out = render ({ clicks }, sampleRate, p, 256, true, {}, {}, &keyChannels)[0];
 
             for (auto m = o; m < grid.size(); m += trains)
-            {
-                std::copy_n (out.begin() + static_cast<std::ptrdiff_t> (grid[m] - half), size, frame.begin());
-                fft.forward (frame.data(), spectrum.data());
-                for (std::size_t k = 0; k < bins; ++k)
-                    powers[k] = spectrum[2 * k] * spectrum[2 * k] + spectrum[2 * k + 1] * spectrum[2 * k + 1];
-                layout.binPowersToBandDensities (powers.data(), densities.data());
-
-                auto& g = gains[m];
-                g.resize (densities.size());
-                for (std::size_t b = 0; b < g.size(); ++b)
-                    g[b] = static_cast<float> (10.0 * std::log10 (std::max (static_cast<double> (densities[b]), 1.0e-30)
-                                                                  / static_cast<double> (flat[b])));
-            }
+                reader.read (out, grid[m], gains[m]);
         }
 
         return gains;
@@ -3154,9 +3174,12 @@ namespace unfurl::measure
                 {
                     auto lt = slow;
                     lt.longTermMatch = lt.fullReach = lt.preciseMatch = lt.bandFit = true;
+                    const auto ltImp = response (render ({ noise }, rate, lt)[0], render ({ clicked }, rate, lt)[0]);
                     add ("prering.energy.longterm.fullreach.precise.bandfit." + name,
                          "Pre-ringing energy (share arriving before the click), Long-term match, Full reach, Precise and Band fit, " + label,
-                         response (render ({ noise }, rate, lt)[0], render ({ clicked }, rate, lt)[0]).preRingEnergyDb, "dB");
+                         ltImp.preRingEnergyDb, "dB");
+                    add ("prering.ms.longterm.fullreach.precise.bandfit." + name,
+                         "Pre-ringing length above -40 dB, Long-term match, Full reach, Precise and Band fit, " + label, ltImp.preRingMs, "ms");
                 }
 
                 // As section 4 builds a new instance's settings for its Clean variants.
@@ -3169,8 +3192,10 @@ namespace unfurl::measure
                     ni.steadyLevel = true;
                     ni.speed = Speed::slow;
                     ni.lookAhead = false;
+                    const auto niImp = response (render ({ noise }, rate, ni)[0], render ({ clicked }, rate, ni)[0]);
                     add ("prering.energy.newinstance." + name, "Pre-ringing energy (share arriving before the click), a new instance's settings, " + label,
-                         response (render ({ noise }, rate, ni)[0], render ({ clicked }, rate, ni)[0]).preRingEnergyDb, "dB");
+                         niImp.preRingEnergyDb, "dB");
+                    add ("prering.ms.newinstance." + name, "Pre-ringing length above -40 dB, a new instance's settings, " + label, niImp.preRingMs, "ms");
                 }
 
                 auto zero = off();
@@ -3220,8 +3245,9 @@ namespace unfurl::measure
             }
 
             // How far the EQ the music gets moves before a change in balance reaches it
-            // (heardEarlyChangeDb()): with Look-ahead on, a frame's gains reach back over the
-            // frame; off, not at all.
+            // (heardEarlyChangeDb(): the grid's clicks, and clicks 1 to 128 samples before the
+            // change): with Look-ahead on, a frame's gains reach back over the frame; off, not
+            // at all.
             for (const auto& path : paths)
             for (const auto ahead : { true, false })
             {
@@ -3230,7 +3256,7 @@ namespace unfurl::measure
                 p.clean = path.clean;
                 p.lookAhead = ahead;
                 add (std::string ("respond.heard.early.fast.") + path.name + (ahead ? "" : ".nolookahead"),
-                     std::string ("Largest change in the EQ the music gets ahead of a change in balance (as heard, in any band; Fast, ") + path.label + (ahead ? "" : ", Look-ahead off") + ")",
+                     std::string ("Largest change in the EQ the music gets ahead of a change in balance, at clicks up to a sample before it (as heard, in any band; Fast, ") + path.label + (ahead ? "" : ", Look-ahead off") + ")",
                      heardEarlyChangeDb (p, rate, static_cast<std::size_t> (quick ? 512 : 256)), "dB", 3);
             }
 
@@ -3402,6 +3428,27 @@ namespace unfurl::measure
         for (std::size_t m = 0; m < heardFirst.size() && half + m * step < change; ++m)
             for (std::size_t b = 0; b < heardFirst[m].size(); ++b)
                 largest = std::max (largest, std::abs (static_cast<double> (heardFirst[m][b]) - static_cast<double> (heardSecond[m][b])));
+
+        // The grid's last click before the change is a whole step before it, and with
+        // Look-ahead on the EQ moves most just before the change (the frames reaching a click
+        // there hold the most of what follows it), so clicks closer in too: 1, 2, 4, ... 128
+        // samples before it, whatever the step, each rendered alone with each key and read as
+        // the grid's are.
+        auto p = parameters;
+        p.sidechain = true;
+        const Channels firstKey { first }, secondKey { second };
+        ClickReader reader (sampleRate, half);
+        std::vector<float> readFirst, readSecond;
+        for (std::size_t ahead = 1; ahead <= 128; ahead *= 2)
+        {
+            const auto tau = change - ahead;
+            Signal click (length, 0.0f);
+            click[tau] = 1.0f;
+            reader.read (render ({ click }, sampleRate, p, 256, true, {}, {}, &firstKey)[0], tau, readFirst);
+            reader.read (render ({ click }, sampleRate, p, 256, true, {}, {}, &secondKey)[0], tau, readSecond);
+            for (std::size_t b = 0; b < readFirst.size(); ++b)
+                largest = std::max (largest, std::abs (static_cast<double> (readFirst[b]) - static_cast<double> (readSecond[b])));
+        }
 
         return largest;
     }
