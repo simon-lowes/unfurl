@@ -864,11 +864,13 @@ namespace unfurl::measure
             return s;
         }
 
-        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums)
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums, double drumOffsetSeconds)
         {
             const auto sectionLength = static_cast<std::size_t> (std::llround (std::max (0.0, rate * sectionSeconds)));
             const auto length = sectionLength * static_cast<std::size_t> (std::max (sections, 1));
-            auto noise = drums ? corpus::drums (rate, static_cast<double> (length) / rate) : testing::pinkNoise (length, 13);
+            const auto offset = drums ? static_cast<std::size_t> (std::llround (std::max (0.0, rate * drumOffsetSeconds))) : std::size_t { 0 };
+            auto noise = drums ? corpus::drums (rate, static_cast<double> (length + offset) / rate) : testing::pinkNoise (length, 13);
+            noise.erase (noise.begin(), noise.begin() + static_cast<std::ptrdiff_t> (std::min (offset, noise.size())));
             noise.resize (length, 0.0f);
 
             // The same noise through two opposite tilts, each set to the same RMS, so switching
@@ -1345,124 +1347,176 @@ namespace unfurl::measure
         return written;
     }
 
-    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections, bool drums)
+    namespace
     {
-        constexpr std::size_t blockSize = 256;
-        const auto blocksPerSecond = static_cast<std::size_t> (sampleRate / blockSize);
-
-        // Every section is a whole number of blocks, so each change falls on a block boundary.
-        // The synthetic drums repeat every second (kick, then snare); on them each section is a
-        // further 1/(sections - 1) of a second longer, so the changes fall at evenly spread
-        // points of that pattern rather than all on the kick.
-        auto blocksPerSection = static_cast<std::size_t> (std::llround (std::max (0.0, sectionSeconds * sampleRate / blockSize)));
-        if (drums && sections > 1)
-            blocksPerSection += static_cast<std::size_t> (std::llround (sampleRate / blockSize / (sections - 1)));
-        const auto sectionLength = static_cast<double> (blocksPerSection * blockSize) / sampleRate;
-
-        const auto material = corpus::balanceSwitches (sampleRate, sectionLength, sections, drums);
-
-        std::vector<std::vector<float>> history;
-        std::vector<float> hz;
-        render ({ material }, sampleRate, parameters, blockSize, true, [&] (const ToneShaper& s)
+        // One render of responsiveness(), the drums started drumOffsetSeconds in.
+        Responsiveness responsivenessOnce (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
+                                           bool drums, double drumOffsetSeconds, double smoothSeconds)
         {
-            const auto& core = s.activePath().core();
-            hz = core.layout().centresHz();
-            history.emplace_back (core.bandGainsDb().begin(), core.bandGainsDb().end());
-        });
+            constexpr std::size_t blockSize = 256;
+            const auto blocksPerSecond = static_cast<std::size_t> (sampleRate / blockSize);
 
-        // Each block's mean gain over the scored bands (taken out for the shape figures).
-        std::vector<double> blockMean (history.size(), 0.0);
-        for (std::size_t i = 0; i < history.size(); ++i)
-        {
-            int n = 0;
-            for (std::size_t b = 0; b < hz.size(); ++b)
-                if (inScoredRange (hz[b]))
+            // Every section is a whole number of blocks, so each change falls on a block boundary.
+            // The synthetic drums repeat every second (kick, then snare); on them each section is a
+            // further 1/(sections - 1) of a second longer, so the changes fall at evenly spread
+            // points of that pattern rather than all on the kick.
+            auto blocksPerSection = static_cast<std::size_t> (std::llround (std::max (0.0, sectionSeconds * sampleRate / blockSize)));
+            if (drums && sections > 1)
+                blocksPerSection += static_cast<std::size_t> (std::llround (sampleRate / blockSize / (sections - 1)));
+            const auto sectionLength = static_cast<double> (blocksPerSection * blockSize) / sampleRate;
+
+            const auto material = corpus::balanceSwitches (sampleRate, sectionLength, sections, drums, drumOffsetSeconds);
+
+            std::vector<std::vector<float>> history;
+            std::vector<float> hz;
+            render ({ material }, sampleRate, parameters, blockSize, true, [&] (const ToneShaper& s)
+            {
+                const auto& core = s.activePath().core();
+                hz = core.layout().centresHz();
+                history.emplace_back (core.bandGainsDb().begin(), core.bandGainsDb().end());
+            });
+
+            // Each block's mean gain over the scored bands (taken out for the shape figures).
+            std::vector<double> blockMean (history.size(), 0.0);
+            for (std::size_t i = 0; i < history.size(); ++i)
+            {
+                int n = 0;
+                for (std::size_t b = 0; b < hz.size(); ++b)
+                    if (inScoredRange (hz[b]))
+                    {
+                        blockMean[i] += history[i][b];
+                        ++n;
+                    }
+                blockMean[i] /= std::max (n, 1);
+            }
+
+            // What each change is measured against: the gains once settled, at the end of the section
+            // after it. On noise, each band's mean over the section's last second. The drums move the
+            // gains with the beat as well, the same way every time round, so there it is each band's
+            // mean at the same point of the pattern over the section's last four seconds (binned by
+            // block over two seconds, a whole number of blocks at 48 kHz): the beat's own movement then
+            // cancels instead of counting as part of the change.
+            const auto cycle = 2.0 * sampleRate;   // samples
+            const auto bins = drums ? static_cast<std::size_t> (std::ceil (cycle / blockSize)) : std::size_t { 1 };
+            const auto binOf = [&] (std::size_t i)
+            {
+                if (! drums)
+                    return std::size_t { 0 };
+                return std::min (bins - 1, static_cast<std::size_t> (std::fmod (static_cast<double> (i * blockSize), cycle) / blockSize));
+            };
+            const auto window = drums ? static_cast<std::size_t> (2.0 * cycle / blockSize) : blocksPerSecond;
+
+            Responsiveness result;
+            std::vector<double> reference (bins);
+            std::vector<int> counts (bins);
+
+            for (const auto shapeOnly : { false, true })
+            {
+                const auto gain = [&] (std::size_t i, std::size_t b) { return history[i][b] - (shapeOnly ? blockMean[i] : 0.0); };
+
+                std::vector<double> remaining (blocksPerSection, 0.0);
+                double norm = 0.0;
+                int changes = 0, scoredBands = 0;
+
+                for (int k = 1; k < sections; ++k)
                 {
-                    blockMean[i] += history[i][b];
-                    ++n;
-                }
-            blockMean[i] /= std::max (n, 1);
-        }
+                    const auto start = static_cast<std::size_t> (k) * blocksPerSection;
+                    const auto end = start + blocksPerSection;
+                    if (end > history.size() || blocksPerSection < window)
+                        break;
 
-        // What each change is measured against: the gains once settled, at the end of the section
-        // after it. On noise, each band's mean over the section's last second. The drums move the
-        // gains with the beat as well, the same way every time round, so there it is each band's
-        // mean at the same point of the pattern over the section's last four seconds (binned by
-        // block over two seconds, a whole number of blocks at 48 kHz): the beat's own movement then
-        // cancels instead of counting as part of the change.
-        const auto cycle = 2.0 * sampleRate;   // samples
-        const auto bins = drums ? static_cast<std::size_t> (std::ceil (cycle / blockSize)) : std::size_t { 1 };
-        const auto binOf = [&] (std::size_t i)
+                    scoredBands = 0;
+                    for (std::size_t b = 0; b < hz.size(); ++b)
+                    {
+                        if (! inScoredRange (hz[b]))
+                            continue;
+
+                        double before = 0.0, after = 0.0;
+                        std::fill (reference.begin(), reference.end(), 0.0);
+                        std::fill (counts.begin(), counts.end(), 0);
+                        for (std::size_t i = 0; i < window; ++i)
+                        {
+                            before += gain (start - 1 - i, b) / static_cast<double> (window);
+                            after += gain (end - 1 - i, b) / static_cast<double> (window);
+                            reference[binOf (end - 1 - i)] += gain (end - 1 - i, b);
+                            ++counts[binOf (end - 1 - i)];
+                        }
+                        for (std::size_t n = 0; n < bins; ++n)
+                            reference[n] = counts[n] > 0 ? reference[n] / counts[n] : after;
+
+                        const auto change = before - after;
+                        norm += change * change;
+                        ++scoredBands;
+
+                        for (std::size_t j = 0; j < blocksPerSection; ++j)
+                            remaining[j] += (gain (start + j, b) - (drums ? reference[binOf (start + j)] : after)) * change;
+                    }
+                    ++changes;
+                }
+
+                auto& times = shapeOnly ? result.shape : result.gains;
+                times.t50 = times.t90 = sectionLength;
+                bool found50 = false, found90 = false;
+
+                // t90 from r averaged over the smoothing window around each block (cut at the
+                // section's ends), t50 from r itself.
+                const auto half = static_cast<std::size_t> (std::llround (std::max (0.0, smoothSeconds) * sampleRate / blockSize)) / 2;
+                std::vector<double> sums (blocksPerSection + 1, 0.0);
+                for (std::size_t j = 0; j < blocksPerSection; ++j)
+                    sums[j + 1] = sums[j] + remaining[j];
+
+                for (std::size_t j = 0; norm > 0.0 && j < blocksPerSection; ++j)
+                {
+                    const auto r = remaining[j] / norm;
+                    const auto from = j >= half ? j - half : 0;
+                    const auto to = std::min (blocksPerSection, j + half + 1);
+                    const auto settling = half == 0 ? r : (sums[to] - sums[from]) / static_cast<double> (to - from) / norm;
+                    const auto t = static_cast<double> (j + 1) * blockSize / sampleRate;
+                    if (! found50 && r <= 0.5) { times.t50 = t; found50 = true; }
+                    if (! found90 && settling <= 0.1) { times.t90 = t; found90 = true; }
+                }
+
+                times.changeDb = changes > 0 && scoredBands > 0 ? std::sqrt (norm / (changes * scoredBands)) : 0.0;
+            }
+
+            return result;
+        }
+    } // namespace
+
+    Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections, bool drums,
+                                   int drumPhases, double smoothSeconds, double drumOffsetSeconds)
+    {
+        // Render k starts the drums a further k (10 + 1/phases) s in: each render meets the
+        // changes at a different point of the one-second bar, and with different drum noise
+        // after them (a shift of a fraction of a second would leave most of it the same).
+        const auto phases = drums ? std::max (drumPhases, 1) : 1;
+        std::vector<Responsiveness> runs;
+        for (int k = 0; k < phases; ++k)
+            runs.push_back (responsivenessOnce (parameters, sampleRate, sectionSeconds, sections, drums,
+                                                drumOffsetSeconds + static_cast<double> (k) * (10.0 + 1.0 / phases), smoothSeconds));
+        if (runs.size() == 1)
+            return runs.front();
+
+        // Each figure the median over the renders.
+        const auto median = [&] (auto figure)
         {
-            if (! drums)
-                return std::size_t { 0 };
-            return std::min (bins - 1, static_cast<std::size_t> (std::fmod (static_cast<double> (i * blockSize), cycle) / blockSize));
+            std::vector<double> values;
+            for (const auto& run : runs)
+                values.push_back (figure (run));
+            std::sort (values.begin(), values.end());
+            const auto n = values.size();
+            return n % 2 == 1 ? values[n / 2] : 0.5 * (values[n / 2 - 1] + values[n / 2]);
         };
-        const auto window = drums ? static_cast<std::size_t> (2.0 * cycle / blockSize) : blocksPerSecond;
 
         Responsiveness result;
-        std::vector<double> reference (bins);
-        std::vector<int> counts (bins);
-
         for (const auto shapeOnly : { false, true })
         {
-            const auto gain = [&] (std::size_t i, std::size_t b) { return history[i][b] - (shapeOnly ? blockMean[i] : 0.0); };
-
-            std::vector<double> remaining (blocksPerSection, 0.0);
-            double norm = 0.0;
-            int changes = 0, scoredBands = 0;
-
-            for (int k = 1; k < sections; ++k)
-            {
-                const auto start = static_cast<std::size_t> (k) * blocksPerSection;
-                const auto end = start + blocksPerSection;
-                if (end > history.size() || blocksPerSection < window)
-                    break;
-
-                scoredBands = 0;
-                for (std::size_t b = 0; b < hz.size(); ++b)
-                {
-                    if (! inScoredRange (hz[b]))
-                        continue;
-
-                    double before = 0.0, after = 0.0;
-                    std::fill (reference.begin(), reference.end(), 0.0);
-                    std::fill (counts.begin(), counts.end(), 0);
-                    for (std::size_t i = 0; i < window; ++i)
-                    {
-                        before += gain (start - 1 - i, b) / static_cast<double> (window);
-                        after += gain (end - 1 - i, b) / static_cast<double> (window);
-                        reference[binOf (end - 1 - i)] += gain (end - 1 - i, b);
-                        ++counts[binOf (end - 1 - i)];
-                    }
-                    for (std::size_t n = 0; n < bins; ++n)
-                        reference[n] = counts[n] > 0 ? reference[n] / counts[n] : after;
-
-                    const auto change = before - after;
-                    norm += change * change;
-                    ++scoredBands;
-
-                    for (std::size_t j = 0; j < blocksPerSection; ++j)
-                        remaining[j] += (gain (start + j, b) - (drums ? reference[binOf (start + j)] : after)) * change;
-                }
-                ++changes;
-            }
-
+            const auto of = [shapeOnly] (const Responsiveness& run) -> const ResponseTimes& { return shapeOnly ? run.shape : run.gains; };
             auto& times = shapeOnly ? result.shape : result.gains;
-            times.t50 = times.t90 = sectionLength;
-            bool found50 = false, found90 = false;
-
-            for (std::size_t j = 0; norm > 0.0 && j < blocksPerSection; ++j)
-            {
-                const auto r = remaining[j] / norm;
-                const auto t = static_cast<double> (j + 1) * blockSize / sampleRate;
-                if (! found50 && r <= 0.5) { times.t50 = t; found50 = true; }
-                if (! found90 && r <= 0.1) { times.t90 = t; found90 = true; }
-            }
-
-            times.changeDb = changes > 0 && scoredBands > 0 ? std::sqrt (norm / (changes * scoredBands)) : 0.0;
+            times.t50 = median ([&] (const Responsiveness& run) { return of (run).t50; });
+            times.t90 = median ([&] (const Responsiveness& run) { return of (run).t90; });
+            times.changeDb = median ([&] (const Responsiveness& run) { return of (run).changeDb; });
         }
-
         return result;
     }
 
@@ -2656,13 +2710,30 @@ namespace unfurl::measure
 
             for (const auto& c : cases)
             {
-                // Long enough for the slowest case to settle before the next change: Slow's
-                // release is 2.7 s; Long-term match averages over 6 s. The drums fluctuate far
-                // more than noise, so they get twice as many sections, their changes spread
-                // through the bar (responsiveness()).
-                const auto sectionSeconds = c.longTerm ? (quick ? 16.0 : 24.0) : (quick ? 8.0 : 12.0);
+                // The sections must be several times the slowest t90, or the times come out cut
+                // short (responsiveness()): 12 s covers Slow (t90 about 4 s) and 24 s a new
+                // instance's settings on noise (Long-term match averages over 6 s); on the drums
+                // the gains take about 13 s to cover nine tenths of a change at Fast there, so
+                // they get 48 s (longer sections give the same times within their scatter;
+                // --quick's are shorter). The drums fluctuate far more than noise, so they get
+                // twice as many sections, their changes spread through the bar. At a new
+                // instance's settings the balance's last tenth crawls on them, so its first
+                // crossing would depend on where the beats fall and on the drum noise after each
+                // change: each figure there is the median over five renders, the drums started
+                // 0, 10.2, 20.4, 30.6 and 40.8 s in (0, 0.2 ... 0.8 s into their bar), and t90 is
+                // read off r averaged over 0.5 s. Even so the balance's t90 at Fast is a draw of
+                // about 4.8 s (4.3 to 5.3 s, sd 0.17 s, over 33 sets of five scratch renders, the
+                // drums' seed and starts varied; 4.67 s here): r falls about 0.02 a second there,
+                // so treat a move of under about 0.5 s in it as noise, not a change in behaviour.
+                const auto sectionSeconds = c.longTerm ? (quick ? 16.0 : (c.drums ? 48.0 : 24.0)) : (quick ? 8.0 : 12.0);
                 const auto sections = (quick ? 4 : 6) * (c.drums ? 2 : 1);
-                const auto r = responsiveness (c.p, rate, sectionSeconds, sections, c.drums);
+                const auto steadied = c.longTerm && c.drums;
+                const auto r = responsiveness (c.p, rate, sectionSeconds, sections, c.drums, steadied ? 5 : 1, steadied ? 0.5 : 0.0);
+
+                // Their descriptions name that reading, so they are not taken for one render read
+                // off r itself, as the drums with Steady level alone are.
+                const std::string how = steadied ? "; the median of five renders" : "";
+                const std::string how90 = steadied ? "; the median of five renders, read off r averaged over 0.5 s" : "";
 
                 for (const auto shapeOnly : { false, true })
                 {
@@ -2670,9 +2741,9 @@ namespace unfurl::measure
                     const std::string kind = shapeOnly ? ".shape" : "";
                     const std::string what = shapeOnly ? "the balance (level offset taken out)" : "the band gains";
                     const std::string covers = shapeOnly ? " covers " : " cover ";
-                    add ("respond.t50" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "half of a change in balance (" + c.label + ")", t.t50, "s");
-                    add ("respond.t90" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "nine tenths of a change in balance (" + c.label + ")", t.t90, "s");
-                    add ("respond.change" + kind + c.suffix, "Responsiveness: RMS change of " + what + " between the dark and bright sections (" + c.label + ")", t.changeDb, "dB");
+                    add ("respond.t50" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "half of a change in balance (" + c.label + how + ")", t.t50, "s");
+                    add ("respond.t90" + kind + c.suffix, "Responsiveness: seconds until " + what + covers + "nine tenths of a change in balance (" + c.label + how90 + ")", t.t90, "s");
+                    add ("respond.change" + kind + c.suffix, "Responsiveness: RMS change of " + what + " between the dark and bright sections (" + c.label + how + ")", t.changeDb, "dB");
                 }
             }
         }

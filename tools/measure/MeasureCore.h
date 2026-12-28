@@ -120,7 +120,15 @@ namespace unfurl::measure
         means over the last four seconds, and g(t) is compared not with after but with the after
         section's mean gain at the same point of the bar.
         Since after is taken from the section's own end, r always reaches 0.1 within it: the
-        sections must be several times the slowest t90, or the times come out cut short. */
+        sections must be several times the slowest t90, or the times come out cut short.
+        Where r crawls through 0.1 (on the drums at a new instance's settings) its first crossing
+        depends on where the beats fall, so t90 can be read off r averaged over the smoothSeconds
+        around each block (t50 is always read off r itself), and the drums can be rendered
+        drumPhases times, render k started drumOffsetSeconds + k (10 + 1/drumPhases) s into them
+        (corpus::balanceSwitches()' drumOffsetSeconds; five renders with no offset start 0, 10.2,
+        20.4, 30.6 and 40.8 s in), so that each meets the changes at a different point of the bar
+        and with different drum noise after them, each figure then the median over those
+        renders. */
     struct ResponseTimes
     {
         double t50 = 0.0;      // seconds after a change until r falls to 0.5 (the section's length if never)
@@ -136,9 +144,9 @@ namespace unfurl::measure
 
     /** drums: the synthetic drums switch balance instead of pink noise, so responsiveness is
         scored on the material movement (row 3) is measured on. Sections are rounded to whole
-        256-sample blocks. */
+        256-sample blocks. drumPhases and drumOffsetSeconds apply to the drums only. */
     Responsiveness responsiveness (const ToneShaperParameters& parameters, double sampleRate, double sectionSeconds, int sections,
-                                   bool drums = false);
+                                   bool drums = false, int drumPhases = 1, double smoothSeconds = 0.0, double drumOffsetSeconds = 0.0);
 
     /** The EQ as heard (README.md here, respond.heard.*): what the music actually gets, read from
         the output rather than from the gains the analysis computes. The key goes to the
@@ -323,7 +331,9 @@ namespace unfurl::measure
         /** Pink noise (or, with drums, the synthetic drums) whose balance changes every
             sectionSeconds: dark sections (a +4 dB shelf below 250 Hz, -4 dB above 4 kHz)
             alternating with bright ones (the opposite), starting dark, each at the same RMS
-            (0.05) so only the balance changes, with a 10 ms crossfade at each change. */
-        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums = false);
+            (0.05) so only the balance changes, with a 10 ms crossfade at each change. With drums,
+            drumOffsetSeconds starts them that far in (their bar repeats every second, their noise
+            does not). */
+        Signal balanceSwitches (double rate, double sectionSeconds, int sections, bool drums = false, double drumOffsetSeconds = 0.0);
     }
 } // namespace unfurl::measure
