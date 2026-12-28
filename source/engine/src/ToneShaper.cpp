@@ -208,8 +208,9 @@ namespace unfurl
 
         normal.setMinimumPhase (p.phase == Phase::minimum);
         high.setMinimumPhase (p.phase == Phase::minimum);
-        // Look-ahead changes only which frame's gains Normal and High apply: no reset, no fade,
-        // no change of latency. Low latency applies its gains after the frame in any case.
+        // Look-ahead changes only which frame's gains Normal and High apply (and so which ones
+        // Long-term match measures each frame against): no reset, no fade, no change of
+        // latency. Low latency applies its gains after the frame in any case.
         normal.setLookAhead (p.lookAhead);
         high.setLookAhead (p.lookAhead);
 

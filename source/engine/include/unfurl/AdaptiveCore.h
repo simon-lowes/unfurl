@@ -66,9 +66,13 @@ namespace unfurl
             (0 dB for the first lookAheadFrames updates after reset()): with the hop of a quarter
             of the FFT size (prepare()), those were worked out from audio ending where the frame
             they now reach begins, so no gain reaches audio before what it was worked out from.
-            The band gains themselves (bandGainsDb()) are the same either way. The last
+            The band gains themselves (bandGainsDb()) are worked out the same way either way,
+            with one difference: Long-term match measures what the short-term balance gains
+            made of each frame with the ones that frame gets, so with it off those of
+            lookAheadFrames updates earlier, and its trim makes up for the delay too. The last
             lookAheadFrames updates' gains are kept in both states, so it can be switched at any
-            time without a reset; only the per-bin gains (binGains()) follow it. */
+            time without a reset; only the per-bin gains (binGains()) and what Long-term match
+            measures follow it. */
         static constexpr std::size_t lookAheadFrames = 4;
         void setLookAhead (bool on) noexcept { lookAhead = on; }
         bool isLookAhead() const noexcept { return lookAhead; }
@@ -152,6 +156,13 @@ namespace unfurl
         // row the per-bin gains then come from.
         std::vector<float> gainHistory, appliedDb;
         std::size_t historyIndex = 0;
+        // The same for the short-term balance gains (before the long-term trim and Squash, and
+        // the core's own, not linked), which Long-term match measures the frame against: row
+        // rawIndex is the oldest, and rawApplied the row the frame then gets. Written by every
+        // updateBands(), as gainHistory is by every updateBins() that works out per-bin gains,
+        // so the two keep step wherever look-ahead matters.
+        std::vector<float> rawHistory, rawApplied;
+        std::size_t rawIndex = 0;
         float focusLow = 0.0f, focusHigh = 0.0f;
         double framesPerSecond = 100.0;
     };

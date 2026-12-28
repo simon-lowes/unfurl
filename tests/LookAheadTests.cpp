@@ -152,9 +152,11 @@ namespace
 
 TEST_CASE ("With Look-ahead off the core applies the band gains of four updates earlier; on, the latest", "[lookahead][core]")
 {
-    // Look-ahead changes only which band gains the per-bin gains are drawn from: what the core
-    // works out is the same, update for update, and with it off the per-bin gains are the
-    // band gains worked out lookAheadFrames updates earlier (0 dB for the first ones).
+    // Look-ahead changes which band gains the per-bin gains are drawn from: what the core works
+    // out is the same, update for update, and with it off the per-bin gains are the band gains
+    // worked out lookAheadFrames updates earlier (0 dB for the first ones). (These 40 updates
+    // are inside Long-term match's warm-up; once it measures, its trim follows the gains each
+    // frame gets, so it can differ: the Long-term match case below.)
     STATIC_REQUIRE (lookAheadFrames == 4);
     const std::size_t fft = 1024;
     const auto hann = hannOf (fft);
@@ -341,6 +343,121 @@ TEST_CASE ("With Look-ahead off a stereo-linked pair applies the linked gains of
     REQUIRE (linkedApart < 0.6f * unlinkedApart);
 }
 
+TEST_CASE ("With Look-ahead off, Long-term match lands the long-term balance where it does with Look-ahead on", "[lookahead][core][longterm]")
+{
+    // Long-term match trims the short-term gains so that, averaged in power over seconds, the
+    // change they make lands where Amount asks (LongTermMatch). It reads that change from each
+    // frame and the short-term gains the frame gets. With Look-ahead off a frame gets those of
+    // four updates earlier, and on a source whose level swings they are not this update's (the
+    // short-term gains cut a band hardest when it is loudest), so the trim must be measured
+    // against them. Both states hear the same frames and aim at the same long-term balance, so
+    // each band's long-term change, read from the per-bin gains each frame got, should agree.
+    const auto bandFit = GENERATE (false, true);
+    CAPTURE (bandFit);
+    const std::size_t fft = 2048;   // Normal's at 48 kHz
+    const auto hann = hannOf (fft);
+
+    // Each state with Long-term match, Full reach, Precise and Band fit or not, and without, at
+    // Fast with Fine at +1, the quickest the controls go.
+    unfurl::AdaptiveCore on, off, onPlain, offPlain;
+    for (auto* c : { &on, &off, &onPlain, &offPlain })
+    {
+        c->prepare (rate, fft, {}, hann.data());
+        c->setTimes (unfurl::analysisTimes (unfurl::Speed::fast, 1.0f));
+        c->setAmount (1.0f);
+        const auto longTerm = c == &on || c == &off;
+        c->setLongTermMatch (longTerm);
+        c->setFullReach (longTerm);
+        c->setPreciseMatch (longTerm);
+        c->setBandFit (longTerm && bandFit);
+    }
+    off.setLookAhead (false);
+    offPlain.setLookAhead (false);
+
+    const auto& layout = on.layout();
+    const auto bins = layout.numBins();
+    const auto numBands = layout.numBands();
+    std::vector<float> spectrum (fft + 2);
+    unsigned seed = 9;
+
+    // Each bin's power, and what each core's gains left of it, summed over 8 s once Long-term
+    // match has warmed up (2 s) and filled its window (6 s).
+    const auto updatesPerSecond = rate / static_cast<double> (fft / 4);
+    const auto settled = static_cast<int> (std::round (12.0 * updatesPerSecond));
+    const auto updates = static_cast<int> (std::round (20.0 * updatesPerSecond));
+    std::vector<double> in (bins), outOn (bins), outOff (bins), outOnPlain (bins), outOffPlain (bins);
+    const std::pair<const unfurl::AdaptiveCore*, std::vector<double>*> outs[] { { &on, &outOn }, { &off, &outOff }, { &onPlain, &outOnPlain }, { &offPlain, &outOffPlain } };
+
+    for (int u = 0; u < updates; ++u)
+    {
+        // Noise on a tilt whose low end swings by 20 dB, loud for 20 updates and quiet for 20
+        // (a beat of 0.43 s), the swing fading out between 200 and 800 Hz.
+        const auto loud = u % 40 < 20;
+        for (std::size_t i = 0; i < spectrum.size(); ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            const auto bin = i / 2;
+            const auto hz = static_cast<float> (bin) * layout.binWidthHz();
+            const auto depth = std::clamp (std::log2 (800.0f / std::max (hz, 1.0f)) / 2.0f, 0.0f, 1.0f);
+            const auto swing = std::pow (10.0f, (loud ? 0.5f : -0.5f) * depth);
+            spectrum[i] = swing * (static_cast<float> (seed >> 8) / 16777216.0f - 0.5f) / std::sqrt (1.0f + static_cast<float> (bin));
+        }
+
+        for (auto* c : { &on, &off, &onPlain, &offPlain })
+        {
+            c->beginFrame();
+            c->addSpectrum (spectrum.data(), 1.0f);
+            c->update();
+        }
+
+        if (u < settled)
+            continue;
+
+        // The same frame for every core; each frame is shaped by the per-bin gains of its update.
+        const auto& powers = on.frameBinPowers();
+        for (std::size_t k = 0; k < bins; ++k)
+        {
+            in[k] += powers[k];
+            for (const auto& [core, out] : outs)
+                (*out)[k] += powers[k] * std::pow (10.0, core->binGainsInDb()[k] / 10.0);
+        }
+    }
+
+    // Each band's long-term change in dB, read from those sums as the analysis reads a band.
+    const auto changeDb = [&] (const std::vector<double>& out)
+    {
+        std::vector<float> binsIn (bins), binsOut (bins), bandsIn (numBands), bandsOut (numBands);
+        for (std::size_t k = 0; k < bins; ++k)
+        {
+            binsIn[k] = static_cast<float> (in[k]);
+            binsOut[k] = static_cast<float> (out[k]);
+        }
+        layout.binPowersToBandDensities (binsIn.data(), bandsIn.data());
+        layout.binPowersToBandDensities (binsOut.data(), bandsOut.data());
+        std::vector<double> change (numBands);
+        for (std::size_t b = 0; b < numBands; ++b)
+            change[b] = 10.0 * std::log10 (static_cast<double> (bandsOut[b]) / static_cast<double> (bandsIn[b]));
+        return change;
+    };
+    const auto widest = [&] (const std::vector<double>& a, const std::vector<double>& b)
+    {
+        auto most = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            most = std::max (most, std::abs (a[i] - b[i]));
+        return most;
+    };
+
+    // Without the trim, the gains meeting later audio move the long-term balance by more than
+    // 2 dB in some band: that is what the trim has to make up. With it, Look-ahead off lands
+    // within 0.3 dB of on in every band (measured against this update's gains, as before this
+    // was fixed, it missed by 3.8 dB).
+    const auto apartPlain = widest (changeDb (outOnPlain), changeDb (outOffPlain));
+    const auto apart = widest (changeDb (outOn), changeDb (outOff));
+    CAPTURE (apartPlain, apart);
+    REQUIRE (apartPlain > 2.0);
+    REQUIRE (apart < 0.3);
+}
+
 TEST_CASE ("Look-ahead is on by default, reaches Normal's and High's cores, and Low latency ignores it", "[lookahead]")
 {
     REQUIRE (unfurl::ToneShaperParameters {}.lookAhead);
@@ -461,13 +578,16 @@ TEST_CASE ("With Look-ahead off and Phase Minimum, nothing reaches the music ahe
 
 TEST_CASE ("With Look-ahead off, as heard, the EQ follows a change one frame later and no longer ahead of the analysis", "[lookahead][measure][respond]")
 {
-    // Every gain the music gets arrives exactly one frame (the FFT size) later, so the heard
-    // times move by that, within a grid step; the computed gains don't move, so the lead (their
-    // t50 less the heard one) turns from positive to negative.
+    // Every gain the music gets arrives one frame (the FFT size, four hops) later, so the heard
+    // times move by that. The probe reports the first click on its grid past each threshold, so
+    // a time read on it can move by a step either way: the shift is checked to within a step of
+    // one frame, and at a step of 256 samples, half Normal's hop, three or five hops would fail
+    // in Normal as in High. The computed gains don't move, so the lead (their t50 less the heard
+    // one) turns from positive to negative.
     const auto quality = GENERATE (unfurl::Quality::normal, unfurl::Quality::high);
     auto p = params (quality, unfurl::Phase::linear, false);
     p.speed = unfurl::Speed::fast;
-    constexpr std::size_t step = 512;
+    constexpr std::size_t step = 256;
 
     const auto on = ms::heardResponsiveness (p, rate, 4.0, 4, step);
     p.lookAhead = false;
@@ -475,6 +595,7 @@ TEST_CASE ("With Look-ahead off, as heard, the EQ follows a change one frame lat
 
     const auto frame = static_cast<double> (unfurl::ToneShaper::fftSizeFor (quality, rate)) / rate;
     const auto grid = static_cast<double> (step) / rate;
+    REQUIRE (grid < frame / static_cast<double> (lookAheadFrames));   // a hop more or less is outside the tolerance
     INFO ("t50 on " << on.gains.t50 << " s, off " << off.gains.t50 << " s; shape on " << on.shape.t50 << " s, off " << off.shape.t50
           << " s; lead on " << on.lead << " s, off " << off.lead << " s");
     CHECK (on.lead > 0.0);

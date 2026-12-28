@@ -40,6 +40,9 @@ namespace unfurl
         gainHistory.assign (lookAheadFrames * bands.numBands(), 0.0f);
         appliedDb.assign (bands.numBands(), 0.0f);
         historyIndex = 0;
+        rawHistory.assign (lookAheadFrames * bands.numBands(), 0.0f);
+        rawApplied.assign (bands.numBands(), 0.0f);
+        rawIndex = 0;
     }
 
     void AdaptiveCore::reset() noexcept
@@ -57,6 +60,9 @@ namespace unfurl
         std::fill (gainHistory.begin(), gainHistory.end(), 0.0f);
         std::fill (appliedDb.begin(), appliedDb.end(), 0.0f);
         historyIndex = 0;
+        std::fill (rawHistory.begin(), rawHistory.end(), 0.0f);
+        std::fill (rawApplied.begin(), rawApplied.end(), 0.0f);
+        rawIndex = 0;
     }
 
     void AdaptiveCore::setTimes (AnalysisTimes times) noexcept
@@ -139,20 +145,32 @@ namespace unfurl
 
         const auto& raw = gainComputer.gainsDb();
 
+        // The short-term balance gains the frame just analysed gets: this update's or, with
+        // look-ahead off, those of lookAheadFrames updates earlier (updateBins() applies all of
+        // its gains that late). Every update's are kept, gated or not, so this history keeps
+        // step with the one updateBins() keeps.
+        const auto numBands = raw.size();
+        const auto rawSlot = rawHistory.begin() + static_cast<std::ptrdiff_t> (rawIndex * numBands);
+        std::copy (rawSlot, rawSlot + static_cast<std::ptrdiff_t> (numBands), rawApplied.begin());
+        std::copy (raw.begin(), raw.end(), rawSlot);
+        rawIndex = (rawIndex + 1) % lookAheadFrames;
+        const auto& given = lookAhead ? raw : rawApplied;
+
         if (longTermOn)
         {
             // Gated frames (silence, fades) don't count towards the long-term balance.
             if (analysed && follower.hasLevels())
             {
-                // With band fit, what the short-term gains made of this frame is measured
-                // through the applied curve, not taken as set.
+                // The long-term balance is measured with the short-term gains this frame gets.
+                // With band fit, what they made of it is measured through the applied curve,
+                // not taken as set.
                 if (bandFitOn)
                 {
-                    fit.realisedOnFrame (analysis.binPowers().data(), raw.data(), realisedDb.data());
+                    fit.realisedOnFrame (analysis.binPowers().data(), given.data(), realisedDb.data());
                     fit.addFrame (analysis.binPowers().data());
                 }
 
-                longTerm.process (frameDb.data(), bandFitOn ? realisedDb.data() : raw.data(), target.bandsDb().data());
+                longTerm.process (frameDb.data(), bandFitOn ? realisedDb.data() : given.data(), target.bandsDb().data());
             }
 
             // With full reach the gains already carry a power-keeping offset beyond the
