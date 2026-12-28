@@ -50,7 +50,7 @@ Use **Auto gain** while you compare with the plug-in bypassed, so you hear the c
 |---|---|
 | Input (grey, filled) | The balance of your audio, measured over the last moments (as fast as **Speed** says). |
 | Target (copper) | The target balance Unfurl pushes towards. |
-| Gain (green) | The gain Unfurl applies at each frequency, read on the scale at the right (labelled to ±12 dB). |
+| Gain (green) | The gain Unfurl gives each frequency, between the bands too, read on the scale at the right. In the lows (below about 300 Hz), where the bands sit close together, a steep change from one band to the next is heard smoother than it is drawn (more so with **Clean**). The scales widen to show the whole curve and EQ: the gain's scale, labelled to ±12 dB, widens (labelled to ±20 or ±30 dB) as soon as the gain needs more room, and narrows again a step at a time once it hasn't for 3 seconds; a target that wouldn't fit the display with its dots anywhere (Bass, or a steep captured curve) is drawn smaller, so it looks flatter than the others, and your audio's balance is drawn to the same scale, so it looks flatter too. |
 | Squash (rose) | The part of that gain that comes from Squash. |
 
 Balances are drawn as shapes, tilted so that pink noise would look flat: only the shape matters, never the level. Shaded areas at the edges are outside **Focus**, where Unfurl does nothing.

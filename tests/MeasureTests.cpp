@@ -6,6 +6,8 @@
 
 #include <unfurl/BandLayout.h>
 #include <unfurl/Fft.h>
+#include <unfurl/GainComputer.h>
+#include <unfurl/Squash.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
@@ -19,8 +21,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using Catch::Matchers::MessageMatches;
 using Catch::Matchers::StartsWith;
@@ -231,6 +235,279 @@ TEST_CASE ("Scorecard: processing moves each source towards the target", "[measu
         const auto wet = ms::targetError (ms::longTermBands (ms::render ({ source }, rate, p)[0], rate, 3.0), target, centres);
         CHECK (wet < 0.6 * dry);
     }
+}
+
+TEST_CASE ("The gain range probe reads the gains the display is sent, within the engine's limits", "[measure][gainrange]")
+{
+    // The old display's panel ended at +/-15 dB over 0.42 of its height either side of the middle.
+    const auto edge = 15.0 / 0.42 * 0.5;
+    const auto boostLimit = static_cast<double> (unfurl::GainComputer::fullReachGuardDb);
+    const auto cutLimit = -static_cast<double> (unfurl::GainComputer::fullReachGuardDb + unfurl::Squash::maxRangeDb);
+    const auto finite = [] (const ms::GainRange& r)
+    { return std::isfinite (r.peakBoostDb) && std::isfinite (r.peakCutDb) && std::isfinite (r.offPanelShare); };
+
+    for (const auto& [name, source] : { std::pair { "vocal", ms::corpus::vocal (rate, 6.0) }, std::pair { "bass", ms::corpus::bass (rate, 6.0) } })
+    {
+        INFO (name);
+
+        // The defaults old sessions play with, at Amount 100%: never above the boost limit (no
+        // Full reach), so their line always fitted the old panel.
+        unfurl::ToneShaperParameters old;
+        old.amount = 1.0f;
+        const auto legacy = ms::gainRange (source, rate, old, edge);
+        INFO ("defaults, Amount 100%: " << legacy.peakCutDb << " to " << legacy.peakBoostDb << " dB");
+        REQUIRE (finite (legacy));
+        const auto rendered = source.size() + static_cast<std::size_t> (unfurl::ToneShaper::latencyFor (old.quality, rate));
+        CHECK (legacy.blocks == (rendered + 255) / 256);   // one reading after every block
+
+        // The share counts only the blocks from Long-term match's 2 s warm-up to the input's end
+        // (here 2 s to 6 s, both on a block boundary), not the latency's worth appended.
+        REQUIRE (unfurl::LongTermMatch::warmUpSeconds == 2.0);
+        CHECK (legacy.countedBlocks == static_cast<std::size_t> ((6.0 - 2.0) * rate) / 256);
+        CHECK (legacy.peakBoostDb <= unfurl::GainComputer::maxBoostDb + 0.01);
+        CHECK (legacy.peakBoostDb > 1.0);
+        CHECK (legacy.peakCutDb >= -unfurl::GainComputer::maxCutDb - 0.01);
+        CHECK (legacy.offPanelShare == 0.0);
+
+        // A new instance's settings (Full reach), with Squash at its most: within the engine's
+        // limits, and some of it beyond the old panel.
+        unfurl::ToneShaperParameters fresh;
+        fresh.amount = 1.0f;
+        fresh.steadyLevel = true;
+        fresh.longTermMatch = fresh.fullReach = fresh.preciseMatch = fresh.bandFit = true;
+        fresh.clean = true;
+        fresh.squashDb = unfurl::Squash::maxRangeDb;
+        const auto wide = ms::gainRange (source, rate, fresh, edge);
+        INFO ("a new instance, Amount 100%, Squash 12 dB: " << wide.peakCutDb << " to " << wide.peakBoostDb << " dB, " << wide.offPanelShare << " beyond the old panel");
+        REQUIRE (finite (wide));
+        CHECK (wide.peakBoostDb <= boostLimit + 0.01);
+        CHECK (wide.peakCutDb >= cutLimit - 0.01);
+        CHECK (wide.peakBoostDb > edge);
+        CHECK (wide.offPanelShare > 0.0);
+        CHECK (wide.offPanelShare <= 1.0);
+    }
+
+    // Counted from the warm-up, the warm-up's blocks no longer weigh more the shorter the source
+    // (counting every block from a reset, as it did, they did): the bass at a new instance's
+    // settings is past the old panel in all but the first few blocks after it (the trim
+    // rising), at 6 s and 12 s alike. A source whose gains keep moving after the warm-up still
+    // gives a different share at another length (the synthetic vocal does, full run and quick).
+    unfurl::ToneShaperParameters fresh;
+    fresh.amount = 1.0f;
+    fresh.steadyLevel = true;
+    fresh.longTermMatch = fresh.fullReach = fresh.preciseMatch = fresh.bandFit = true;
+    fresh.clean = true;
+    std::vector<double> shares;
+    for (const auto seconds : { 6.0, 12.0 })
+    {
+        const auto r = ms::gainRange (ms::corpus::bass (rate, seconds), rate, fresh, edge);
+        INFO (seconds << " s: " << r.offPanelShare << " of " << r.countedBlocks << " blocks counted, " << r.blocks << " in all");
+        CHECK (r.offPanelShare > 0.99);
+        CHECK (r.offPanelShare <= 1.0);
+        shares.push_back (r.offPanelShare);
+    }
+    CHECK_THAT (shares[0], WithinAbs (shares[1], 0.005));
+}
+
+TEST_CASE ("The settled gains are the band gains averaged over the input's last seconds", "[measure][gainrange]")
+{
+    const auto source = ms::corpus::vocal (rate, 6.0);
+    unfurl::ToneShaperParameters p;
+    p.amount = 1.0f;
+
+    // Averaged over the last 2 s: the blocks ending after 4 s, read here as the render goes.
+    std::vector<double> sum;
+    std::size_t blocks = 0, counted = 0;
+    ms::render ({ source }, rate, p, 256, false, [&] (const unfurl::ToneShaper& shaper)
+    {
+        if ((++blocks) * 256 <= static_cast<std::size_t> (4.0 * rate))
+            return;
+        const auto& g = shaper.activePath().core (0).bandGainsDb();
+        sum.resize (g.size(), 0.0);
+        for (std::size_t b = 0; b < g.size(); ++b)
+            sum[b] += g[b];
+        ++counted;
+    });
+    REQUIRE (counted == static_cast<std::size_t> (2.0 * rate) / 256);
+
+    const auto settled = ms::settledBandGains (source, rate, p, 2.0);
+    REQUIRE (settled.size() == sum.size());
+    auto any = 0.0;
+    for (std::size_t b = 0; b < settled.size(); ++b)
+    {
+        CHECK_THAT (settled[b], WithinAbs (sum[b] / static_cast<double> (counted), 1.0e-9));
+        any = std::max (any, std::abs (settled[b]));
+    }
+    CHECK (any > 1.0);
+
+    // At Amount 0 nothing is applied.
+    p.amount = 0.0f;
+    for (const auto g : ms::settledBandGains (source, rate, p, 2.0))
+        CHECK (g == 0.0);
+}
+
+TEST_CASE ("The Gain line probe hears what the engine applies, and the drawn line against it", "[measure][gainline]")
+{
+    // Every 9 Hz from 21 to 300 Hz, where the band centres are only a few of Normal's bins apart, the
+    // first three band centres, and a few tones above (the scorecard's run uses more).
+    std::vector<double> tones { 20.0, 57.9, 101.6, 400.0, 1000.0, 5000.0, 15000.0 };
+    for (auto hz = 21.0; hz <= 300.0; hz += 9.0)
+        tones.push_back (hz);
+    std::sort (tones.begin(), tones.end());
+
+    const auto worst = [] (const ms::GainLine& line, double above, bool drawn)
+    {
+        auto w = 0.0;
+        for (const auto& t : line.tones)
+            if (t.hz > above)
+                w = std::max (w, std::abs ((drawn ? t.drawnDb : t.beforeDb) - t.heardDb));
+        return w;
+    };
+    const auto rmsUpTo300 = [] (const ms::GainLine& line, bool drawn)
+    {
+        auto sum = 0.0;
+        std::size_t n = 0;
+        for (const auto& t : line.tones)
+            if (t.hz <= 300.0)
+            {
+                const auto d = (drawn ? t.drawnDb : t.beforeDb) - t.heardDb;
+                sum += d * d;
+                ++n;
+            }
+        return std::sqrt (sum / static_cast<double> (std::max<std::size_t> (n, 1)));
+    };
+
+    // The method itself: at Amount 0 every gain is 0 dB, so every tone comes out as it went in,
+    // in Normal and with Clean, and both lines are flat at 0.
+    for (const auto clean : { false, true })
+    {
+        unfurl::ToneShaperParameters p;
+        p.amount = 0.0f;
+        p.clean = clean;
+        p.sidechain = true;
+        const auto line = ms::gainLineAgainstHeard (p, tones, 2.0);
+        REQUIRE (line.tones.size() == tones.size());
+        for (const auto& t : line.tones)
+        {
+            INFO ((clean ? "Clean, " : "Normal, ") << t.hz << " Hz: heard " << t.heardDb << " dB");
+            CHECK_THAT (t.heardDb, WithinAbs (0.0, 0.01));
+            CHECK (t.drawnDb == 0.0);
+            CHECK (t.beforeDb == 0.0);
+        }
+    }
+
+    // The defaults: the frame held lifts the two lowest bands (nothing in the key below 93.75
+    // Hz). Above 300 Hz the line drawn now is within 0.02 dB of what is heard; up to 300 Hz it
+    // is nearer it than the straight lines were (RMS), and its largest difference is smaller
+    // (the line's at band 0's centre, where both lines draw the band's own value; the straight
+    // lines' between the two lowest centres).
+    unfurl::ToneShaperParameters plain;
+    plain.sidechain = true;
+    const auto normal = ms::gainLineAgainstHeard (plain, tones, 8.0);
+    INFO ("defaults: largest step " << normal.largestStepDb << " dB; up to " << worst (normal, 0.0, true) << " dB off (before "
+                                    << worst (normal, 0.0, false) << "), RMS to 300 Hz " << rmsUpTo300 (normal, true) << " (before "
+                                    << rmsUpTo300 (normal, false) << ")");
+    CHECK (normal.largestStepDb > 2.0);
+    CHECK (worst (normal, 300.0, true) < 0.02);
+    CHECK (worst (normal, 0.0, true) < 0.5);
+    CHECK (rmsUpTo300 (normal, true) < rmsUpTo300 (normal, false));
+    CHECK (worst (normal, 0.0, true) < worst (normal, 0.0, false));
+
+    // Clean on the same frame (Clean changes how the gains are applied, not the analysis): its
+    // shorter filter smooths the bins' gains further, so a tone hears the lowest bands further
+    // from the line (the user guide's "more so with Clean").
+    auto plainClean = plain;
+    plainClean.clean = true;
+    const auto normalClean = ms::gainLineAgainstHeard (plainClean, tones, 8.0);
+    REQUIRE (normalClean.bandGainsDb.size() == normal.bandGainsDb.size());
+    for (std::size_t b = 0; b < normal.bandGainsDb.size(); ++b)
+        CHECK_THAT (normalClean.bandGainsDb[b], WithinAbs (normal.bandGainsDb[b], 1.0e-3));
+    INFO ("with Clean: up to " << worst (normalClean, 0.0, true) << " dB off, RMS to 300 Hz " << rmsUpTo300 (normalClean, true));
+    CHECK (rmsUpTo300 (normalClean, true) > rmsUpTo300 (normal, true));
+    CHECK (worst (normalClean, 0.0, true) > worst (normal, 0.0, true));
+
+    // A new instance's settings (Clean): Long-term match lifts the empty bottom further, a
+    // steep frame whose lowest bands a tone hears blurred by several dB, by either line.
+    unfurl::ToneShaperParameters fresh;
+    fresh.steadyLevel = true;
+    fresh.longTermMatch = fresh.fullReach = fresh.preciseMatch = fresh.bandFit = true;
+    fresh.clean = true;
+    fresh.sidechain = true;
+    const auto clean = ms::gainLineAgainstHeard (fresh, tones);
+    INFO ("a new instance: largest step " << clean.largestStepDb << " dB; up to " << worst (clean, 0.0, true) << " dB off (before "
+                                          << worst (clean, 0.0, false) << "), RMS to 300 Hz " << rmsUpTo300 (clean, true) << " (before "
+                                          << rmsUpTo300 (clean, false) << ")");
+    CHECK (clean.largestStepDb > 10.0);
+    CHECK (worst (clean, 0.0, true) > 2.0);
+    CHECK (worst (clean, 300.0, true) < 0.3);
+    CHECK (rmsUpTo300 (clean, true) < rmsUpTo300 (clean, false));
+}
+
+TEST_CASE ("The Gain line probe hears each tone as it is heard alone, whatever plays either side", "[measure][gainline]")
+{
+    // A steep frame held (Long-term match with Full reach lifts the key's empty bottom bands,
+    // more than 10 dB from one band to the next) and tones 3 Hz apart where the bands are only
+    // a few bins apart, as the scorecard plays them. A frame spreads each sample over the
+    // whole frame (Clean's filter over a quarter of it either side), so a fit running to the
+    // end of a tone's turn would hear this tone's end and the next one's onset: each tone in
+    // the run is heard as the same tone played alone for 2 s, with Clean and in Normal, and so
+    // in turns of 0.19 s, which leave just over the shortest stretch clear (0.1 s).
+    for (const auto clean : { true, false })
+    {
+        unfurl::ToneShaperParameters p;
+        p.steadyLevel = true;
+        p.longTermMatch = p.fullReach = p.preciseMatch = p.bandFit = true;
+        p.clean = clean;
+        p.sidechain = true;
+
+        const std::vector<double> run { 75.0, 78.0, 81.0, 84.0, 87.0 };
+        const auto inRun = ms::gainLineAgainstHeard (p, run);
+        const auto inShortTurns = ms::gainLineAgainstHeard (p, run, 20.0, 0.19);
+        REQUIRE (inRun.tones.size() == run.size());
+        REQUIRE (inShortTurns.tones.size() == run.size());
+        INFO ((clean ? "Clean" : "Normal") << ": largest step " << inRun.largestStepDb << " dB");
+        CHECK (inRun.largestStepDb > 10.0);
+
+        for (const auto i : { std::size_t { 2 }, std::size_t { 3 } })
+        {
+            const auto alone = ms::gainLineAgainstHeard (p, { run[i] }, 20.0, 2.0);
+            REQUIRE (alone.tones.size() == 1);
+            INFO (run[i] << " Hz: heard alone " << alone.tones[0].heardDb << " dB, in the run " << inRun.tones[i].heardDb
+                         << ", in 0.19 s turns " << inShortTurns.tones[i].heardDb << "; drawn " << alone.tones[0].drawnDb);
+            CHECK_THAT (inRun.tones[i].drawnDb, WithinAbs (alone.tones[0].drawnDb, 0.001));   // the same frame, held
+            CHECK_THAT (inRun.tones[i].heardDb, WithinAbs (alone.tones[0].heardDb, 0.01));
+            CHECK_THAT (inShortTurns.tones[i].heardDb, WithinAbs (alone.tones[0].heardDb, 0.01));
+        }
+    }
+
+    // Turns too short to leave 0.1 s clear of both neighbours' frames (2 x 2048 + 4800 samples
+    // in Normal at 48 kHz, 2 x 4096 + 4800 in High), and times that aren't finite, are refused
+    // before anything renders.
+    unfurl::ToneShaperParameters p;
+    p.sidechain = true;
+    const std::vector<double> one { 100.0 };
+    const auto refused = MessageMatches (StartsWith ("gainLineAgainstHeard() needs finite times"));
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, 0.0, 0.18), std::invalid_argument, refused);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, 0.0, 0.0), std::invalid_argument, refused);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, 0.0, std::numeric_limits<double>::infinity()), std::invalid_argument, refused);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (p, one, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument, refused);
+    CHECK_NOTHROW (ms::gainLineAgainstHeard (p, one, 0.0, 0.19));
+
+    auto high = p;
+    high.quality = unfurl::Quality::high;
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (high, one, 0.0, 0.27), std::invalid_argument, refused);
+    CHECK_NOTHROW (ms::gainLineAgainstHeard (high, one, 0.0, 0.28));
+
+    // Without the key the gains would follow the tones, and Low latency's filters ring on after
+    // a tone with no bound on how long: both refused, whatever the turn.
+    auto noKey = p;
+    noKey.sidechain = false;
+    auto lowLatency = p;
+    lowLatency.quality = unfurl::Quality::lowLatency;
+    const auto unsupported = MessageMatches (StartsWith ("gainLineAgainstHeard() needs the sidechain on and Normal or High"));
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (noKey, one), std::invalid_argument, unsupported);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (lowLatency, one), std::invalid_argument, unsupported);
+    CHECK_THROWS_MATCHES (ms::gainLineAgainstHeard (lowLatency, one, 0.0, 2.0), std::invalid_argument, unsupported);
 }
 
 TEST_CASE ("Scorecard: Steady level stops a kick pumping the top end, and changes nothing when off", "[measure][scorecard][steady]")

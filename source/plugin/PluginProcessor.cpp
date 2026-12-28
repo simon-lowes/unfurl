@@ -375,6 +375,7 @@ namespace unfurl
         auto& f = display.back();
         f.numBands = bands;
         f.frame = lastDisplayedFrame;
+        f.sampleRate = core.layout().sampleRate();
         f.hasSignal = ! core.levels().empty() && core.levels()[0] > -149.0f;
 
         for (std::size_t b = 0; b < bands; ++b)
@@ -383,7 +384,9 @@ namespace unfurl
             f.inputDb[b] = core.levels()[b];
             f.targetDb[b] = core.targetCurve().bandsDb()[b];
             f.gainDb[b] = core.bandGainsDb()[b];
-            f.squashDb[b] = core.squashDb()[b];
+            // Squash's part of the gain applied: its reduction weighted by Focus, as the engine
+            // adds it (AdaptiveCore::updateBands()), so it is 0 where Focus leaves a band alone.
+            f.squashDb[b] = core.squashDb()[b] * core.focusWeights()[b];
         }
 
         display.publish();
